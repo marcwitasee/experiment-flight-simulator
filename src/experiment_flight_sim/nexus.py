@@ -5,14 +5,16 @@ Nexus Auto is OpenAI-compatible: point the OpenAI SDK at
 The response's ``model`` field names the model Nexus actually served, which is
 what the routing log displays.
 
-API key resolution order: ``FIREWORKS_API_KEY`` environment variable, then a
-``KEY=VALUE`` line in a ``.env`` file in the working directory (the file is
-gitignored).
+API key resolution order: an explicit ``secrets`` mapping (the app passes
+Streamlit's ``st.secrets`` in a deployment), then the ``FIREWORKS_API_KEY``
+environment variable, then a ``KEY=VALUE`` line in a ``.env`` file in the
+working directory (the file is gitignored).
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,8 +38,13 @@ class NexusResponse:
     total_tokens: int | None
 
 
-def find_api_key() -> str | None:
-    """Return the Fireworks API key from the environment or a .env file."""
+def find_api_key(secrets: Mapping[str, Any] | None = None) -> str | None:
+    """Return the Fireworks API key from secrets, the environment, or .env."""
+    if secrets is not None:
+        secret_key = secrets.get("FIREWORKS_API_KEY")
+        if secret_key and str(secret_key).strip():
+            return str(secret_key).strip()
+
     env_key = os.environ.get("FIREWORKS_API_KEY")
     if env_key and env_key.strip():
         return env_key.strip()
@@ -69,9 +76,11 @@ class NexusClient:
         self._client = client or OpenAI(api_key=api_key, base_url=base_url)
 
     @classmethod
-    def from_env(cls, **kwargs: Any) -> NexusClient | None:
-        """Build a client if a key is available, else ``None`` (manual mode)."""
-        api_key = find_api_key()
+    def from_env(
+        cls, secrets: Mapping[str, Any] | None = None, **kwargs: Any
+    ) -> NexusClient | None:
+        """Build a client if a key is available, else ``None``."""
+        api_key = find_api_key(secrets)
         if not api_key:
             return None
         return cls(api_key, **kwargs)
