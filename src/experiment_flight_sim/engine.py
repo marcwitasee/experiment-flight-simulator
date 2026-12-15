@@ -14,6 +14,24 @@ import numpy as np
 from experiment_flight_sim.data import apply_effect, draw_outcomes, generate_data
 
 
+def data_layout(
+    design: ModuleType, failure: ModuleType | None, spec: dict, looks: list[int]
+) -> tuple[str, list[int]]:
+    """Coarsest data the design and failure still need.
+
+    Grain is "unit" if either module needs one row per unit, else "cluster".
+    Time bins split at every boundary the design asks for and after every look.
+    """
+    modules = [m for m in (design, failure) if m is not None]
+    grains = {getattr(m, "GRAIN", "unit") for m in modules}
+    grain = "unit" if "unit" in grains else "cluster"
+    edges = {day + 1 for day in looks}
+    for m in modules:
+        if hasattr(m, "time_edges"):
+            edges.update(m.time_edges(spec))
+    return grain, sorted(edges)
+
+
 def simulate_runs(
     design: ModuleType,
     failure: ModuleType | None,
@@ -27,12 +45,13 @@ def simulate_runs(
     days = int(spec["days"])
     looks = failure.looks(spec) if failure is not None and hasattr(failure, "looks") else None
     looks = sorted(set(looks or [days - 1]))
+    grain, edges = data_layout(design, failure, spec, looks)
 
     effects = np.empty(n_runs)
     covered = np.empty(n_runs, dtype=bool)
     significant = np.empty(n_runs, dtype=bool)
     for i in range(n_runs):
-        data = generate_data(spec, rng)
+        data = generate_data(spec, rng, grain, edges)
         data["treated"] = design.assign(data, spec, rng)
         data = apply_effect(data, true_effect)
         if failure is not None:
