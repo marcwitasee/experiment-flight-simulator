@@ -23,8 +23,9 @@ that out before committing.
 Given a plain-English experiment question, the app:
 
 1. **Intake** — a chat turns the question into a fixed spec (change, metric,
-   unit, baseline, traffic, smallest lift), asks at most 3–4 follow-ups, labels
-   any defaults, and confirms the spec before anything runs.
+   unit, baseline, traffic, smallest lift), keeps asking until every field is
+   filled or the user declines (then falls back to labelled defaults), and
+   confirms the spec before anything runs.
 2. **Plan** — chooses candidate designs and failure modes from a validated
    library.
 3. **Simulate** — 500 runs per design × failure cell (10,000 simulated

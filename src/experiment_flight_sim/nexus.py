@@ -84,15 +84,22 @@ class NexusClient:
         max_tokens: int = 1024,
         log: RoutingLog | None = None,
         step: str = "agent",
+        response_format: dict[str, Any] | None = None,
     ) -> NexusResponse:
-        """One chat completion, logged to ``log`` under ``step`` if given."""
+        """One chat completion, logged to ``log`` under ``step`` if given.
+
+        ``response_format`` is passed through when given, e.g.
+        ``{"type": "json_object"}`` to force a JSON reply.
+        """
         if log is not None:
             with log.step(step, model=self.model) as record:
-                response = self._create(messages, temperature, max_tokens)
+                response = self._create(
+                    messages, temperature, max_tokens, response_format
+                )
                 record.model = response.model or self.model
                 record.add_usage(getattr(response, "usage", None))
         else:
-            response = self._create(messages, temperature, max_tokens)
+            response = self._create(messages, temperature, max_tokens, response_format)
 
         prompt, completion, total = _extract_usage(getattr(response, "usage", None))
         return NexusResponse(
@@ -104,11 +111,18 @@ class NexusClient:
         )
 
     def _create(
-        self, messages: list[dict[str, str]], temperature: float, max_tokens: int
+        self,
+        messages: list[dict[str, str]],
+        temperature: float,
+        max_tokens: int,
+        response_format: dict[str, Any] | None = None,
     ) -> Any:
-        return self._client.chat.completions.create(
-            model=self.model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if response_format is not None:
+            kwargs["response_format"] = response_format
+        return self._client.chat.completions.create(**kwargs)

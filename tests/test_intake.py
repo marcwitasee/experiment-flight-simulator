@@ -1,12 +1,14 @@
 """Tests for the intake schema, question picker, and spec mapping."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from experiment_flight_sim.intake import (
-    MAX_QUESTIONS,
     IntakeSession,
     extract_json,
     parse_extraction,
+    parse_turn,
     risks_to_failures,
     to_simulation_spec,
     unit_to_designs,
@@ -68,12 +70,73 @@ def test_session_pending_order_and_questions():
     assert session.questions_remaining() == 3
 
 
-def test_session_stops_after_max_questions():
+def test_session_keeps_asking_until_all_fields_are_resolved():
     session = IntakeSession()
-    asked = [session.ask_next() for _ in range(MAX_QUESTIONS + 1)]
-    assert asked[:MAX_QUESTIONS] and asked[MAX_QUESTIONS] is None
+    session.update({"change": "new banner", "metric": "sales"})
+    questions = [session.ask_next() for _ in range(4)]
+    assert all(q is not None for q in questions)  # no fixed turn cap
+    assert questions[3] == questions[0]  # answer did not map → re-ask first missing
     assert session.questions_remaining() == 0
-    assert session.can_confirm()  # exhausted → defaults, confirm card shows
+    assert not session.can_confirm()
+
+    session.update({"baseline": 0.8, "minimum_effect_pct": 3, "traffic_users": 50_000})
+    assert session.complete()
+    assert session.ask_next() is None
+    assert session.can_confirm()
+
+
+def test_parse_extraction_keeps_known_declined_fields():
+    parsed = parse_extraction({"declined": ["traffic_users", "made_up_field", 3]})
+    assert parsed["declined"] == ["traffic_users"]
+
+
+def test_declined_fields_resolve_the_interview_with_defaults():
+    session = IntakeSession()
+    session.update({
+        "change": "new banner",
+        "metric": "sales",
+        "baseline": 1.3,
+        "minimum_effect_pct": 10,
+        "duration_days": 28,
+        "declined": ["traffic_users"],
+    })
+    assert session.complete()
+    assert session.can_confirm()
+    assert session.defaults_used() == ["traffic_users"]
+    assert session.values()["traffic_users"] == 50_000
+
+
+def test_declined_field_is_replaced_if_later_extracted():
+    session = IntakeSession()
+    session.update({"declined": ["traffic_users"]})
+    assert "traffic_users" in session.declined
+    session.update({"traffic_users": 10_000})
+    assert "traffic_users" not in session.declined
+    assert session.extracted["traffic_users"] == 10_000
+
+
+class _FakeNexus:
+    def __init__(self, replies):
+        self._replies = list(replies)
+        self.calls = []
+
+    def complete(self, messages, *, log=None, step="agent", response_format=None, **kwargs):
+        self.calls.append((messages, response_format))
+        return SimpleNamespace(text=self._replies.pop(0))
+
+
+def test_parse_turn_asks_for_json_and_retries_prose_once():
+    fake = _FakeNexus(["Sure, I can help!", '{"baseline": 0.8}'])
+    payload = parse_turn(fake, [{"role": "user", "content": "0.8 orders"}])
+    assert payload == {"baseline": 0.8}
+    assert len(fake.calls) == 2
+    assert all(fmt == {"type": "json_object"} for _, fmt in fake.calls)
+
+
+def test_parse_turn_raises_after_two_prose_replies():
+    fake = _FakeNexus(["nope", "still not json"])
+    with pytest.raises(ValueError):
+        parse_turn(fake, [{"role": "user", "content": "0.8 orders"}])
 
 
 def test_session_complete_then_confirm():

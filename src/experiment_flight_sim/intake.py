@@ -2,8 +2,10 @@
 
 Division of labor (per the build plan): the LLM extracts fields from the
 conversation into a fixed JSON schema; plain code validates the JSON, decides
-which fields are still missing, and picks the next question (at most
-``MAX_QUESTIONS``). The LLM never invents schema, estimators, or questions.
+which fields are still missing, and picks the next question. The interview
+keeps going until every required field is filled or the user says they cannot
+provide it; those fields fall back to labelled defaults. The LLM never invents
+schema, estimators, or questions.
 """
 
 from __future__ import annotations
@@ -13,8 +15,6 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
-
-MAX_QUESTIONS = 4
 
 SIMULATION_DEFAULTS: dict[str, Any] = {
     "n_users": 50_000,
@@ -41,7 +41,7 @@ INTAKE_DEFAULTS: dict[str, Any] = {
 PARSE_SYSTEM_PROMPT = """You are the intake step of an experiment-design simulator.
 Extract what the user has said about their experiment into JSON.
 
-Return ONLY a JSON object with these keys, using null for anything not stated:
+Return ONLY a single JSON object with these keys, using null for anything not stated:
 - "change": string, the treatment being tested (e.g., "free delivery instead of a $2.99 fee")
 - "metric": string, the primary metric (e.g., "orders per user per week")
 - "baseline": number, the metric's current value (e.g., 0.8)
@@ -51,8 +51,15 @@ Return ONLY a JSON object with these keys, using null for anything not stated:
 - "unit": "user", "region", or "window" — how randomization could happen
 - "known_risks": list of short strings for risks mentioned
   (e.g., "shared couriers", "early stopping")
+- "declined": list of field names (from the keys above) that the user explicitly
+  said they don't know or cannot provide, e.g. ["traffic_users"]
 
-No markdown, no explanation — JSON only."""
+Rules:
+- Only use what the user said; never guess a number they did not give.
+- If the user says they don't know or cannot provide a value, put that field
+  name in "declined" and leave the field null.
+- Record numbers exactly as the user stated them (do not convert units).
+- No markdown, no explanation — JSON only."""
 
 
 @dataclass(frozen=True)
@@ -176,6 +183,19 @@ def parse_extraction(payload: Any) -> dict[str, Any]:
     if risks:
         out["known_risks"] = risks
 
+    declined = payload.get("declined")
+    if isinstance(declined, str):
+        declined = [declined]
+    if isinstance(declined, list):
+        known = {f.name for f in FIELD_DEFS}
+        clean = [
+            name
+            for name in declined
+            if isinstance(name, str) and name in known and name not in out
+        ]
+        if clean:
+            out["declined"] = list(dict.fromkeys(clean))
+
     return out
 
 
@@ -201,45 +221,82 @@ def parse_messages(chat: list[dict[str, str]]) -> list[dict[str, str]]:
     return [{"role": "system", "content": PARSE_SYSTEM_PROMPT}, *chat]
 
 
+PARSE_RETRY_NOTE = (
+    "Your last reply was not valid JSON. Return ONLY the JSON object for the "
+    "conversation so far — no prose."
+)
+JSON_RESPONSE_FORMAT = {"type": "json_object"}
+
+
+def parse_turn(nexus: Any, chat: list[dict[str, str]], log: Any = None) -> dict[str, Any]:
+    """Run the Parse model call for one chat turn and return the raw payload.
+
+    Asks the model for a JSON object and retries once with a corrective note
+    if the reply is not parseable JSON. Raises ValueError if both attempts fail.
+    """
+    messages = parse_messages(chat)
+    response = nexus.complete(
+        messages, log=log, step="Parse", response_format=JSON_RESPONSE_FORMAT
+    )
+    try:
+        return extract_json(response.text)
+    except ValueError:
+        retry = [*messages, {"role": "user", "content": PARSE_RETRY_NOTE}]
+        response = nexus.complete(
+            retry, log=log, step="Parse", response_format=JSON_RESPONSE_FORMAT
+        )
+        return extract_json(response.text)
+
+
 @dataclass
 class IntakeSession:
-    """State of one interview: extracted fields and questions already asked."""
+    """State of one interview: extracted fields, declined fields, questions asked."""
 
     extracted: dict[str, Any] = field(default_factory=dict)
+    declined: list[str] = field(default_factory=list)
     asked: list[str] = field(default_factory=list)
 
     def update(self, payload: Any) -> None:
         """Merge a validated extraction into the session."""
-        self.extracted.update(parse_extraction(payload))
+        parsed = parse_extraction(payload)
+        declined = parsed.pop("declined", [])
+        self.extracted.update(parsed)
+        for name in declined:
+            if name not in self.extracted and name not in self.declined:
+                self.declined.append(name)
+        # A field that has since been extracted is no longer declined.
+        self.declined = [n for n in self.declined if n not in self.extracted]
 
     def pending(self) -> list[str]:
-        """Required fields still missing, in question priority order."""
-        return [n for n in REQUIRED_FIELDS if n not in self.extracted]
+        """Required fields still missing (neither extracted nor declined)."""
+        return [
+            n
+            for n in REQUIRED_FIELDS
+            if n not in self.extracted and n not in self.declined
+        ]
 
     def complete(self) -> bool:
         return not self.pending()
 
     def ask_next(self) -> str | None:
-        """Next question text, or None when done or out of questions."""
-        if len(self.asked) >= MAX_QUESTIONS:
+        """Next question text, or None when every required field is resolved."""
+        pending = self.pending()
+        if not pending:
             return None
-        for name in self.pending():
+        for name in pending:
             if name not in self.asked:
                 self.asked.append(name)
                 return next(f.question for f in FIELD_DEFS if f.name == name)
-        return None
+        # The answer did not map to a field: ask the first pending one again.
+        return next(f.question for f in FIELD_DEFS if f.name == pending[0])
 
     def questions_remaining(self) -> int:
-        """How many more questions could still be asked (no side effects)."""
-        if len(self.asked) >= MAX_QUESTIONS:
-            return 0
+        """Pending fields not asked yet (no side effects)."""
         return sum(1 for n in self.pending() if n not in self.asked)
 
     def can_confirm(self) -> bool:
-        """True when the confirm card should show (complete or exhausted)."""
-        if self.complete():
-            return bool(self.extracted)
-        return bool(self.asked) and self.questions_remaining() == 0
+        """True when the confirm card should show: every required field resolved."""
+        return self.complete() and bool(self.extracted or self.declined)
 
     def values(self) -> dict[str, Any]:
         """Extracted fields with intake defaults filling any gaps."""
@@ -249,7 +306,7 @@ class IntakeSession:
 
     def defaults_used(self) -> list[str]:
         """Required fields that will be filled from defaults, not the user."""
-        return [n for n in self.pending()]
+        return [n for n in REQUIRED_FIELDS if n not in self.extracted]
 
 
 def to_simulation_spec(

@@ -12,8 +12,7 @@ from experiment_flight_sim import DESIGNS, FAILURES, RoutingLog, run_simulation
 from experiment_flight_sim.intake import (
     SIMULATION_DEFAULTS,
     IntakeSession,
-    extract_json,
-    parse_messages,
+    parse_turn,
     risks_to_failures,
     to_simulation_spec,
     unit_to_designs,
@@ -104,26 +103,28 @@ else:
         line = f"**Extracted:** {filled}"
         if intake.pending():
             line += f" · missing: {', '.join(intake.pending())}"
+        if intake.declined:
+            line += f" · will default: {', '.join(intake.declined)}"
         st.markdown(line)
 
     prompt = st.chat_input("Describe the experiment you want to run…")
     if prompt:
         st.session_state["chat"].append({"role": "user", "content": prompt})
         try:
-            response = nexus.complete(
-                parse_messages(st.session_state["chat"]),
-                log=intake_log,
-                step="Parse",
+            before_declined = set(intake.declined)
+            payload = parse_turn(nexus, st.session_state["chat"], log=intake_log)
+            intake.update(payload)
+            newly_declined = [d for d in intake.declined if d not in before_declined]
+            prefix = (
+                f"Got it — I'll use defaults for: {', '.join(newly_declined)}. "
+                if newly_declined
+                else ""
             )
-            intake.update(extract_json(response.text))
             if intake.complete():
-                reply = "I have everything I need — confirm the setup below."
+                reply = prefix + "I have everything I need — confirm the setup below."
             else:
                 question = intake.ask_next()
-                reply = question if question else (
-                    "That's all the questions I'll ask. I'll suggest defaults "
-                    "for the rest — confirm below."
-                )
+                reply = prefix + (question or "Confirm the setup below.")
         except ValueError:
             reply = (
                 "I couldn't turn that into settings — could you rephrase, with "

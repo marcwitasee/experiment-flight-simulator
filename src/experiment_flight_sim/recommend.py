@@ -218,6 +218,7 @@ def recommend(
                 log=log,
                 step="Recommend",
                 max_tokens=700,
+                response_format={"type": "json_object"},
             )
             parsed = parse_recommendation(extract_json(response.text), designs)
             return Recommendation(

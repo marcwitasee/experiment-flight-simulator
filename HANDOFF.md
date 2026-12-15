@@ -30,11 +30,18 @@ in the deployed app), then starts.
   logged in the routing log. Added tests that `to_simulation_spec` always
   returns every required contract spec key, including when all values are
   defaulted.
+- Intake chat fixes after live testing: Parse now requests JSON mode
+  (`response_format={"type": "json_object"}`) and retries once if the model
+  replies in prose — some Nexus routes ignored the JSON-only prompt, which
+  surfaced as "I couldn't turn that into settings". Removed the 4-question cap:
+  the interview continues until every required field is filled or the user says
+  they cannot provide it, then says it will fall back to defaults. Spec, README,
+  build plan, and ADR 0002 updated to match.
 
 **In progress** (branch, what is left)
 - Nothing mid-flight on `main`.
 
-**Tests**: 48 passing locally on `main` (37 + 9 + 2 new); CI on `main`: check. Golden question 1: not run (nothing deployed; golden set due Wed). Intake chat and Recommend both verified live in the local app.
+**Tests**: 53 passing locally on `main` (37 + 9 + 2 + 5 new); CI on `main`: check. Golden question 1: not run (nothing deployed; golden set due Wed). Intake chat and Recommend both verified live in the local app.
 
 **Decisions made** (and why)
 - Plug-in signatures approved as written in `docs/interface-contract.md`

@@ -35,7 +35,7 @@ A flight simulator for experiments: your users aren't independent, but standard 
 A short form-filling chat turns the user's question into a fixed spec, then asks them to confirm it.
 
 1. The LLM fills the spec fields it can from the question: change, metric, unit, baseline, traffic and smallest lift worth detecting.
-2. Plain code picks the next question from the missing fields, at most 3–4 questions in total.
+2. Plain code picks the next question from the missing fields and keeps asking until every field is filled or the user says they cannot provide it; it then says it will fall back to defaults.
 3. Anything still missing gets a default that is labeled as a default.
 4. A confirm step shows the full spec before anything runs.
 

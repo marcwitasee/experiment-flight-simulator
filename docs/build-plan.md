@@ -120,7 +120,7 @@ The red team agent is the top stretch feature because it puts Nexus model routin
 | --- | --- | --- | --- | --- |
 | 1 | Red team agent | Validation gate and attack-damage scoring, \~3 h | Agent loop, parallel fast-model calls, retry on failed test, routing log UI, Ultra-fast vs. standard timing comparison, 5–6 h | Steps below |
 | 2 | Run all failure modes by default | Ranking logic, 1 h | Report UI, 1 h | Report shows the top 2 risks first; the user can deprioritize the rest |
-| 3 | Intake chat | Question wording and labeled defaults, 1 h | Form-filling loop and confirm card, 2 h | LLM fills a fixed spec (change, metric, unit, baseline, traffic, smallest lift worth detecting) and lists missing fields; plain code picks the next question, at most 3–4. Baseline: upload a sample CSV or answer 3 quick questions |
+| 3 | Intake chat | Question wording and labeled defaults, 1 h | Form-filling loop and confirm card, 2 h | LLM fills a fixed spec (change, metric, unit, baseline, traffic, smallest lift worth detecting) and lists missing fields; plain code picks the next question until every field is filled or the user declines. Baseline: upload a sample CSV or answer 3 quick questions |
 | 4 | Second demo scenario | B2B SaaS upgrades with account-level randomization (team seats), 2 h | — | Shows the agent choosing a different unit of randomization |
 | 5 | CSV calibration (if time) | `calibrate(df)` returning the same param spec, 2–3 h | Upload and column check, 1 h | Columns: date, region\_id, user\_id, metric. Raw rows are discarded after summarizing |
 |  | **Total** | **9–10 h** | **9–10 h** |  |
