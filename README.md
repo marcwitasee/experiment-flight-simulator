@@ -73,8 +73,8 @@ Demo speed target: the default grid finishes in under 30 seconds.
 
 | Path | Purpose |
 | --- | --- |
-| `app.py` | Streamlit UI: controls, heatmap, results, recommendation, routing log |
-| `src/experiment_flight_sim/` | Simulation engine (stub until Day 2) |
+| `app.py` | Streamlit UI: chat intake, controls, heatmap, results, routing log |
+| `src/experiment_flight_sim/` | Simulation engine (stub until Day 2), intake schema, Nexus client, routing log |
 | `tests/` | Contract tests for `run_simulation` |
 | `docs/spec.md` | Product spec: scenario, designs, failure modes, outputs, validation |
 | `docs/build-plan.md` | Roles, day-by-day schedule, testing, evaluation, stretch features |
@@ -91,7 +91,17 @@ pip install -e ".[dev]"
 streamlit run app.py
 ```
 
-The app currently runs against the stub engine, so every number is synthetic.
+### Chat intake (Nexus Auto)
+
+With a Fireworks key, the app interviews you in chat and fills the spec from
+your answers. Without a key it falls back to the manual sidebar form.
+
+```bash
+echo 'FIREWORKS_API_KEY=fw-...' > .env   # .env is gitignored
+```
+
+The app currently runs against the stub engine, so every simulation number is
+synthetic.
 
 ## Author
 

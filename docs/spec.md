@@ -126,5 +126,9 @@ A 2–3 minute video in five beats.
 
 ## Open questions
 
-- Does Nexus Auto report which model it picked for each call, or can a step be
-  pinned to a model? (Kickoff question.)
+- ~~Does Nexus Auto report which model it picked for each call, or can a step
+  be pinned to a model?~~ **Resolved (Dec 14):** Nexus Auto is
+  OpenAI-compatible (`https://api.fireworks.ai/inference/v1`, model `"auto"`),
+  and the response's `model` field names the model actually served — the
+  routing log reads it directly. A step can also be pinned by passing a
+  specific model ID instead of `"auto"`. See `docs/decisions/0002-nexus-auto.md`.

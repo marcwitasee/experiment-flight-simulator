@@ -1,29 +1,25 @@
-"""Streamlit skeleton for the Experiment Flight Simulator.
+"""Streamlit app for the Experiment Flight Simulator.
 
-Runs against the Day 1 stub, so every number shown is synthetic. The layout is
-the real one: controls in the sidebar, heatmap and results table in the main
-pane, recommendation and routing log below.
+With a Fireworks key, the app interviews the user in chat to fill the spec
+(agent Parse step); without one it falls back to the manual sidebar form.
+Both paths feed the same dashboard, which runs against the stub engine.
 """
 
 import pandas as pd
 import streamlit as st
 
 from experiment_flight_sim import DESIGNS, FAILURES, RoutingLog, run_simulation
+from experiment_flight_sim.intake import (
+    SIMULATION_DEFAULTS,
+    IntakeSession,
+    extract_json,
+    parse_messages,
+    risks_to_failures,
+    to_simulation_spec,
+    unit_to_designs,
+)
+from experiment_flight_sim.nexus import NexusClient
 
-DEFAULT_SPEC = {
-    "n_users": 50_000,
-    "n_regions": 20,
-    "days": 28,
-    "baseline": 0.8,
-    "true_effect": 0.03,
-    "split": 0.5,
-    "spillover_leak": 0.30,
-    "srm_loss": 0.05,
-    "peek_daily": 28,
-    "novelty_mult": 3.0,
-    "novelty_half_life": 5.0,
-    "carryover": 0.50,
-}
 DEFAULT_DESIGNS = ["user_level", "switchback"]
 DEFAULT_FAILURES = ["none", "spillover", "srm", "peeking"]
 DEFAULT_RUNS = 500
@@ -43,6 +39,12 @@ FAILURE_LABELS = {
     "novelty": "Novelty decay",
     "carryover": "Carryover",
 }
+
+INTRO = (
+    "Hi! Tell me about the experiment you're thinking of running — what change "
+    "are you considering, and on what metric? I'll ask a few follow-ups, then "
+    "crash-test designs against simulated failure modes."
+)
 
 
 @st.cache_data(show_spinner=False)
@@ -105,24 +107,134 @@ st.caption(
     "**Stub engine — every number below is synthetic.**"
 )
 
+# ---------------------------------------------------------------- intake chat
+nexus = NexusClient.from_env()
+
+if nexus is None:
+    st.info(
+        "**Chat intake is off** — set `FIREWORKS_API_KEY` (environment variable "
+        "or a `.env` file) to let the agent interview you. The manual controls "
+        "in the sidebar work either way."
+    )
+else:
+    if "chat" not in st.session_state:
+        st.session_state["chat"] = [{"role": "assistant", "content": INTRO}]
+        st.session_state["intake"] = IntakeSession()
+        st.session_state["intake_log"] = RoutingLog()
+
+    intake = st.session_state["intake"]
+    intake_log = st.session_state["intake_log"]
+
+    st.subheader("Experiment intake")
+    for message in st.session_state["chat"]:
+        with st.chat_message(message["role"]):
+            st.write(message["content"])
+
+    if intake.extracted or intake.pending():
+        filled = ", ".join(f"`{name}`" for name in intake.extracted) or "nothing yet"
+        line = f"**Extracted:** {filled}"
+        if intake.pending():
+            line += f" · missing: {', '.join(intake.pending())}"
+        st.markdown(line)
+
+    prompt = st.chat_input("Describe the experiment you want to run…")
+    if prompt:
+        st.session_state["chat"].append({"role": "user", "content": prompt})
+        try:
+            response = nexus.complete(
+                parse_messages(st.session_state["chat"]),
+                log=intake_log,
+                step="Parse",
+            )
+            intake.update(extract_json(response.text))
+            if intake.complete():
+                reply = "I have everything I need — confirm the setup below."
+            else:
+                question = intake.ask_next()
+                reply = question if question else (
+                    "That's all the questions I'll ask. I'll suggest defaults "
+                    "for the rest — confirm below."
+                )
+        except ValueError:
+            reply = (
+                "I couldn't turn that into settings — could you rephrase, with "
+                "the numbers spelled out?"
+            )
+        except Exception as exc:  # noqa: BLE001 - show the user, don't crash the app
+            reply = f"The model call failed ({exc}). Try again, or use the sidebar."
+        st.session_state["chat"].append({"role": "assistant", "content": reply})
+        st.rerun()
+
+    if intake.can_confirm():
+        values = intake.values()
+        defaulted = intake.defaults_used()
+        with st.form("confirm_intake"):
+            st.markdown("**Confirm the setup**")
+            if defaulted:
+                st.caption(f"Using defaults for: {', '.join(defaulted)} — edit below.")
+            col1, col2 = st.columns(2)
+            baseline = col1.number_input(
+                "Baseline (metric value today)", min_value=0.01, max_value=1_000.0,
+                value=float(values["baseline"]), step=0.05, format="%.2f",
+            )
+            effect = col2.number_input(
+                "Smallest lift worth detecting (%)", min_value=0.1, max_value=50.0,
+                value=abs(float(values["minimum_effect_pct"])), step=0.5,
+            )
+            traffic = col1.number_input(
+                "Users in the test", min_value=100, max_value=10_000_000,
+                value=int(values["traffic_users"]), step=1_000,
+            )
+            days = col2.number_input(
+                "Duration (days)", min_value=1, max_value=90,
+                value=int(values["duration_days"]), step=1,
+            )
+            unit = st.selectbox(
+                "Randomization unit hint",
+                options=["user", "region", "window"],
+                index=["user", "region", "window"].index(values.get("unit") or "user"),
+            )
+            risks = st.text_input(
+                "Known risks (comma-separated)",
+                value=", ".join(intake.extracted.get("known_risks", [])),
+            )
+            if st.form_submit_button("Run simulation", type="primary"):
+                confirmed = {
+                    "baseline": float(baseline),
+                    "minimum_effect_pct": float(effect),
+                    "traffic_users": int(traffic),
+                    "duration_days": int(days),
+                }
+                risk_list = [r.strip() for r in risks.split(",") if r.strip()]
+                st.session_state["spec"] = to_simulation_spec(confirmed)
+                st.session_state["designs"] = tuple(unit_to_designs(unit))
+                st.session_state["failures"] = tuple(
+                    risks_to_failures(risk_list or None)
+                )
+                st.session_state["chat"].append(
+                    {"role": "assistant", "content": "Confirmed — results below."}
+                )
+                st.rerun()
+
+# ---------------------------------------------------------------- manual form
 with st.sidebar:
     st.header("Experiment")
     with st.form("controls"):
         n_users = st.number_input("Users", min_value=1_000, max_value=10_000_000,
-                                  value=DEFAULT_SPEC["n_users"], step=1_000)
+                                  value=SIMULATION_DEFAULTS["n_users"], step=1_000)
         n_regions = st.number_input("Regions", min_value=2, max_value=200,
-                                    value=DEFAULT_SPEC["n_regions"], step=1)
+                                    value=SIMULATION_DEFAULTS["n_regions"], step=1)
         days = st.number_input("Duration (days)", min_value=1, max_value=90,
-                               value=DEFAULT_SPEC["days"], step=1)
+                               value=SIMULATION_DEFAULTS["days"], step=1)
         baseline = st.number_input("Baseline orders / user / week", min_value=0.01,
-                                   max_value=10.0, value=DEFAULT_SPEC["baseline"],
+                                   max_value=10.0, value=SIMULATION_DEFAULTS["baseline"],
                                    step=0.05, format="%.2f")
         true_effect_pct = st.number_input("True effect (%)", min_value=-50.0,
                                           max_value=50.0,
-                                          value=DEFAULT_SPEC["true_effect"] * 100,
+                                          value=SIMULATION_DEFAULTS["true_effect"] * 100,
                                           step=0.5)
         split = st.slider("Treatment split", min_value=0.1, max_value=0.9,
-                          value=DEFAULT_SPEC["split"], step=0.05)
+                          value=SIMULATION_DEFAULTS["split"], step=0.05)
 
         st.subheader("Designs")
         designs = st.multiselect(
@@ -138,17 +250,17 @@ with st.sidebar:
 
         with st.expander("Failure settings"):
             spillover_leak = st.slider("Spillover leak", 0.0, 1.0,
-                                       DEFAULT_SPEC["spillover_leak"], 0.05)
+                                       SIMULATION_DEFAULTS["spillover_leak"], 0.05)
             srm_loss = st.slider("SRM missing share", 0.0, 0.5,
-                                 DEFAULT_SPEC["srm_loss"], 0.01)
+                                 SIMULATION_DEFAULTS["srm_loss"], 0.01)
             peek_daily = st.number_input("Peeking looks", min_value=1, max_value=90,
-                                         value=DEFAULT_SPEC["peek_daily"], step=1)
+                                         value=SIMULATION_DEFAULTS["peek_daily"], step=1)
             novelty_mult = st.slider("Novelty multiplier", 1.0, 5.0,
-                                     DEFAULT_SPEC["novelty_mult"], 0.5)
+                                     SIMULATION_DEFAULTS["novelty_mult"], 0.5)
             novelty_half_life = st.slider("Novelty half-life (days)", 1.0, 30.0,
-                                          DEFAULT_SPEC["novelty_half_life"], 1.0)
+                                          SIMULATION_DEFAULTS["novelty_half_life"], 1.0)
             carryover = st.slider("Carryover share", 0.0, 1.0,
-                                  DEFAULT_SPEC["carryover"], 0.05)
+                                  SIMULATION_DEFAULTS["carryover"], 0.05)
 
         st.subheader("Simulation")
         n_runs = st.number_input("Runs per cell", min_value=10, max_value=5_000,
@@ -181,7 +293,7 @@ if submitted:
     st.session_state["seed"] = int(seed)
 
 if "spec" not in st.session_state:
-    st.session_state["spec"] = DEFAULT_SPEC
+    st.session_state["spec"] = dict(SIMULATION_DEFAULTS)
     st.session_state["designs"] = tuple(DEFAULT_DESIGNS)
     st.session_state["failures"] = tuple(DEFAULT_FAILURES)
     st.session_state["n_runs"] = DEFAULT_RUNS
@@ -193,9 +305,10 @@ failures = st.session_state["failures"]
 n_runs = st.session_state["n_runs"]
 seed = st.session_state["seed"]
 
-routing_log = RoutingLog()
+# ---------------------------------------------------------------- dashboard
+run_log = RoutingLog()
 with st.spinner("Running simulations…"):
-    with routing_log.step("Simulate", model="local Python"):
+    with run_log.step("Simulate", model="local Python"):
         results = _run(spec, designs, failures, n_runs, seed)
 
 cells = len(designs) * len(failures)
@@ -235,7 +348,14 @@ st.success(_recommendation(results))
 
 st.subheader("Routing log")
 with st.expander("Agent steps", expanded=False):
-    log_display = routing_log.to_dataframe().rename(
+    intake_log = st.session_state.get("intake_log")
+    frames = [log.to_dataframe() for log in (intake_log, run_log) if len(log)]
+    log_df = (
+        pd.concat(frames, ignore_index=True)
+        if frames
+        else pd.DataFrame(columns=["step", "model", "seconds"])
+    )
+    log_display = log_df.rename(
         columns={
             "step": "Step",
             "model": "Model",
@@ -247,9 +367,12 @@ with st.expander("Agent steps", expanded=False):
         }
     )
     st.dataframe(log_display, hide_index=True, width="stretch")
-    totals = routing_log.totals()
-    st.caption(
-        f"{totals['steps']} step(s) · {totals['seconds']:.2f}s · "
-        f"{totals['total_tokens']:,} tokens"
+    total_steps = len(log_df)
+    total_seconds = log_df["seconds"].sum() if len(log_df) else 0.0
+    total_tokens = (
+        int(log_df["total_tokens"].fillna(0).sum())
+        if "total_tokens" in log_df
+        else 0
     )
-    st.caption("Parse, Plan, and Recommend populate once the agent layer lands.")
+    st.caption(f"{total_steps} step(s) · {total_seconds:.2f}s · {total_tokens:,} tokens")
+    st.caption("Plan and Recommend populate once the agent layer grows.")
