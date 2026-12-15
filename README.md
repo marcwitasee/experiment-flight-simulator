@@ -1,5 +1,7 @@
 # Experiment Flight Simulator
 
+[![CI](https://github.com/marcwitasee/experiment-flight-simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/marcwitasee/experiment-flight-simulator/actions/workflows/ci.yml)
+
 A flight simulator for experiments: crash-test an A/B test design against
 simulated failure scenarios before spending weeks of traffic on it.
 
