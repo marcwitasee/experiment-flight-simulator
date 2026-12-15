@@ -8,6 +8,35 @@ The next person reads this note, runs the end-to-end check (golden question 1
 in the deployed app), then starts.
 
 ---
+## 2026-12-14 · Stats lead · ~1.5 h (late shift)
+
+**Done** (all on branch `stats-engine`, not merged)
+- Plug-in signatures proposed in `docs/interface-contract.md` (design = `assign` + `estimate`; failure = `apply` + optional `looks`).
+- `data.py`: synthetic data generator (orders per user per day, Poisson; users and clusters differ; weekly pattern).
+- `designs/user_level.py` and `designs/switchback.py` (region × day cells, regression with region and day effects).
+- `engine.py` (Monte Carlo core) and `validation.py` (`validate_design`, `validate_failure`).
+- `tests/test_designs.py`: both designs pass validation (bias, coverage, false positives).
+
+**In progress** (branch, what is left)
+- Nothing mid-flight. Stub NOT swapped yet (see blocker below).
+
+**Tests**: 37 passing locally (your 30 + 7 new). CI on `stats-engine`: check. Golden question 1: not run (nothing deployed).
+
+**Decisions made** (and why)
+- Data columns renamed by role: `region_id` → `cluster_id`, `user_id` → `unit_id`, so the SaaS team-seats scenario (accounts) fits the same code.
+- False-positive pass band is 3–7%, not 4–6%: with 500 runs the noise alone is about ±1 point, so 4–6% would fail a correct design ~30% of the time.
+- Every failure module must name its strength setting, e.g. `INTENSITY_KEY = "spillover_leak"`, so validation can switch it off and check it does nothing. The red team agent's prompt needs this rule.
+- Switchback accepts an optional new spec key `block_days` (default 1). After carryover exists, the engine will try 1, 2, 3 and 7 days and recommend the shortest unbiased one.
+- Later in the week: a `metric_type` spec key (count | binary | amount); MVP stays count only.
+
+**Questions for you / blocked on**
+- **Please don't swap the stub on Tuesday.** The engine is correct but too slow at 50k users (~2.5 min per cell, ~15 min for the default grid; the contract tests would take ~1 h). I'll speed it up first thing tomorrow and do the swap myself.
+- OK with the plug-in signatures and the `cluster_id` / `unit_id` rename?
+- OK with the new spec keys `block_days` and (later) `metric_type`?
+- Can you review and merge `stats-engine` once CI is green?
+
+**Start here next shift** (stats lead)
+- Speed-up (sum Poisson draws per unit / per region-block), then swap the stub, then Tuesday's failure modes.
 
 ## 2026-12-14 · Eng lead · ~2.5 h
 
