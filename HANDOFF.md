@@ -9,6 +9,73 @@ in the deployed app), then starts.
 
 ---
 
+## 2026-12-14 · Eng lead · ~2.5 h
+
+**Done**
+- Public repo at github.com/marcwitasee/experiment-flight-simulator, `main`
+  protected by CI: pytest + ruff on every push, both green.
+- `pyproject.toml` (Python ≥3.11, NumPy/pandas/statsmodels/Streamlit/openai;
+  dev extras pytest, pytest-cov, ruff). `src/` layout.
+- `run_simulation` **stub** in the exact contract shape: deterministic fake
+  rows, validated design/failure names, failure modes move in the expected
+  direction. The real engine replaces only the body.
+- Streamlit skeleton: sidebar form, designs × failures heatmap with a
+  bias / false-positive toggle, results table, recommendation, routing log.
+  Dashboard now renders only after an explicit run.
+- `RoutingLog` wrapper: times each step, captures prompt/completion/total
+  tokens from either naming convention, logs failures and re-raises.
+- Nexus Auto client (`nexus.py`): OpenAI-compatible endpoint, model `"auto"`,
+  key from `FIREWORKS_API_KEY` or gitignored `.env`. Records the **served**
+  model per call — the kickoff open question is resolved.
+- LLM intake chat (Parse step): fixed JSON schema, plain-code validation,
+  missing-field tracking, ≤4 template questions, confirm card with editable
+  defaults; manual sidebar fallback when no key. Live-tested against Nexus:
+  Parse routed to `deepseek-v4p1-flash-1017-ultrafast` in 1.8 s, 627 tokens,
+  extracted every field correctly except the one it then asked about.
+- Docs: spec, build plan, interface contract, ADRs 0001–0002.
+
+**In progress** (branch, what is left)
+- Nothing mid-flight. Next candidates: Recommend step (LLM writes the
+  recommendation from the results table), Plan step (LLM picks designs and
+  failure modes), deployment prep.
+
+**Tests**: CI green on `main`. 30 passing locally: 6 contract, 6 routing,
+18 intake/nexus (all offline, fake client). Golden question 1 end-to-end in a
+deployed app: **not run yet — nothing is deployed**.
+
+**Decisions made** (and why)
+- Interface contract unchanged; stub swaps out behind it.
+- LLM extracts into a fixed schema; plain code validates and picks questions
+  (build plan's rule — the model never invents schema or estimators).
+- Nexus Auto called through the OpenAI SDK; `response.model` feeds the
+  routing log. See `docs/decisions/0002-nexus-auto.md`.
+- Manual sidebar stays as the offline fallback, so demos and CI never depend
+  on a live API.
+- Deployment key model (hosted key vs user-provided) **deferred** — revisit
+  before deploy. Note: deployed Streamlit apps read `st.secrets`, which
+  `find_api_key()` does not check yet; it reads env and `.env` only.
+
+**Questions for you / blocked on**
+- Agree with the intake fields and defaults (baseline 0.8, effect 3%,
+  traffic 50k, duration 28)? They came from the spec, but you own them.
+- The contract says every design and failure mode is a plug-in with a fixed
+  signature, but those per-module signatures aren't written down yet. Can you
+  propose them before building the real engine?
+- The stub's fake magnitudes (70% of effect surviving spillover, peeking FPR
+  ~0.19) are placeholders — replace with whatever the real engine produces.
+- Recommend step or Plan step next? My vote is Recommend (Tuesday's plan).
+
+**Start here next shift**
+- Read `docs/interface-contract.md`, then propose the plug-in signatures for
+  designs and failure modes so the engine can slot in behind the contract.
+- Replace the stub body with the real engine and run `pytest` — the contract
+  tests should stay green without edits.
+
+---
+
+## Template
+
+```markdown
 ## <date> · <Stats lead | Eng lead> · <hours worked>
 
 **Done**
@@ -27,3 +94,4 @@ in the deployed app), then starts.
 
 **Start here next shift**
 -
+```
