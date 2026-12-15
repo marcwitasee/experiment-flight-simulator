@@ -9,6 +9,42 @@ in the deployed app), then starts.
 
 ---
 
+## 2026-12-15 · Eng lead · spec sync
+
+**Done**
+- New spec (Dec 13 version) synced to `docs/spec.md`; the new build plan was
+  byte-identical to the existing one, so no change there. Root duplicates
+  removed.
+- README pitch and agent flow updated to the interference-first framing.
+
+**In progress** (branch, what is left)
+- Nothing code-side; assessing gaps the new spec introduces (see below).
+
+**Tests**: unchanged — CI green, 30 passing. Nothing deployed yet.
+
+**Decisions made** (and why)
+- `docs/spec.md` is the canonical spec; root copies removed to prevent drift.
+
+**Questions for you / blocked on**
+- **Swept failure settings** are new and not built. Each knob should run over
+  a range and the output become the break-even threshold where a design stops
+  being right. Does that extend `run_simulation` (contract change) or sit on
+  top as a sweep orchestrator? And how is "break-even" defined — first knob
+  where bias > 5% or FPR > 6%?
+- **CSV calibration** (`calibrate(df)` over date, region_id, user_id, metric)
+  is now in scope. Confirm it returns only the spec and the raw rows are
+  discarded.
+- **Demo 2** needs an account randomization unit. Map "account" to the geo /
+  cluster design?
+- Novelty and carryover are now "next step (red team covers it)". Keep them
+  selectable in the UI or hide them?
+
+**Start here next shift**
+- Review the new spec against `docs/spec.md`, answer the four questions, then
+  propose the sweep interface before the engine work starts.
+
+---
+
 ## 2026-12-14 · Eng lead · ~2.5 h
 
 **Done**
