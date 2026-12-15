@@ -83,9 +83,9 @@ Demo speed target: the default grid finishes in under 30 seconds.
 
 | Path | Purpose |
 | --- | --- |
-| `app.py` | Streamlit UI: chat intake, controls, heatmap, results, routing log |
-| `src/experiment_flight_sim/` | Simulation engine (stub until Day 2), intake schema, Nexus client, routing log |
-| `tests/` | Contract, routing, intake, and Nexus tests (offline) |
+| `app.py` | Streamlit UI: chat intake, controls, heatmap, results, recommendation, routing log |
+| `src/experiment_flight_sim/` | Simulation engine (stub until Day 2), designs, validation, intake, recommendation, Nexus client, routing log |
+| `tests/` | Contract, design, routing, intake, recommendation, and Nexus tests (offline) |
 | `docs/spec.md` | Product spec: pitch, scenarios, intake, designs, failure modes, agent flow, evaluation |
 | `docs/build-plan.md` | Roles, day-by-day schedule, testing, evaluation, stretch features |
 | `docs/interface-contract.md` | `run_simulation` signature, spec keys, returned columns, plug-in rules |
@@ -104,7 +104,8 @@ streamlit run app.py
 ### Chat intake (Nexus Auto)
 
 With a Fireworks key, the app interviews you in chat and fills the spec from
-your answers. Without a key it falls back to the manual sidebar form.
+your answers. The Recommend step also calls Nexus Auto; without a key it falls
+back to a deterministic recommendation, and the sidebar form stays available.
 
 ```bash
 echo 'FIREWORKS_API_KEY=fw-...' > .env   # .env is gitignored

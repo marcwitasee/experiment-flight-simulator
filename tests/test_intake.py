@@ -114,6 +114,45 @@ def test_to_simulation_spec_mapping():
     assert spec["n_regions"] == 20  # untouched defaults survive
 
 
+# Spec keys required by docs/interface-contract.md (block_days and metric_type
+# are optional). The build plan's Agent-layer rule is "Spec JSON has every
+# required field".
+CONTRACT_SPEC_KEYS = (
+    "n_users",
+    "n_regions",
+    "days",
+    "baseline",
+    "true_effect",
+    "split",
+    "spillover_leak",
+    "srm_loss",
+    "peek_daily",
+    "novelty_mult",
+    "novelty_half_life",
+    "carryover",
+)
+
+
+def test_default_intake_spec_has_every_required_key():
+    # A fresh session has extracted nothing: every value comes from defaults.
+    spec = to_simulation_spec(IntakeSession().values())
+
+    missing = [key for key in CONTRACT_SPEC_KEYS if key not in spec]
+    assert missing == []
+    assert all(spec[key] is not None for key in CONTRACT_SPEC_KEYS)
+
+
+def test_spec_has_every_required_key_with_partial_extraction():
+    session = IntakeSession()
+    session.update({"change": "free delivery", "metric": "orders per user per week"})
+    spec = to_simulation_spec(session.values())
+
+    missing = [key for key in CONTRACT_SPEC_KEYS if key not in spec]
+    assert missing == []
+    assert spec["n_users"] == 50_000  # defaulted, still present
+    assert spec["true_effect"] == pytest.approx(0.03)
+
+
 def test_risks_to_failures_keyword_mapping():
     assert "spillover" in risks_to_failures(["shared couriers in a region"])
     assert "peeking" in risks_to_failures(["we always stop early"])

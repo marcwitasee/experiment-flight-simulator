@@ -24,11 +24,17 @@ in the deployed app), then starts.
   app (Nexus served `deepseek-v4p1-flash-1214-ultrafast`, 2.1 s, 1500 tokens).
   Note: that is an ultra-fast model, while the spec asks for a stronger one —
   pinning a model for step 4 is still open.
+- Agent step 1 (intake) closed out. Live chat smoke test in the local app:
+  question → extraction → one follow-up question → confirm card → run →
+  recommendation pushed back on the preferred `user_level` design; Parse calls
+  logged in the routing log. Added tests that `to_simulation_spec` always
+  returns every required contract spec key, including when all values are
+  defaulted.
 
 **In progress** (branch, what is left)
 - Nothing mid-flight on `main`.
 
-**Tests**: 46 passing locally on `main` (37 + 9 new); CI on `main`: check. Golden question 1: not run (nothing deployed). Recommend step verified live in the local app.
+**Tests**: 48 passing locally on `main` (37 + 9 + 2 new); CI on `main`: check. Golden question 1: not run (nothing deployed; golden set due Wed). Intake chat and Recommend both verified live in the local app.
 
 **Decisions made** (and why)
 - Plug-in signatures approved as written in `docs/interface-contract.md`
