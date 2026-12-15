@@ -1,24 +1,18 @@
-# Spec: Experiment Flight Simulator
+# Experiment Flight Simulator — one-page spec
 
-**Author:** Mayarak Quintero
-**Date:** 2026-12-13
-**Buildathon:** Fireworks Ultra-fast Buildathon, Indie track (build window Dec 14–20, due Dec 21, 1:59 AM Mexico City time)
+Dec 13, 2026 · @Someone
 
 ## Pitch
 
-A flight simulator for experiments: crash-test an A/B test design against
-simulated failure scenarios before spending weeks of traffic on it.
+A flight simulator for experiments: your users aren't independent, but standard power calculators assume they are. We show when that interference breaks your A/B test and which design survives, before you spend weeks of traffic on it.
 
-**For:** product managers and data scientists at marketplace companies,
-especially teams without a dedicated experimentation platform.
+- **For:** small and mid-size teams without experimentation staff whose users affect each other: SaaS team accounts, geo marketing, limited stock or capacity, referral features, pricing.
+- **Entry:** Fireworks Ultra-fast Buildathon, Indie track. Build window Dec 14–20; due Dec 21, 1:59 AM Mexico City time.
+- **Stack:** Python (NumPy, pandas, statsmodels), Streamlit, Nexus Auto.
 
-**Stack:** Python (NumPy, pandas, statsmodels), Streamlit, Nexus Auto.
+## Scenarios
 
-## Scenario
-
-A food-delivery marketplace tests free delivery against the current fee.
-Couriers are shared within a region, which is what makes spillover realistic.
-All numbers below are defaults to review and adjust.
+**Demo 1, delivery fee:** a food-delivery marketplace tests free delivery against the current fee. Couriers are shared within a region, which is what makes spillover realistic. All numbers below are defaults to review and adjust.
 
 | Parameter | Default | Why |
 | --- | --- | --- |
@@ -34,10 +28,22 @@ All numbers below are defaults to review and adjust.
 | Split | 50/50 | Default; adjustable in the app |
 | Simulation runs | 500 per design × failure cell | Keeps Monte Carlo error near ±1 percentage point on rates |
 
+**Demo 2, B2B SaaS upgrades:** a SaaS product tests an upgrade offer. Teammates share seats and influence each other, so the agent randomizes by account instead of by user. This shows the agent choosing a different unit of randomization.
+
+## Intake
+
+A short form-filling chat turns the user's question into a fixed spec, then asks them to confirm it.
+
+1. The LLM fills the spec fields it can from the question: change, metric, unit, baseline, traffic and smallest lift worth detecting.
+2. Plain code picks the next question from the missing fields, at most 3–4 questions in total.
+3. Anything still missing gets a default that is labeled as a default.
+4. A confirm step shows the full spec before anything runs.
+
+For the baseline, the user can answer 3 quick questions or upload an optional CSV (date, region\_id, user\_id, metric). `calibrate(df)` summarizes it into the same spec, and the raw rows are discarded.
+
 ## Designs
 
-Two designs are must-haves for the Wednesday MVP; two more are added Thursday
-to Saturday only after passing validation.
+Two designs are must-haves for the Wednesday MVP; two more are added Thursday to Saturday only after passing validation.
 
 | Design | Randomization unit | Estimator and standard errors | Priority |
 | --- | --- | --- | --- |
@@ -48,87 +54,85 @@ to Saturday only after passing validation.
 
 ## Failure modes
 
-Each failure mode is a separate step that alters the synthetic data, with one
-setting the user can adjust.
+Each failure mode is a separate step that alters the synthetic data, with one setting the user can adjust.
+
+- **All run by default.** The report shows the top 2 risks first, and the user can deprioritize the rest.
+- **Settings are swept, not fixed.** Each knob runs over a range (spillover 0–50%, for example), and the output is the break-even threshold where a design stops giving the right answer.
+- **The agent pushes back.** If the user's preferred design is biased under their risks, the recommendation says so and names a design that survives.
 
 | Failure mode | How it is simulated | Setting (default) | Priority |
 | --- | --- | --- | --- |
-| Spillover | Treated demand ties up shared couriers; control users in the same region see longer delivery times and order less | 30% of the treatment lift leaks to same-region control users | Must-have |
+| Spillover | Treated demand ties up shared couriers; control users in the same region see longer delivery times and order less | Swept 0–50% of the treatment lift leaking to same-region control users (30% as a single-run default) | Must-have |
 | Sample ratio mismatch | Assignment logging fails for some treatment users, skewed toward low-activity users | 5% of low-activity treatment users missing | Must-have |
 | Peeking | Analyst checks daily and stops at the first p < 0.05 | Daily looks over 28 days | Must-have |
-| Novelty decay | Effect starts high and fades to the true effect | Starts at 3× the true effect, half-life 5 days | Stretch |
-| Carryover | Part of a switchback window's effect persists into the next window | 50% carries into one window | Stretch |
+| Novelty decay | Effect starts high and fades to the true effect | Starts at 3× the true effect, half-life 5 days | Next step (red team covers it) |
+| Carryover | Part of a switchback window's effect persists into the next window | 50% carries into one window | Next step (red team covers it) |
 
 ## Outputs
 
-- Metrics per design × failure cell: bias (% of the true effect),
-  false-positive rate (under a null run), power at the planted +3%, and 95%
-  confidence-interval coverage.
-- Heatmap: designs as rows, failure modes as columns, with a toggle between
-  bias and error rate.
-- Recommendation: plain English; names the design, the runtime needed, and the
-  risks that remain.
-- Pre-registration doc (stretch): hypothesis, primary metric, guardrail,
-  randomization unit, stopping rule, analysis plan.
-- Routing log panel: the model used, seconds and tokens for each agent step.
+- **Metrics per design × failure cell:** bias (% of the true effect), false-positive rate (under a null run), power at the planted +3%, and 95% confidence-interval coverage.
+- **Heatmap:** designs as rows, failure modes as columns, with a toggle between bias and error rate.
+- **Recommendation:** plain English; names the design, the runtime needed, and the risks that remain.
+- **Pre-registration doc (stretch):** hypothesis, primary metric, guardrail, randomization unit, stopping rule, analysis plan.
+- **Routing log panel:** the model used, seconds and tokens for each agent step.
 
 ## Agent flow and Nexus routing
 
-The agent picks only from the validated library of designs and failure modes;
-it never invents a new estimator at run time.
+The core flow picks only from the validated library of designs and failure modes. A red team agent then stress-tests the chosen design, and it is where Nexus model routing does the most visible work.
 
-1. **Parse** — turn the plain-English question into a structured spec (unit
-   options, metric, baseline, minimum effect, traffic, duration, known risks).
-   Fast open model.
-2. **Plan** — choose candidate designs and the relevant failure modes, and set
-   their knobs. Stronger model.
-3. **Simulate** — generate the run configuration and execute 500 runs per cell
-   locally in Python. Fast model (Ultra-fast) for any code it writes.
-4. **Recommend** — read the results table and write the recommendation and
-   pre-registration doc. Stronger model.
+**Core flow**
 
-Every step logs the model, latency and tokens, shown in the routing log panel.
+1. **Intake:** a fast model fills the spec through the intake chat above.
+2. **Plan:** a stronger model chooses candidate designs and failure modes.
+3. **Simulate:** 500 runs per cell, locally in Python.
+4. **Recommend:** a stronger model writes the recommendation and the pre-registration doc.
+
+**Red team agent**
+
+1. A strong model proposes 5–10 ways the chosen design could fail, for example delivery backlogs lasting longer than the switchback window.
+2. Fast models write each attack as a plug-in simulation module, in parallel.
+3. Each module runs through the validation rule below automatically; a module that fails is sent back for a retry.
+4. Valid attacks run against every design and are ranked by the damage they do.
+5. Fast models re-tune design parameters, such as the switchback window or cluster size, until a design survives.
+
+Every step logs the model, latency and tokens in the routing log panel. The demo also shows a timing comparison of Ultra-fast against standard models for the parallel attack-writing step.
 
 ## Validation rule
 
-A design or failure mode goes into the app only after passing these tests,
-written as automated tests over 500 runs.
+A design or failure mode goes into the app only after passing these tests, written as automated tests over 500 runs.
 
-- **No failure, +3% effect:** bias under 5% of the true effect; 95% CI coverage
-  between 93% and 97%.
+- **No failure, +3% effect:** bias under 5% of the true effect; 95% CI coverage between 93% and 97%.
 - **Null effect:** false-positive rate between 4% and 6%.
-- **Each failure mode moves results in the expected direction:** spillover pulls
-  the user-level estimate toward zero; peeking inflates the false-positive rate;
-  sample ratio mismatch is flagged by a chi-square check.
+- **Each failure mode moves results in the expected direction:** spillover pulls the user-level estimate toward zero; peeking inflates the false-positive rate; sample ratio mismatch is flagged by a chi-square check.
+
+## Evaluation
+
+The submission shows three kinds of evidence: the engine matches known math, the agent reads questions correctly, and the system makes fewer wrong calls than standard practice.
+
+| Check | What it shows | Scores |
+| --- | --- | --- |
+| Engine vs. known math | Simulated power matches the analytic formula; geo precision loss matches the design effect; failure modes move results as expected | Pass/fail in CI |
+| Agent benchmark | 15–20 plain-English scenarios, including traps such as asking for a user-level test under heavy spillover | Field extraction accuracy, right recommendation, cost and speed per model |
+| Baseline comparison | Same scenarios run by (a) a power calculator plus a user-level test, (b) a plain LLM with no simulation, and (c) our system | Right design, wrong-decision rate (headline), duration error |
+
+The answer key is hand-labeled before any arm runs, and it includes easy cases where default practice is correct.
 
 ## Out of scope
 
 - Synthetic control, diff-in-diff and staggered rollouts (pitched as next steps)
-- Uploading real company data
+- Storing real company data (an uploaded CSV is summarized, then the raw rows are discarded)
 - User accounts or saved projects
 - More than one guardrail metric
 - Bayesian analysis
+
+**Next steps (pitched, not built):** chat history, an experiments log of past tests, automatic predicted-vs-actual recalibration, and hand-built novelty and carryover failure modes.
 
 ## Demo story
 
 A 2–3 minute video in five beats.
 
-1. **Problem (20 s):** a PM wants to test free delivery; a bad design wastes
-   4 weeks of traffic and gives the wrong answer.
-2. **Flawed design (30 s):** type the question; the agent's first candidate is a
-   user-level test that looks fine.
-3. **Crash test (45 s):** the heatmap shows how far spillover pushes the
-   user-level estimate off the true effect.
-4. **Fix (30 s):** the switchback recovers the true effect; the recommendation
-   states the runtime needed.
-5. **Under the hood (30 s):** the routing log shows which model ran each step and
-   how fast; 500 runs × 20 cells = 10,000 simulated experiments.
-
-## Open questions
-
-- ~~Does Nexus Auto report which model it picked for each call, or can a step
-  be pinned to a model?~~ **Resolved (Dec 14):** Nexus Auto is
-  OpenAI-compatible (`https://api.fireworks.ai/inference/v1`, model `"auto"`),
-  and the response's `model` field names the model actually served — the
-  routing log reads it directly. A step can also be pinned by passing a
-  specific model ID instead of `"auto"`. See `docs/decisions/0002-nexus-auto.md`.
+1. **Problem (20 s):** a PM wants to test free delivery; a bad design wastes 4 weeks of traffic and gives the wrong answer.
+2. **Flawed design (30 s):** type the question; the agent's first candidate is a user-level test that looks fine.
+3. **Crash test (45 s):** the heatmap shows how far spillover pushes the user-level estimate off the true effect.
+4. **Fix (30 s):** the switchback recovers the true effect; the recommendation states the runtime needed.
+5. **Under the hood (30 s):** the red team agent attacks the switchback, and the routing log shows which model ran each step and how much faster Ultra-fast is.
