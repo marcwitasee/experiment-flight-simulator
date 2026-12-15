@@ -30,6 +30,8 @@ in the deployed app), then starts.
 - Column rename approved: `region_id` → `cluster_id`, `user_id` → `unit_id`.
 - Spec keys approved: `block_days` (optional, default 1) and `metric_type`
   (optional: `count` | `binary` | `amount`; MVP stays `count` only).
+- FPR pass band updated to 3–7% across `docs/spec.md`, `docs/build-plan.md`,
+  `README.md`, and `docs/interface-contract.md` to match `validation.py`.
 - Accepted the stats lead's request not to swap the stub on Tuesday: she speeds
   up the engine and swaps the stub herself.
 
@@ -47,8 +49,6 @@ in the deployed app), then starts.
   map it to the geo / cluster design?
 - **Novelty and carryover** (still open from yesterday): keep them selectable
   in the UI or hide them?
-- **FPR pass band:** `validation.py` uses 3–7%, the spec still says 4–6% — OK
-  to update the spec to 3–7%?
 
 **Start here next shift** (stats lead)
 - Speed-up, then swap the stub, then Tuesday's failure modes — as in your note.

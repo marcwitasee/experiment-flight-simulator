@@ -102,7 +102,7 @@ Every step logs the model, latency and tokens in the routing log panel. The demo
 A design or failure mode goes into the app only after passing these tests, written as automated tests over 500 runs.
 
 - **No failure, +3% effect:** bias under 5% of the true effect; 95% CI coverage between 93% and 97%.
-- **Null effect:** false-positive rate between 4% and 6%.
+- **Null effect:** false-positive rate between 3% and 7% (500-run Monte Carlo noise is about ±1 point, so the band is 5% ± 2 SE).
 - **Each failure mode moves results in the expected direction:** spillover pulls the user-level estimate toward zero; peeking inflates the false-positive rate; sample ratio mismatch is flagged by a chi-square check.
 
 ## Evaluation

@@ -88,7 +88,7 @@ def looks(spec: dict) -> list[int]:  # optional; default = last day only
 
 ```python
 def validate_design(design, spec, n_runs=500, seed=42) -> dict:
-    """No failure: bias < 5%, CI coverage 93–97%, null false-positive rate 4–6%."""
+    """No failure: bias < 5%, CI coverage 93–97%, null false-positive rate 3–7%."""
 
 def validate_failure(failure, spec, n_runs=200, seed=42) -> dict:
     """Runs, keeps the columns, and changes nothing at intensity 0."""

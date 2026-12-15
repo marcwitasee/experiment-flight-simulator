@@ -73,7 +73,7 @@ red build.
 
 | Layer | Checks | Pass rule |
 | --- | --- | --- |
-| Statistical | Each design × failure cell, fixed seeds, 500 runs | No failure: bias < 5% of true effect, CI coverage 93–97%. Null: false-positive rate 4–6%. Each failure moves results in the expected direction |
+| Statistical | Each design × failure cell, fixed seeds, 500 runs | No failure: bias < 5% of true effect, CI coverage 93–97%. Null: false-positive rate 3–7%. Each failure moves results in the expected direction |
 | Agent | The 5 golden questions | Spec JSON has every required field; recommendation names the expected design |
 | End to end | Golden question 1 in the deployed app | Runs in under 60 seconds and the heatmap renders |
 
