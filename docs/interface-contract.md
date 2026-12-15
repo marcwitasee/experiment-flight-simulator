@@ -48,3 +48,42 @@ These let the red team's AI-written modules be validated automatically:
 2. The validation test (recovers the true effect with no failure, about 5%
    false positives under the null) is a function that can be called on any
    module.
+
+## Plug-in signatures (proposed by stats lead, 2026-12-15, needs eng lead OK)
+
+**Data passed between modules:** one DataFrame per simulated run, one row per
+unit per day. Required columns: `unit_id` (user, seat), `cluster_id` (region,
+account, team), `day`, `treated` (0/1), `outcome`. Modules may add columns but
+must keep columns they don't recognise.
+
+**Design module** (`designs/<name>.py`)
+
+```python
+def assign(data: pd.DataFrame, spec: dict, rng: np.random.Generator) -> np.ndarray:
+    """0/1 treatment per row (user-level, region × time block, ...)."""
+
+def estimate(data: pd.DataFrame, alpha: float = 0.05) -> dict:
+    """Keys: effect, se, ci_low, ci_high, p_value."""
+```
+
+Switchback clusters standard errors by cluster × time block.
+
+**Failure module** (`failures/<name>.py`)
+
+```python
+def apply(data: pd.DataFrame, spec: dict, rng: np.random.Generator) -> pd.DataFrame:
+    """Corrupt the data after assignment, before estimation."""
+
+def looks(spec: dict) -> list[int]:  # optional; default = last day only
+    """Days on which the analyst checks results (used by peeking)."""
+```
+
+**Validation** (callable on any module)
+
+```python
+def validate_design(design, spec, n_runs=500, seed=42) -> dict:
+    """No failure: bias < 5%, CI coverage 93–97%, null false-positive rate 4–6%."""
+
+def validate_failure(failure, spec, n_runs=200, seed=42) -> dict:
+    """Runs, keeps the columns, and changes nothing at intensity 0."""
+```
