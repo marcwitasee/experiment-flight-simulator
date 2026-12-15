@@ -19,7 +19,10 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 
 `n_users`, `n_regions`, `days`, `baseline`, `true_effect`, `split`,
 `spillover_leak`, `srm_loss`, `peek_daily`, `novelty_mult`,
-`novelty_half_life`, `carryover`
+`novelty_half_life`, `carryover`, `block_days`, `metric_type`
+
+- `block_days` — switchback block length in days (optional, default 1).
+- `metric_type` — `count` | `binary` | `amount` (optional; MVP is `count` only).
 
 ### `designs` values
 
@@ -49,12 +52,15 @@ These let the red team's AI-written modules be validated automatically:
    false positives under the null) is a function that can be called on any
    module.
 
-## Plug-in signatures (proposed by stats lead, 2026-12-15, needs eng lead OK)
+## Plug-in signatures (approved 2026-12-15)
 
 **Data passed between modules:** one DataFrame per simulated run, one row per
 unit per day. Required columns: `unit_id` (user, seat), `cluster_id` (region,
 account, team), `day`, `treated` (0/1), `outcome`. Modules may add columns but
 must keep columns they don't recognise.
+
+Columns were renamed by role (approved 2026-12-15): `region_id` → `cluster_id`,
+`user_id` → `unit_id`, so regions and accounts (Demo 2) fit the same code.
 
 **Design module** (`designs/<name>.py`)
 

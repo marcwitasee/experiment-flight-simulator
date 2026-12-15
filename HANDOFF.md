@@ -9,6 +9,52 @@ in the deployed app), then starts.
 
 ---
 
+## 2026-12-15 · Eng lead · contract sign-off
+
+**Done**
+- Merged `stats-engine` into `main` (fast-forward), pushed, deleted the branch.
+- Approved the plug-in signatures, the `cluster_id` / `unit_id` rename, and the
+  new spec keys `block_days` and `metric_type`. `docs/interface-contract.md`
+  updated: signatures marked approved, both keys added to the spec keys list,
+  rename noted.
+
+**In progress** (branch, what is left)
+- Nothing mid-flight on `main`.
+
+**Tests**: 37 passing locally on `main`; CI on `main`: check. Golden question 1: not run (nothing deployed).
+
+**Decisions made** (and why)
+- Plug-in signatures approved as written in `docs/interface-contract.md`
+  (design = `assign` + `estimate`; failure = `apply` + optional `looks`;
+  validation = `validate_design` / `validate_failure`).
+- Column rename approved: `region_id` → `cluster_id`, `user_id` → `unit_id`.
+- Spec keys approved: `block_days` (optional, default 1) and `metric_type`
+  (optional: `count` | `binary` | `amount`; MVP stays `count` only).
+- Accepted the stats lead's request not to swap the stub on Tuesday: she speeds
+  up the engine and swaps the stub herself.
+
+**Questions for you / blocked on**
+- **Switchback time grain:** `docs/spec.md` says region × **2-hour** windows,
+  but the implementation runs on **days** (`block_days=1` = 1-day blocks). Is
+  day-level granularity OK for the demo, or do we need 2-hour windows?
+- **Swept failure settings** (still open from yesterday): should the sweep
+  extend `run_simulation` (contract change) or sit on top as a separate sweep
+  orchestrator? And how is "break-even" defined — first knob where bias > 5% or
+  FPR > 6%?
+- **CSV calibration** (still open from yesterday): confirm `calibrate(df)`
+  returns only the spec and the raw rows are discarded.
+- **Demo 2** (still open from yesterday): "account" is the randomization unit —
+  map it to the geo / cluster design?
+- **Novelty and carryover** (still open from yesterday): keep them selectable
+  in the UI or hide them?
+- **FPR pass band:** `validation.py` uses 3–7%, the spec still says 4–6% — OK
+  to update the spec to 3–7%?
+
+**Start here next shift** (stats lead)
+- Speed-up, then swap the stub, then Tuesday's failure modes — as in your note.
+
+---
+
 ## 2026-12-14 · Stats lead · ~1.5 h (late shift)
 
 **Done** (all on branch `stats-engine`, not merged)
