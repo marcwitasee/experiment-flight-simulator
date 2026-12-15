@@ -1,21 +1,23 @@
 """Simulation engine entry point.
 
-STUB — Day 1 of the build plan. Returns fake but contract-shaped rows so the
-Streamlit UI and agent layer can be built before the real engine lands. The
-stats lead replaces the body of ``run_simulation`` on Day 2 without changing
-the signature or the returned columns (see ``docs/interface-contract.md``).
-
-The fake numbers are deterministic for a given seed and move in the directions
-the real engine should: spillover pulls the user-level estimate toward zero,
-peeking inflates the false-positive rate, and so on.
+Cells whose design and failure plug-ins exist (see ``REAL_DESIGNS`` and
+``REAL_FAILURES``) run the real Monte Carlo engine. Every other cell still
+returns the Day 1 stub's placeholder numbers, which keep the contract shape and
+move in the directions the real engine should. ``is_simulated`` tells the UI
+which is which.
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping, Sequence
 
 import numpy as np
 import pandas as pd
+
+from experiment_flight_sim.designs import switchback, user_level
+from experiment_flight_sim.engine import cell_metrics
+from experiment_flight_sim.intake import SIMULATION_DEFAULTS
 
 DESIGNS: tuple[str, ...] = ("user_level", "switchback", "geo", "cuped")
 FAILURES: tuple[str, ...] = ("none", "spillover", "srm", "peeking", "novelty", "carryover")
@@ -120,6 +122,39 @@ def _cell_row(
     }
 
 
+# Cells the real engine can simulate. Everything else still returns the stub's
+# placeholder numbers until its plug-in lands; see ``is_simulated``.
+REAL_DESIGNS = {"user_level": user_level, "switchback": switchback}
+REAL_FAILURES: dict[str, object] = {"none": None}
+
+
+def is_simulated(design: str, failure: str) -> bool:
+    """True if the cell comes from the real engine, False if it is a placeholder."""
+    return design in REAL_DESIGNS and failure in REAL_FAILURES
+
+
+def _real_cell_row(
+    design: str, failure: str, spec: Mapping[str, object], n_runs: int, seed: int
+) -> dict[str, object]:
+    """Real Monte Carlo result for one cell, seeded by the cell's names."""
+    full_spec = {**SIMULATION_DEFAULTS, **spec}
+    rng = np.random.default_rng([seed, DESIGNS.index(design), FAILURES.index(failure)])
+    start = time.perf_counter()
+    metrics = cell_metrics(REAL_DESIGNS[design], REAL_FAILURES[failure], full_spec, n_runs, rng)
+    return {
+        "design": design,
+        "failure": failure,
+        "n_runs": int(n_runs),
+        "true_effect": metrics["true_effect"],
+        "mean_estimate": round(metrics["mean_estimate"], 6),
+        "bias_pct": round(metrics["bias_pct"], 2),
+        "false_positive_rate": round(metrics["false_positive_rate"], 4),
+        "power": round(metrics["power"], 4),
+        "ci_coverage": round(metrics["ci_coverage"], 4),
+        "runtime_s": round(time.perf_counter() - start, 2),
+    }
+
+
 def run_simulation(
     spec: dict,
     designs: list[str],
@@ -144,7 +179,7 @@ def run_simulation(
     n_runs:
         Monte Carlo runs per cell.
     seed:
-        Seed for reproducible fake results.
+        Seed for reproducible results.
 
     Returns
     -------
@@ -156,7 +191,9 @@ def run_simulation(
     _validate_inputs(spec, designs, failures, n_runs)
 
     rows = [
-        _cell_row(design, failure, spec, n_runs, seed, design_index, failure_index)
+        _real_cell_row(design, failure, spec, n_runs, seed)
+        if is_simulated(design, failure)
+        else _cell_row(design, failure, spec, n_runs, seed, design_index, failure_index)
         for design_index, design in enumerate(designs)
         for failure_index, failure in enumerate(failures)
     ]

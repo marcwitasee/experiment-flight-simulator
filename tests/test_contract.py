@@ -31,7 +31,10 @@ def test_one_row_per_cell():
 def test_deterministic_for_a_seed():
     first = run_simulation(SPEC, list(DESIGNS), list(FAILURES), seed=7)
     second = run_simulation(SPEC, list(DESIGNS), list(FAILURES), seed=7)
-    pd.testing.assert_frame_equal(first, second)
+    # runtime_s is measured wall-clock time, so it legitimately varies.
+    pd.testing.assert_frame_equal(
+        first.drop(columns="runtime_s"), second.drop(columns="runtime_s")
+    )
 
 
 def test_spillover_pulls_user_level_toward_zero():
