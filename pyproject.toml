@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "experiment-flight-simulator"
+version = "0.1.0"
+description = "Crash-test an A/B test design against simulated failure scenarios before spending weeks of traffic on it."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [
+    { name = "Mayarak Quintero" },
+    { name = "Marc Richardson" },
+]
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "statsmodels>=0.14",
+    "streamlit>=1.32",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "ruff>=0.4",
+]
+
+[tool.setuptools]
+# No package yet. When src/experiment_flight_sim/ exists, replace with:
+# [tool.setuptools.packages.find]
+# where = ["src"]
+packages = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
