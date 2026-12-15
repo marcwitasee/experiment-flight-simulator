@@ -26,11 +26,8 @@ dev = [
     "ruff>=0.4",
 ]
 
-[tool.setuptools]
-# No package yet. When src/experiment_flight_sim/ exists, replace with:
-# [tool.setuptools.packages.find]
-# where = ["src"]
-packages = []
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
