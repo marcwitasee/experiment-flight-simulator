@@ -211,6 +211,7 @@ else:
                 st.session_state["failures"] = tuple(
                     risks_to_failures(risk_list or None)
                 )
+                st.session_state["has_results"] = True
                 st.session_state["chat"].append(
                     {"role": "assistant", "content": "Confirmed — results below."}
                 )
@@ -291,13 +292,25 @@ if submitted:
     st.session_state["failures"] = tuple(failures)
     st.session_state["n_runs"] = int(n_runs)
     st.session_state["seed"] = int(seed)
+    st.session_state["has_results"] = True
 
-if "spec" not in st.session_state:
-    st.session_state["spec"] = dict(SIMULATION_DEFAULTS)
-    st.session_state["designs"] = tuple(DEFAULT_DESIGNS)
-    st.session_state["failures"] = tuple(DEFAULT_FAILURES)
-    st.session_state["n_runs"] = DEFAULT_RUNS
-    st.session_state["seed"] = DEFAULT_SEED
+st.session_state.setdefault("n_runs", DEFAULT_RUNS)
+st.session_state.setdefault("seed", DEFAULT_SEED)
+
+# ---------------------------------------------------------------- dashboard
+if not st.session_state.get("has_results"):
+    st.subheader("Get started")
+    if nexus is None:
+        st.info(
+            "Set the experiment in the sidebar, then press **Run simulation** "
+            "to crash-test designs."
+        )
+    else:
+        st.info(
+            "Describe your experiment in the chat above, or set it in the "
+            "sidebar and press **Run simulation**."
+        )
+    st.stop()
 
 spec = st.session_state["spec"]
 designs = st.session_state["designs"]
@@ -305,7 +318,6 @@ failures = st.session_state["failures"]
 n_runs = st.session_state["n_runs"]
 seed = st.session_state["seed"]
 
-# ---------------------------------------------------------------- dashboard
 run_log = RoutingLog()
 with st.spinner("Running simulations…"):
     with run_log.step("Simulate", model="local Python"):
