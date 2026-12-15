@@ -19,26 +19,12 @@ from experiment_flight_sim.intake import (
     unit_to_designs,
 )
 from experiment_flight_sim.nexus import NexusClient
+from experiment_flight_sim.recommend import DESIGN_LABELS, FAILURE_LABELS, recommend
 
 DEFAULT_DESIGNS = ["user_level", "switchback"]
 DEFAULT_FAILURES = ["none", "spillover", "srm", "peeking"]
 DEFAULT_RUNS = 500
 DEFAULT_SEED = 42
-
-DESIGN_LABELS = {
-    "user_level": "User-level",
-    "switchback": "Switchback",
-    "geo": "Geo / cluster",
-    "cuped": "CUPED",
-}
-FAILURE_LABELS = {
-    "none": "No failure",
-    "spillover": "Spillover",
-    "srm": "Sample ratio mismatch",
-    "peeking": "Peeking",
-    "novelty": "Novelty decay",
-    "carryover": "Carryover",
-}
 
 INTRO = (
     "Hi! Tell me about the experiment you're thinking of running — what change "
@@ -76,23 +62,6 @@ def _heatmap(results: pd.DataFrame, value_col: str, fmt: str, by_magnitude: bool
         [{"selector": "th", "props": [("text-align", "left")]}]
     )
     return styled
-
-
-def _recommendation(results: pd.DataFrame) -> str:
-    """Stub recommendation: best design by mean absolute bias, then FPR."""
-    summary = (
-        results.groupby("design", as_index=False)
-        .agg(mean_abs_bias=("bias_pct", lambda s: s.abs().mean()),
-             mean_fpr=("false_positive_rate", "mean"))
-        .sort_values(["mean_abs_bias", "mean_fpr"])
-    )
-    best = summary.iloc[0]
-    label = DESIGN_LABELS.get(best["design"], best["design"])
-    return (
-        f"**{label}** has the smallest average bias across the selected failure "
-        f"modes ({best['mean_abs_bias']:.1f}% of the true effect). "
-        "Stub engine — rerun once the real engine lands before trusting this."
-    )
 
 
 st.set_page_config(
@@ -208,10 +177,12 @@ else:
                 risk_list = [r.strip() for r in risks.split(",") if r.strip()]
                 st.session_state["spec"] = to_simulation_spec(confirmed)
                 st.session_state["designs"] = tuple(unit_to_designs(unit))
+                st.session_state["preferred_design"] = unit_to_designs(unit)[0]
                 st.session_state["failures"] = tuple(
                     risks_to_failures(risk_list or None)
                 )
                 st.session_state["has_results"] = True
+                st.session_state.pop("recommendation", None)
                 st.session_state["chat"].append(
                     {"role": "assistant", "content": "Confirmed — results below."}
                 )
@@ -292,7 +263,9 @@ if submitted:
     st.session_state["failures"] = tuple(failures)
     st.session_state["n_runs"] = int(n_runs)
     st.session_state["seed"] = int(seed)
+    st.session_state["preferred_design"] = None
     st.session_state["has_results"] = True
+    st.session_state.pop("recommendation", None)
 
 st.session_state.setdefault("n_runs", DEFAULT_RUNS)
 st.session_state.setdefault("seed", DEFAULT_SEED)
@@ -356,12 +329,37 @@ display["failure"] = display["failure"].map(FAILURE_LABELS)
 st.dataframe(display, width="stretch", hide_index=True)
 
 st.subheader("Recommendation")
-st.success(_recommendation(results))
+recommendation = st.session_state.get("recommendation")
+if recommendation is None:
+    recommend_log = RoutingLog()
+    with st.spinner("Writing recommendation…"):
+        recommendation = recommend(
+            spec,
+            list(designs),
+            list(failures),
+            results,
+            nexus=nexus,
+            log=recommend_log,
+            preferred_design=st.session_state.get("preferred_design"),
+        )
+    st.session_state["recommendation"] = recommendation
+    st.session_state["recommend_log"] = recommend_log
+st.success(recommendation.text)
+if recommendation.remaining_risks:
+    st.caption(
+        "Remaining risks: "
+        + ", ".join(FAILURE_LABELS.get(r, r) for r in recommendation.remaining_risks)
+    )
 
 st.subheader("Routing log")
 with st.expander("Agent steps", expanded=False):
     intake_log = st.session_state.get("intake_log")
-    frames = [log.to_dataframe() for log in (intake_log, run_log) if len(log)]
+    recommend_log = st.session_state.get("recommend_log")
+    frames = [
+        log.to_dataframe()
+        for log in (intake_log, run_log, recommend_log)
+        if log is not None and len(log)
+    ]
     log_df = (
         pd.concat(frames, ignore_index=True)
         if frames
@@ -387,4 +385,4 @@ with st.expander("Agent steps", expanded=False):
         else 0
     )
     st.caption(f"{total_steps} step(s) · {total_seconds:.2f}s · {total_tokens:,} tokens")
-    st.caption("Plan and Recommend populate once the agent layer grows.")
+    st.caption("Plan populates once the agent layer grows.")

@@ -1,0 +1,231 @@
+"""LLM recommendation: turn simulation results into a plain-English call.
+
+Same division of labor as intake: the model writes the prose and picks a
+design from the evaluated set; plain code validates the JSON, checks that the
+chosen design was actually simulated, and falls back to a deterministic
+recommendation when no model is available (manual mode, CI, demo safety).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import pandas as pd
+
+from experiment_flight_sim.intake import extract_json
+
+DESIGN_LABELS: dict[str, str] = {
+    "user_level": "User-level",
+    "switchback": "Switchback",
+    "geo": "Geo / cluster",
+    "cuped": "CUPED",
+}
+FAILURE_LABELS: dict[str, str] = {
+    "none": "No failure",
+    "spillover": "Spillover",
+    "srm": "Sample ratio mismatch",
+    "peeking": "Peeking",
+    "novelty": "Novelty decay",
+    "carryover": "Carryover",
+}
+
+# A failure mode counts as a remaining risk for the chosen design when the
+# design is outside the pass band under it.
+BIAS_LIMIT_PCT = 5.0
+FPR_LIMIT = 0.07
+
+_RESULT_FIELDS = (
+    "design",
+    "failure",
+    "bias_pct",
+    "false_positive_rate",
+    "power",
+    "ci_coverage",
+)
+
+RECOMMEND_SYSTEM_PROMPT = """You are the recommendation step of an experiment-design simulator.
+You are given an experiment spec and the results of a Monte Carlo simulation:
+one row per (design, failure mode) cell.
+
+Columns:
+- bias_pct: estimate bias as a percent of the true effect (0 is best; a large
+  magnitude means the design gives the wrong answer under that failure mode)
+- false_positive_rate: share of null runs falsely called significant (target ~0.05)
+- power: share of runs that detected the true effect (higher is better)
+- ci_coverage: share of 95% intervals that covered the true effect (target ~0.95)
+
+Pick the design that survives the evaluated failure modes: small bias,
+false-positive rate near 0.05, high power, coverage near 0.95.
+Use only the designs, failure modes, and numbers given — do not invent any.
+If "preferred_design" is set and it is biased under the evaluated risks, say
+so plainly and name a design that survives.
+
+Return ONLY a JSON object with these keys:
+- "recommended_design": one of the evaluated design names, exactly as given
+- "recommendation": plain-English paragraph naming the design, the test
+  duration the user should plan for (from the spec's "days"), and the
+  remaining risks
+- "remaining_risks": list of short strings, one per failure mode that still
+  threatens the recommended design
+
+No markdown, no explanation — JSON only."""
+
+
+@dataclass(frozen=True)
+class Recommendation:
+    """One recommendation: chosen design, plain-English text, remaining risks."""
+
+    design: str
+    text: str
+    remaining_risks: list[str] = field(default_factory=list)
+    source: str = "model"  # "model" or "fallback"
+
+
+def results_rows(results: pd.DataFrame) -> list[dict[str, Any]]:
+    """Compact, JSON-safe rows of the metrics the recommender needs."""
+    present = [c for c in _RESULT_FIELDS if c in results.columns]
+    rows: list[dict[str, Any]] = []
+    for record in results[present].to_dict("records"):
+        row: dict[str, Any] = {}
+        for key, value in record.items():
+            row[key] = round(value, 4) if isinstance(value, float) else value
+        rows.append(row)
+    return rows
+
+
+def build_messages(
+    spec: Mapping[str, Any],
+    designs: Sequence[str],
+    failures: Sequence[str],
+    results: pd.DataFrame,
+    preferred_design: str | None = None,
+) -> list[dict[str, str]]:
+    """Messages for the Recommend call: system prompt plus a JSON payload."""
+    payload = {
+        "spec": dict(spec),
+        "designs_evaluated": list(designs),
+        "failures_evaluated": list(failures),
+        "preferred_design": preferred_design,
+        "results": results_rows(results),
+    }
+    return [
+        {"role": "system", "content": RECOMMEND_SYSTEM_PROMPT},
+        {"role": "user", "content": json.dumps(payload, indent=2)},
+    ]
+
+
+def parse_recommendation(
+    payload: Any, allowed_designs: Sequence[str]
+) -> dict[str, Any]:
+    """Keep only a valid recommendation; reject unknown designs or empty text."""
+    if not isinstance(payload, Mapping):
+        raise ValueError("recommendation payload must be a JSON object")
+
+    design = payload.get("recommended_design")
+    if not isinstance(design, str) or design not in allowed_designs:
+        raise ValueError(
+            f"recommended_design must be one of {sorted(allowed_designs)}, got {design!r}"
+        )
+
+    text = payload.get("recommendation")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("recommendation text must be a non-empty string")
+
+    risks = payload.get("remaining_risks")
+    if isinstance(risks, str):
+        risks = [risks]
+    elif not isinstance(risks, list):
+        risks = []
+    clean_risks = [r.strip() for r in risks if isinstance(r, str) and r.strip()]
+    return {
+        "recommended_design": design,
+        "recommendation": text.strip(),
+        "remaining_risks": clean_risks,
+    }
+
+
+def _best_design(results: pd.DataFrame) -> tuple[str, float]:
+    summary = (
+        results.groupby("design", as_index=False)
+        .agg(
+            mean_abs_bias=("bias_pct", lambda s: s.abs().mean()),
+            mean_fpr=("false_positive_rate", "mean"),
+        )
+        .sort_values(["mean_abs_bias", "mean_fpr"])
+    )
+    best = summary.iloc[0]
+    return str(best["design"]), float(best["mean_abs_bias"])
+
+
+def _remaining_risks(results: pd.DataFrame, design: str) -> list[str]:
+    rows = results[results["design"] == design]
+    risky = rows[
+        (rows["bias_pct"].abs() >= BIAS_LIMIT_PCT)
+        | (rows["false_positive_rate"] > FPR_LIMIT)
+    ]
+    return [str(f) for f in risky["failure"] if str(f) != "none"]
+
+
+def fallback_recommendation(
+    spec: Mapping[str, Any], results: pd.DataFrame
+) -> Recommendation:
+    """Deterministic recommendation when no model is available or the call fails."""
+    design, mean_abs_bias = _best_design(results)
+    label = DESIGN_LABELS.get(design, design)
+    days = spec.get("days")
+    runtime = f" Plan for a {int(days)}-day test." if days else ""
+    risks = _remaining_risks(results, design)
+    if risks:
+        risk_text = (
+            " Remaining risks: "
+            + ", ".join(FAILURE_LABELS.get(r, r) for r in risks)
+            + "."
+        )
+    else:
+        risk_text = " No failure mode pushes it outside the pass band."
+    text = (
+        f"**{label}** has the smallest average bias across the tested failure "
+        f"modes ({mean_abs_bias:.1f}% of the true effect).{runtime}{risk_text}"
+    )
+    return Recommendation(
+        design=design, text=text, remaining_risks=risks, source="fallback"
+    )
+
+
+def recommend(
+    spec: Mapping[str, Any],
+    designs: Sequence[str],
+    failures: Sequence[str],
+    results: pd.DataFrame,
+    *,
+    nexus: Any = None,
+    log: Any = None,
+    preferred_design: str | None = None,
+) -> Recommendation:
+    """Model-written recommendation, with a deterministic fallback.
+
+    ``nexus`` is any object with ``complete(messages, *, log=..., step=...)``
+    (normally ``NexusClient``). On any model or validation error we fall back
+    to :func:`fallback_recommendation` so the app never shows nothing.
+    """
+    if nexus is not None:
+        try:
+            response = nexus.complete(
+                build_messages(spec, designs, failures, results, preferred_design),
+                log=log,
+                step="Recommend",
+                max_tokens=700,
+            )
+            parsed = parse_recommendation(extract_json(response.text), designs)
+            return Recommendation(
+                design=parsed["recommended_design"],
+                text=parsed["recommendation"],
+                remaining_risks=parsed["remaining_risks"],
+                source="model",
+            )
+        except Exception:  # noqa: BLE001 - fall back rather than break the dashboard
+            pass
+    return fallback_recommendation(spec, results)
