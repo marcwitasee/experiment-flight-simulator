@@ -17,11 +17,18 @@ in the deployed app), then starts.
   new spec keys `block_days` and `metric_type`. `docs/interface-contract.md`
   updated: signatures marked approved, both keys added to the spec keys list,
   rename noted.
+- Agent step 4 (Recommend) built: `recommend.py` calls Nexus Auto as the
+  `Recommend` step (logged in `RoutingLog`), validates the model's JSON, and
+  falls back to a deterministic recommendation without a key. Wired into
+  `app.py` with per-run caching; 9 offline tests. Verified live in the local
+  app (Nexus served `deepseek-v4p1-flash-1214-ultrafast`, 2.1 s, 1500 tokens).
+  Note: that is an ultra-fast model, while the spec asks for a stronger one —
+  pinning a model for step 4 is still open.
 
 **In progress** (branch, what is left)
 - Nothing mid-flight on `main`.
 
-**Tests**: 37 passing locally on `main`; CI on `main`: check. Golden question 1: not run (nothing deployed).
+**Tests**: 46 passing locally on `main` (37 + 9 new); CI on `main`: check. Golden question 1: not run (nothing deployed). Recommend step verified live in the local app.
 
 **Decisions made** (and why)
 - Plug-in signatures approved as written in `docs/interface-contract.md`
