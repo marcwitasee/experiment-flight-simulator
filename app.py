@@ -8,7 +8,7 @@ pane, recommendation and routing log below.
 import pandas as pd
 import streamlit as st
 
-from experiment_flight_sim import DESIGNS, FAILURES, run_simulation
+from experiment_flight_sim import DESIGNS, FAILURES, RoutingLog, run_simulation
 
 DEFAULT_SPEC = {
     "n_users": 50_000,
@@ -193,8 +193,10 @@ failures = st.session_state["failures"]
 n_runs = st.session_state["n_runs"]
 seed = st.session_state["seed"]
 
+routing_log = RoutingLog()
 with st.spinner("Running simulations…"):
-    results = _run(spec, designs, failures, n_runs, seed)
+    with routing_log.step("Simulate", model="local Python"):
+        results = _run(spec, designs, failures, n_runs, seed)
 
 cells = len(designs) * len(failures)
 col1, col2, col3, col4 = st.columns(4)
@@ -233,17 +235,21 @@ st.success(_recommendation(results))
 
 st.subheader("Routing log")
 with st.expander("Agent steps", expanded=False):
-    st.caption("Placeholder — populates once the agent layer lands.")
-    st.dataframe(
-        pd.DataFrame(
-            [
-                {"Step": "Parse", "Model": "—", "Seconds": None, "Tokens": None},
-                {"Step": "Plan", "Model": "—", "Seconds": None, "Tokens": None},
-                {"Step": "Simulate", "Model": "local Python", "Seconds": None,
-                 "Tokens": None},
-                {"Step": "Recommend", "Model": "—", "Seconds": None, "Tokens": None},
-            ]
-        ),
-        hide_index=True,
-        width="stretch",
+    log_display = routing_log.to_dataframe().rename(
+        columns={
+            "step": "Step",
+            "model": "Model",
+            "seconds": "Seconds",
+            "prompt_tokens": "Prompt tokens",
+            "completion_tokens": "Completion tokens",
+            "total_tokens": "Total tokens",
+            "status": "Status",
+        }
     )
+    st.dataframe(log_display, hide_index=True, width="stretch")
+    totals = routing_log.totals()
+    st.caption(
+        f"{totals['steps']} step(s) · {totals['seconds']:.2f}s · "
+        f"{totals['total_tokens']:,} tokens"
+    )
+    st.caption("Parse, Plan, and Recommend populate once the agent layer lands.")
