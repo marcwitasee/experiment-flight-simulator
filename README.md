@@ -73,6 +73,9 @@ Demo speed target: the default grid finishes in under 30 seconds.
 
 | Path | Purpose |
 | --- | --- |
+| `app.py` | Streamlit UI: controls, heatmap, results, recommendation, routing log |
+| `src/experiment_flight_sim/` | Simulation engine (stub until Day 2) |
+| `tests/` | Contract tests for `run_simulation` |
 | `docs/spec.md` | Product spec: scenario, designs, failure modes, outputs, validation |
 | `docs/build-plan.md` | Roles, day-by-day schedule, testing, evaluation, stretch features |
 | `docs/interface-contract.md` | `run_simulation` signature, spec keys, returned columns, plug-in rules |
@@ -81,7 +84,14 @@ Demo speed target: the default grid finishes in under 30 seconds.
 
 ## Getting started
 
-<!-- Commands to install dependencies and run the app. Fill in once the code scaffold lands. -->
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+streamlit run app.py
+```
+
+The app currently runs against the stub engine, so every number is synthetic.
 
 ## Author
 
