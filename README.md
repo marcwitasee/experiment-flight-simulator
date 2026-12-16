@@ -84,6 +84,9 @@ red build.
 
 Demo speed target: the default grid finishes in under 30 seconds.
 
+Manual paste-and-check scenarios for the app (intake, conflicts, defaults,
+both demo stories) live in [docs/test-cases.md](docs/test-cases.md).
+
 ## Project layout
 
 | Path | Purpose |
