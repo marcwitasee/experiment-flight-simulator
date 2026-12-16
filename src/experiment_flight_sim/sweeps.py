@@ -2,7 +2,9 @@
 
 ``sweep_block_days`` answers "how long should switchback blocks be?" when the
 treatment effect lingers (carryover): it simulates several block lengths and
-recommends the shortest one whose bias stays under 5% of the true effect.
+recommends the shortest one whose bias stays under 5% of the true effect. When
+no block length is unbiased it recommends the least-biased one and returns a
+washout note instead.
 """
 
 from __future__ import annotations
@@ -17,18 +19,24 @@ from experiment_flight_sim.validation import MAX_ABS_BIAS_PCT
 
 BLOCK_OPTIONS = (1, 2, 3, 7)
 
+WASHOUT_NOTE = (
+    "Some carryover remains at every block length; consider a washout "
+    "(drop the first day of each block)."
+)
+
 
 def sweep_block_days(
     spec: dict,
     block_options: tuple[int, ...] = BLOCK_OPTIONS,
     n_runs: int = 200,
     seed: int = 42,
-) -> tuple[pd.DataFrame, int | None]:
+) -> tuple[pd.DataFrame, int, str | None]:
     """Switchback x carryover for each block length.
 
     Returns one row per block length (block_days, bias_pct, power, ci_coverage,
-    false_positive_rate) and the recommended block length, or None if every
-    option is biased.
+    false_positive_rate), the recommended block length — the shortest unbiased
+    one, or the least-biased one when every option is biased — and ``None`` or
+    a washout note for that fallback case.
     """
     rows = []
     for block in block_options:
@@ -45,5 +53,7 @@ def sweep_block_days(
         )
     table = pd.DataFrame(rows)
     ok = table[table["bias_pct"].abs() < MAX_ABS_BIAS_PCT]
-    best = int(ok["block_days"].min()) if len(ok) else None
-    return table, best
+    if len(ok):
+        return table, int(ok["block_days"].min()), None
+    least_biased = table.loc[table["bias_pct"].abs().idxmin()]
+    return table, int(least_biased["block_days"]), WASHOUT_NOTE

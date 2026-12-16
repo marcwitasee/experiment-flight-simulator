@@ -61,6 +61,25 @@ def test_rejects_non_positive_runs():
         run_simulation(SPEC, ["user_level"], ["none"], n_runs=0)
 
 
+def test_null_effect_with_stub_designs_does_not_crash():
+    """true_effect=0 must not divide by zero in the stub path (audit 2026-12-16)."""
+    result = run_simulation(
+        {**SPEC, "true_effect": 0.0}, ["user_level", "geo", "cuped"], ["none"], n_runs=5
+    )
+    assert len(result) == 3
+    stub_bias = result.set_index("design").loc[["geo", "cuped"], "bias_pct"]
+    assert stub_bias.isna().all()
+
+
+def test_switchback_with_one_day_returns_note_instead_of_crashing():
+    """days=1 leaves switchback with a single time block: NaN metrics + a note."""
+    result = run_simulation({**SPEC, "days": 1}, ["switchback"], ["none"], n_runs=5)
+    row = result.iloc[0]
+    assert np.isnan(row["bias_pct"])
+    assert np.isnan(row["power"])
+    assert "switchback needs at least 2 time blocks" in row["note"]
+
+
 def test_baseline_is_per_day_from_intake_to_engine():
     """Intake converts the user's period; the engine consumes the daily value as-is.
 
