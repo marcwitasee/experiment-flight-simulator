@@ -18,7 +18,12 @@ import os
 import pandas as pd
 import streamlit as st
 
-from experiment_flight_sim import DESIGNS, FAILURES, RoutingLog, run_simulation
+from experiment_flight_sim import (
+    DESIGNS,
+    GRID_FAILURES,
+    RoutingLog,
+    run_simulation,
+)
 from experiment_flight_sim.intake import (
     PERIOD_LABELS,
     IntakeSession,
@@ -31,8 +36,10 @@ from experiment_flight_sim.intake import (
 from experiment_flight_sim.nexus import NexusClient
 from experiment_flight_sim.recommend import DESIGN_LABELS, FAILURE_LABELS, recommend
 
-# Runs per cell. Overridable so UI tests can drive the real engine cheaply.
-DEFAULT_RUNS = int(os.environ.get("EFS_APP_RUNS", "500"))
+# Runs per cell. 200 keeps Monte Carlo noise ~±1.5 points on rates while the
+# full grid finishes in seconds; overridable so UI tests run the real engine
+# cheaply.
+DEFAULT_RUNS = int(os.environ.get("EFS_APP_RUNS", "200"))
 DEFAULT_SEED = 42
 
 INTRO = (
@@ -52,7 +59,7 @@ def _heatmap(results: pd.DataFrame, value_col: str, fmt: str, by_magnitude: bool
     """Pivot to designs × failures and color by value (or magnitude)."""
     pivot = results.pivot(index="design", columns="failure", values=value_col)
     pivot = pivot.reindex(index=[d for d in DESIGNS if d in pivot.index])
-    pivot = pivot.reindex(columns=[f for f in FAILURES if f in pivot.columns])
+    pivot = pivot.reindex(columns=[f for f in GRID_FAILURES if f in pivot.columns])
 
     values = pivot.to_numpy(dtype=float)
     scored = abs(values) if by_magnitude else values
@@ -282,7 +289,7 @@ if st.session_state["stage"] == "intake":
                 st.session_state["preferred_design"] = unit_to_designs(
                     experiment_unit
                 )[0]
-                st.session_state["failures"] = tuple(FAILURES)
+                st.session_state["failures"] = tuple(GRID_FAILURES)
                 st.session_state.pop("recommendation", None)
                 st.session_state["chat"].append(
                     {"role": "assistant", "content": "Confirmed — running the simulation."}

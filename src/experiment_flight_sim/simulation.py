@@ -9,8 +9,11 @@ which is which.
 
 from __future__ import annotations
 
+import multiprocessing
+import os
 import time
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import pandas as pd
@@ -22,6 +25,11 @@ from experiment_flight_sim.intake import SIMULATION_DEFAULTS
 
 DESIGNS: tuple[str, ...] = ("user_level", "switchback", "geo", "cuped")
 FAILURES: tuple[str, ...] = ("none", "spillover", "srm", "peeking", "novelty", "carryover")
+
+# Failures shown in the app's results grid. ``novelty`` is cut (no plug-in);
+# ``srm`` stays for now. The app runs these only; ``run_simulation`` still
+# accepts every name in FAILURES.
+GRID_FAILURES: tuple[str, ...] = ("none", "spillover", "srm", "peeking", "carryover")
 
 RESULT_COLUMNS: tuple[str, ...] = (
     "design",
@@ -197,11 +205,36 @@ def run_simulation(
     """
     _validate_inputs(spec, designs, failures, n_runs)
 
-    rows = [
-        _real_cell_row(design, failure, spec, n_runs, seed)
-        if is_simulated(design, failure)
-        else _cell_row(design, failure, spec, n_runs, seed, design_index, failure_index)
+    cells = [
+        (design_index, failure_index, design, failure)
         for design_index, design in enumerate(designs)
         for failure_index, failure in enumerate(failures)
     ]
+    jobs = [(di, fi, d, f, dict(spec), n_runs, seed) for di, fi, d, f in cells]
+
+    # Real cells are seeded independently (see _real_cell_row), so running them
+    # in parallel gives the same numbers as the sequential loop. Cells are
+    # GIL-bound (pandas), so use processes; "spawn" is safe even after NumPy's
+    # BLAS threads exist, unlike fork. EFS_JOBS=1 forces sequential. Below
+    # MIN_POOL_RUNS per cell (tests, small checks) the process startup would
+    # cost more than it saves, so those always run inline.
+    MIN_POOL_RUNS = 100
+    n_real_cells = sum(1 for _, _, d, f in cells if is_simulated(d, f))
+    n_jobs = int(os.environ.get("EFS_JOBS", "0")) or min(
+        os.cpu_count() or 1, n_real_cells or 1
+    )
+    if n_jobs > 1 and n_real_cells > 1 and n_runs >= MIN_POOL_RUNS:
+        ctx = multiprocessing.get_context("spawn")
+        with ProcessPoolExecutor(max_workers=n_jobs, mp_context=ctx) as pool:
+            rows = list(pool.map(_run_cell, jobs))
+    else:
+        rows = [_run_cell(job) for job in jobs]
     return pd.DataFrame(rows, columns=list(RESULT_COLUMNS))
+
+
+def _run_cell(args: tuple) -> dict[str, object]:
+    """Top-level so a process pool can pickle it."""
+    design_index, failure_index, design, failure, spec, n_runs, seed = args
+    if is_simulated(design, failure):
+        return _real_cell_row(design, failure, spec, n_runs, seed)
+    return _cell_row(design, failure, spec, n_runs, seed, design_index, failure_index)

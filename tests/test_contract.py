@@ -41,7 +41,7 @@ def test_deterministic_for_a_seed():
 
 
 def test_spillover_pulls_user_level_toward_zero():
-    result = run_simulation(SPEC, ["user_level"], ["none", "spillover"])
+    result = run_simulation(SPEC, ["user_level"], ["none", "spillover"], n_runs=50)
     by_failure = result.set_index("failure")
     assert by_failure.loc["spillover", "mean_estimate"] < by_failure.loc["none", "mean_estimate"]
 

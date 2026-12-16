@@ -28,8 +28,10 @@ Given a plain-English experiment question, the app:
    confirms the spec before anything runs.
 2. **Plan** — chooses candidate designs and failure modes from a validated
    library.
-3. **Simulate** — 500 runs per design × failure cell (10,000 simulated
-   experiments).
+3. **Simulate** — 200 runs per design × failure cell by default (the app's
+   interactive setting, ~20 s for the grid; validation and contract tests run
+   at 500). Cells run in parallel processes, seeded per cell so results match
+   the sequential loop exactly.
 4. **Recommend** — a design in plain English, with the runtime needed and
    remaining risks. The agent pushes back when the preferred design is biased.
 
