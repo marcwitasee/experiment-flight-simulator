@@ -13,6 +13,8 @@ The API key is app-hosted: ``FIREWORKS_API_KEY`` comes from Streamlit secrets
 in a deployment, falling back to the environment or ``.env`` for local dev.
 """
 
+import os
+
 import pandas as pd
 import streamlit as st
 
@@ -29,7 +31,8 @@ from experiment_flight_sim.intake import (
 from experiment_flight_sim.nexus import NexusClient
 from experiment_flight_sim.recommend import DESIGN_LABELS, FAILURE_LABELS, recommend
 
-DEFAULT_RUNS = 500
+# Runs per cell. Overridable so UI tests can drive the real engine cheaply.
+DEFAULT_RUNS = int(os.environ.get("EFS_APP_RUNS", "500"))
 DEFAULT_SEED = 42
 
 INTRO = (

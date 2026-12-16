@@ -8,6 +8,47 @@ The next person reads this note, runs the end-to-end check (golden question 1
 in the deployed app), then starts.
 
 ---
+## 2026-12-15 · Stats lead · ~4 h
+
+**Done** (branch `stats-tuesday`)
+- Speed-up: the engine now draws one Poisson total per unit (or per cluster × day for switchback) instead of one per unit-day — identical statistics, ~15× faster (~10 ms per simulated experiment at 50k users). Designs/failures declare `GRAIN` and `time_edges` so the engine picks the coarsest data it can. Switchback's regression is plain numpy (matches statsmodels HC1 exactly).
+- Stub swapped: `run_simulation` runs the real engine for every cell that has plug-ins; other cells (geo, cuped, novelty) still return the stub's placeholder numbers. New helper `is_simulated(design, failure)` → True/False so the UI can mark placeholder cells.
+- Failure plug-ins: `failures/spillover.py`, `srm.py`, `peeking.py`, `carryover.py`. At 50k users: spillover → user-level bias −29%, switchback unaffected; SRM → +160% bias, 100% false positives (both designs); peeking (7 checks) → 12–14% false positives; carryover → switchback bias −31% with 1-day blocks.
+- `sweeps.py`: `sweep_block_days(spec)` tries 1, 2, 3, 7-day switchback blocks under carryover and recommends the shortest unbiased one (7 days at carryover 0.5). Sits on top of `run_simulation`, no contract change.
+- `analytic.py` + test: simulated user-level power matches the textbook formula (e.g. 61% vs 64% at 20k users, 94% vs 96% at 50k; the formula ignores the slightly larger variance in treatment).
+- Merged your latest `main` into `stats-tuesday`: baseline is per day now, so I removed the `/7` in `data.py` and `analytic.py` and set `test_contract.py` to `0.8 / 7.0`.
+
+**Tests**: all passing locally. CI on `stats-tuesday`: check.
+
+**Decisions made** (and why)
+- SRM uses the worst case: the least active treated users disappear. Shows that a 5% loss can fake a win bigger than the real effect.
+- Peeking default is 7 checks (`peek_daily: 7` in `intake.py`, was 28): daily checks made the grid ~4× slower; users can still choose daily.
+- SRM stays as a module but should leave the results grid: it shows 100% false positives for every design and says nothing about design choice. Show it as a "guardrails" note under the recommendation instead.
+- Contract tests: determinism test ignores `runtime_s` (measured time varies) and uses small `n_runs` so CI stays fast.
+- App tests now use fewer runs: the real engine is slower than the stub, so the full-grid app tests timed out at 30 s.
+
+**Answers to your 5 questions**
+1. Switchback grain: days for the demo; 2-hour windows go on next steps.
+2. Failure sweep: separate layer on top (like `sweeps.py`), no contract change. Break-even = first setting where bias > 5%, false positives > 7%, or coverage < 93%.
+3. `calibrate(df)` returns only the spec; raw rows are discarded. Yes.
+4. Demo 2: account = `cluster_id` → geo/cluster design.
+5. UI: show carryover (now real), hide novelty (cut).
+
+**Answers to your newer questions**
+- Intake fields in the spec: no new contract keys needed. Map `n_units` → `n_users` and `n_clusters` → `n_regions`; `business_type`, `metric_unit` and `experiment_unit` only feed the Recommend step.
+- Validation signatures fix in `interface-contract.md`: OK, approved.
+
+**Questions for you / blocked on**
+- **Speed:** the app now runs every failure mode, so a full run takes 3+ min (peeking cells ~50 s each; novelty is still a placeholder). Can you run cells in parallel and/or lower the default runs? Target is 30 s. Dropping `srm` (→ guardrails note) and `novelty` (cut) from the grid also helps.
+- Peeking input: a dropdown (weekly / twice a week / every other day / daily) would be clearer than "number of looks"; the intake could ask "How often will you check the results?"
+- Mark placeholder cells with `is_simulated` until geo and CUPED exist (Thu–Fri).
+- Baseline is per day now: can you check app labels and the README don't still say "per week"?
+- Daily challenge for Dec 15: did either of us post it?
+
+**Start here next shift** (stats lead)
+- Wednesday plan: audit numbers, write the 15–20 benchmark scenarios (5 golden).
+
+---
 
 ## 2026-12-15 · Eng lead · full-field intake + baseline period conversion
 

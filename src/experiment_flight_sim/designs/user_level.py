@@ -2,7 +2,7 @@
 
 Estimate: relative lift in mean outcome per unit (treated vs control), with a
 delta-method standard error. Units are the independent observations, so each
-unit's days are summed first.
+unit's rows are summed first.
 """
 
 from __future__ import annotations
@@ -10,6 +10,14 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from scipy import stats
+
+# Needs one row per unit; one time bin for the whole test is enough.
+GRAIN = "unit"
+
+
+def time_edges(spec: dict) -> list[int]:
+    """Day boundaries this design needs (none beyond the whole test)."""
+    return []
 
 
 def assign(data: pd.DataFrame, spec: dict, rng: np.random.Generator) -> np.ndarray:
@@ -46,11 +54,12 @@ def summarize(effect: float, se: float, alpha: float) -> dict:
 
 def estimate(data: pd.DataFrame, alpha: float = 0.05) -> dict:
     """Keys: effect, se, ci_low, ci_high, p_value (effect is relative lift)."""
-    per_unit = data.groupby("unit_id", sort=False).agg(
-        outcome=("outcome", "sum"), treated=("treated", "first")
-    )
-    y = per_unit["outcome"].to_numpy(dtype=float)
-    t = per_unit["treated"].to_numpy() == 1
-    effect, se = relative_lift(y[t], y[~t])
+    units = data["unit_id"].to_numpy()
+    n_units = int(units.max()) + 1
+    y = np.bincount(units, weights=data["outcome"].to_numpy(), minlength=n_units)
+    t = np.zeros(n_units, dtype=bool)
+    t[units] = data["treated"].to_numpy() == 1
+    present = np.bincount(units, minlength=n_units) > 0
+    effect, se = relative_lift(y[present & t], y[present & ~t])
     return summarize(effect, se, alpha)
 

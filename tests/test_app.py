@@ -12,6 +12,12 @@ from experiment_flight_sim.nexus import NexusClient
 
 APP = str(Path(__file__).resolve().parents[1] / "app.py")
 
+
+@pytest.fixture(autouse=True)
+def _few_simulation_runs(monkeypatch):
+    """Keep UI tests fast: the app uses the real engine, so lower runs per cell."""
+    monkeypatch.setenv("EFS_APP_RUNS", "25")
+
 FULL_FIELDS = {
     "business_type": "e-commerce",
     "change": "new checkout button",

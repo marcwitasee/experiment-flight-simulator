@@ -4,23 +4,26 @@ These stay green when the real engine replaces the stub: they only assert the
 shape and determinism promised in docs/interface-contract.md.
 """
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from experiment_flight_sim import DESIGNS, FAILURES, RESULT_COLUMNS, run_simulation
+from experiment_flight_sim.data import generate_data
+from experiment_flight_sim.intake import to_simulation_spec
 
 SPEC = {
     "n_users": 50_000,
     "n_regions": 20,
     "days": 28,
-    "baseline": 0.8,
+    "baseline": 0.8 / 7.0,
     "true_effect": 0.03,
     "split": 0.5,
 }
 
 
 def test_one_row_per_cell():
-    result = run_simulation(SPEC, ["user_level", "switchback"], ["none", "spillover"])
+    result = run_simulation(SPEC, ["user_level", "switchback"], ["none", "spillover"], n_runs=20)
     assert isinstance(result, pd.DataFrame)
     assert len(result) == 4
     assert list(result.columns) == list(RESULT_COLUMNS)
@@ -29,9 +32,12 @@ def test_one_row_per_cell():
 
 
 def test_deterministic_for_a_seed():
-    first = run_simulation(SPEC, list(DESIGNS), list(FAILURES), seed=7)
-    second = run_simulation(SPEC, list(DESIGNS), list(FAILURES), seed=7)
-    pd.testing.assert_frame_equal(first, second)
+    first = run_simulation(SPEC, list(DESIGNS), list(FAILURES), n_runs=10, seed=7)
+    second = run_simulation(SPEC, list(DESIGNS), list(FAILURES), n_runs=10, seed=7)
+    # runtime_s is measured wall-clock time, so it legitimately varies.
+    pd.testing.assert_frame_equal(
+        first.drop(columns="runtime_s"), second.drop(columns="runtime_s")
+    )
 
 
 def test_spillover_pulls_user_level_toward_zero():
@@ -53,3 +59,29 @@ def test_rejects_unknown_failure():
 def test_rejects_non_positive_runs():
     with pytest.raises(ValueError, match="n_runs"):
         run_simulation(SPEC, ["user_level"], ["none"], n_runs=0)
+
+
+def test_baseline_is_per_day_from_intake_to_engine():
+    """Intake converts the user's period; the engine consumes the daily value as-is.
+
+    0.8 per unit per week over a 21-day test is 0.8 / 7 per day, so the
+    expected total across all units is baseline * days * n_users. This pins
+    the spec contract: nobody divides (or forgets to divide) by 7 again.
+    """
+    values = {
+        "baseline": 0.8,
+        "baseline_period": "week",
+        "duration_days": 21,
+        "n_units": 10_000,
+        "minimum_effect_pct": 3.0,
+        "metric_type": "count",
+        "experiment_unit": "user",
+    }
+    spec = to_simulation_spec(values)
+    assert spec["baseline"] == pytest.approx(0.8 / 7.0)  # per unit per day
+    rng = np.random.default_rng(7)
+    data = generate_data(spec, rng)
+    # Day-of-week weights and unit/cluster multipliers average to ~1, so the
+    # grand total matches baseline * days * n_users up to sampling noise.
+    expected = 0.8 / 7.0 * 21 * 10_000
+    assert data["base_rate"].sum() == pytest.approx(expected, rel=0.02)
