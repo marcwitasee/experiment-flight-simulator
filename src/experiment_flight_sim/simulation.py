@@ -17,6 +17,7 @@ import pandas as pd
 
 from experiment_flight_sim.designs import switchback, user_level
 from experiment_flight_sim.engine import cell_metrics
+from experiment_flight_sim.failures import carryover, peeking, spillover, srm
 from experiment_flight_sim.intake import SIMULATION_DEFAULTS
 
 DESIGNS: tuple[str, ...] = ("user_level", "switchback", "geo", "cuped")
@@ -125,7 +126,13 @@ def _cell_row(
 # Cells the real engine can simulate. Everything else still returns the stub's
 # placeholder numbers until its plug-in lands; see ``is_simulated``.
 REAL_DESIGNS = {"user_level": user_level, "switchback": switchback}
-REAL_FAILURES: dict[str, object] = {"none": None}
+REAL_FAILURES: dict[str, object] = {
+    "none": None,
+    "spillover": spillover,
+    "srm": srm,
+    "peeking": peeking,
+    "carryover": carryover,
+}
 
 
 def is_simulated(design: str, failure: str) -> bool:

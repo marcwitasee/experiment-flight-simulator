@@ -25,7 +25,7 @@ SIMULATION_DEFAULTS: dict[str, Any] = {
     "split": 0.5,
     "spillover_leak": 0.30,
     "srm_loss": 0.05,
-    "peek_daily": 28,
+    "peek_daily": 7,
     "novelty_mult": 3.0,
     "novelty_half_life": 5.0,
     "carryover": 0.50,
