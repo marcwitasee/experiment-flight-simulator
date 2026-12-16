@@ -1,4 +1,4 @@
-"""Tests for the intake schema, question picker, and spec mapping."""
+"""Tests for the LLM-driven intake schema, session state, and spec mapping."""
 
 from types import SimpleNamespace
 
@@ -7,12 +7,28 @@ import pytest
 from experiment_flight_sim.intake import (
     IntakeSession,
     extract_json,
+    fallback_question,
+    intake_turn,
     parse_extraction,
-    parse_turn,
-    risks_to_failures,
+    parse_intake_response,
     to_simulation_spec,
     unit_to_designs,
 )
+
+FULL_FIELDS = {
+    "business_type": "e-commerce",
+    "change": "new checkout button",
+    "metric": "orders",
+    "metric_unit": "orders per user per week",
+    "metric_type": "count",
+    "baseline": 0.8,
+    "minimum_effect_pct": 3,
+    "experiment_unit": "user",
+    "n_units": 50_000,
+    "n_clusters": 20,
+    "units_per_cluster": 2_500,
+    "duration_days": 28,
+}
 
 
 def test_extract_json_handles_fenced_output():
@@ -32,87 +48,184 @@ def test_extract_json_raises_on_garbage():
 
 def test_parse_extraction_validates_and_coerces():
     payload = {
+        "business_type": " e-commerce ",
         "change": " free delivery vs $2.99 ",
-        "metric": "orders per user per week",
+        "metric": " orders ",
+        "metric_unit": " orders per user per week ",
+        "metric_type": "Counts",
         "baseline": "0.8",
         "minimum_effect_pct": "3%",
-        "traffic_users": "50,000",
+        "experiment_unit": "geo clusters",
+        "n_units": "50,000",
+        "n_clusters": "20",
+        "units_per_cluster": "2,500",
         "duration_days": 28.4,
-        "unit": "geo clusters",
         "known_risks": "shared couriers",
         "made_up_field": "should be dropped",
     }
     parsed = parse_extraction(payload)
 
+    assert parsed["business_type"] == "e-commerce"
     assert parsed["change"] == "free delivery vs $2.99"
+    assert parsed["metric"] == "orders"
+    assert parsed["metric_unit"] == "orders per user per week"
+    assert parsed["metric_type"] == "count"
     assert parsed["baseline"] == 0.8
     assert parsed["minimum_effect_pct"] == 3.0
-    assert parsed["traffic_users"] == 50_000
+    assert parsed["experiment_unit"] == "region"
+    assert parsed["n_units"] == 50_000
+    assert parsed["n_clusters"] == 20
+    assert parsed["units_per_cluster"] == 2_500
     assert parsed["duration_days"] == 28
-    assert parsed["unit"] == "region"
-    assert parsed["known_risks"] == ["shared couriers"]
+    assert "known_risks" not in parsed
     assert "made_up_field" not in parsed
 
 
+def test_parse_extraction_normalizes_metric_types_and_units():
+    assert parse_extraction({"metric_type": "percentage"})["metric_type"] == "binary"
+    assert parse_extraction({"metric_type": "revenue"})["metric_type"] == "amount"
+    assert parse_extraction({"experiment_unit": "account"})["experiment_unit"] == "account"
+    assert parse_extraction({"experiment_unit": "Individual users"})["experiment_unit"] == "user"
+    assert parse_extraction({"experiment_unit": "time window"})["experiment_unit"] == "window"
+
+
 def test_parse_extraction_drops_invalid_values():
-    parsed = parse_extraction({"baseline": -1, "traffic_users": "lots", "unit": "vibes"})
+    parsed = parse_extraction({
+        "baseline": -1,
+        "n_units": "lots",
+        "experiment_unit": "vibes",
+        "metric_type": "weird",
+    })
     assert parsed == {}
 
 
-def test_session_pending_order_and_questions():
+def test_parse_intake_response_splits_fields_declined_conflicts_and_reply():
+    result = parse_intake_response({
+        "fields": {"metric": "orders", "baseline": 0.8},
+        "declined": ["n_units", "made_up_field"],
+        "conflicts": [],
+        "reply": "What is the smallest lift?",
+        "ready": False,
+    })
+    assert result["fields"] == {"metric": "orders", "baseline": 0.8}
+    assert result["declined"] == ["n_units"]
+    assert result["reply"] == "What is the smallest lift?"
+    assert result["ready"] is False
+
+
+def test_parse_intake_response_does_not_overwrite_a_conflicting_field():
+    result = parse_intake_response({
+        "fields": {"metric": "orders", "baseline": 0.8},
+        "conflicts": [{
+            "field": "metric",
+            "previous": "sales revenue",
+            "new": "orders",
+            "question": "You mentioned sales revenue — should the metric be orders?",
+        }],
+        "reply": "Should the metric be orders or sales revenue?",
+    })
+    assert "metric" not in result["fields"]
+    assert result["fields"]["baseline"] == 0.8
+    assert result["conflicts"][0]["previous"] == "sales revenue"
+
+
+def test_conflict_without_a_previous_value_is_ignored():
+    result = parse_intake_response({
+        "fields": {"baseline": 0.8, "metric_unit": "orders per user per week"},
+        "conflicts": [{
+            "field": "baseline",
+            "previous": None,
+            "new": "0.8 orders per user per week",
+        }],
+        "reply": "Thanks.",
+    })
+    assert result["fields"]["baseline"] == 0.8
+    assert result["conflicts"] == []
+
+
+def test_session_ignores_conflict_for_a_field_never_extracted():
     session = IntakeSession()
-    assert session.pending() == ["change", "metric", "baseline",
-                                 "minimum_effect_pct", "traffic_users"]
+    session.update({
+        "fields": {"baseline": 0.8},
+        "conflicts": [{
+            "field": "baseline",
+            "previous": "something else",
+            "new": "0.8",
+        }],
+    })
+    assert session.extracted["baseline"] == 0.8
+    assert session.conflicts == []
 
-    session.update({"change": "free delivery"})
-    assert session.pending()[0] == "metric"
-    assert session.ask_next().startswith("What is the primary metric")
-    assert session.questions_remaining() == 3
 
-
-def test_session_keeps_asking_until_all_fields_are_resolved():
+def test_session_pending_order_and_completion():
     session = IntakeSession()
-    session.update({"change": "new banner", "metric": "sales"})
-    questions = [session.ask_next() for _ in range(4)]
-    assert all(q is not None for q in questions)  # no fixed turn cap
-    assert questions[3] == questions[0]  # answer did not map → re-ask first missing
-    assert session.questions_remaining() == 0
+    assert session.pending() == [
+        "business_type",
+        "change",
+        "metric",
+        "metric_unit",
+        "baseline",
+        "minimum_effect_pct",
+        "experiment_unit",
+        "n_units",
+    ]
     assert not session.can_confirm()
+    assert fallback_question(session.pending()[0]).startswith("What kind of business")
 
-    session.update({"baseline": 0.8, "minimum_effect_pct": 3, "traffic_users": 50_000})
+    session.update({"fields": {
+        "business_type": "retail",
+        "change": "new banner",
+        "metric": "orders",
+        "metric_unit": "orders per user per week",
+        "baseline": 0.8,
+        "minimum_effect_pct": 3,
+        "experiment_unit": "user",
+        "n_units": 50_000,
+    }})
     assert session.complete()
-    assert session.ask_next() is None
     assert session.can_confirm()
-
-
-def test_parse_extraction_keeps_known_declined_fields():
-    parsed = parse_extraction({"declined": ["traffic_users", "made_up_field", 3]})
-    assert parsed["declined"] == ["traffic_users"]
+    assert session.pending() == []
 
 
 def test_declined_fields_resolve_the_interview_with_defaults():
     session = IntakeSession()
-    session.update({
+    session.update({"fields": {
+        "business_type": "retail",
         "change": "new banner",
-        "metric": "sales",
+        "metric": "orders",
+        "metric_unit": "orders per user per week",
         "baseline": 1.3,
         "minimum_effect_pct": 10,
-        "duration_days": 28,
-        "declined": ["traffic_users"],
-    })
+        "experiment_unit": "user",
+    }, "declined": ["n_units"]})
     assert session.complete()
     assert session.can_confirm()
-    assert session.defaults_used() == ["traffic_users"]
-    assert session.values()["traffic_users"] == 50_000
+    assert session.defaults_used() == ["n_units"]
+    assert session.values()["n_units"] == 50_000
 
 
 def test_declined_field_is_replaced_if_later_extracted():
     session = IntakeSession()
-    session.update({"declined": ["traffic_users"]})
-    assert "traffic_users" in session.declined
-    session.update({"traffic_users": 10_000})
-    assert "traffic_users" not in session.declined
-    assert session.extracted["traffic_users"] == 10_000
+    session.update({"fields": {}, "declined": ["n_units"]})
+    assert "n_units" in session.declined
+    session.update({"fields": {"n_units": 10_000}})
+    assert "n_units" not in session.declined
+    assert session.extracted["n_units"] == 10_000
+
+
+def test_conflicts_stay_until_the_field_is_resolved():
+    session = IntakeSession()
+    session.update({"fields": {"metric": "sales revenue"}})
+    session.update({
+        "fields": {"baseline": 0.8},
+        "conflicts": [{"field": "metric", "previous": "sales revenue", "new": "orders"}],
+    })
+    assert session.extracted["metric"] == "sales revenue"
+    assert session.conflicts[0]["field"] == "metric"
+
+    session.update({"fields": {"metric": "orders"}})
+    assert session.extracted["metric"] == "orders"
+    assert session.conflicts == []
 
 
 class _FakeNexus:
@@ -125,56 +238,104 @@ class _FakeNexus:
         return SimpleNamespace(text=self._replies.pop(0))
 
 
-def test_parse_turn_asks_for_json_and_retries_prose_once():
-    fake = _FakeNexus(["Sure, I can help!", '{"baseline": 0.8}'])
-    payload = parse_turn(fake, [{"role": "user", "content": "0.8 orders"}])
-    assert payload == {"baseline": 0.8}
+def test_intake_turn_asks_for_json_and_retries_prose_once():
+    fake = _FakeNexus([
+        "Sure, I can help!",
+        '{"fields": {"baseline": 0.8}, "reply": "Thanks!", "ready": false}',
+    ])
+    result = intake_turn(
+        fake, [{"role": "user", "content": "0.8 orders"}], IntakeSession()
+    )
+    assert result["fields"] == {"baseline": 0.8}
+    assert result["reply"] == "Thanks!"
     assert len(fake.calls) == 2
     assert all(fmt == {"type": "json_object"} for _, fmt in fake.calls)
+    assert "Current state" in fake.calls[0][0][0]["content"]
 
 
-def test_parse_turn_raises_after_two_prose_replies():
+def test_intake_turn_raises_after_two_prose_replies():
     fake = _FakeNexus(["nope", "still not json"])
     with pytest.raises(ValueError):
-        parse_turn(fake, [{"role": "user", "content": "0.8 orders"}])
-
-
-def test_session_complete_then_confirm():
-    session = IntakeSession()
-    session.update({
-        "change": "free delivery",
-        "metric": "orders per user per week",
-        "baseline": 0.8,
-        "minimum_effect_pct": 3,
-        "traffic_users": 50000,
-    })
-    assert session.complete()
-    assert session.can_confirm()
-    assert session.defaults_used() == []
+        intake_turn(fake, [{"role": "user", "content": "0.8 orders"}], IntakeSession())
 
 
 def test_values_fills_defaults():
     session = IntakeSession()
-    session.update({"change": "free delivery", "metric": "orders"})
+    session.update({"fields": {"change": "free delivery", "metric": "orders"}})
     values = session.values()
     assert values["baseline"] == 0.8
-    assert values["traffic_users"] == 50_000
-    assert session.defaults_used() == ["baseline", "minimum_effect_pct",
-                                       "traffic_users"]
+    assert values["n_units"] == 50_000
+    assert values["experiment_unit"] == "user"
+    assert session.defaults_used() == [
+        "business_type",
+        "metric_unit",
+        "baseline",
+        "minimum_effect_pct",
+        "experiment_unit",
+        "n_units",
+    ]
 
 
 def test_to_simulation_spec_mapping():
     spec = to_simulation_spec({
+        "business_type": "retail",
+        "metric": "orders",
+        "metric_unit": "orders per user per week",
+        "metric_type": "count",
         "baseline": 1.2,
         "minimum_effect_pct": 2.5,
-        "traffic_users": 80_000,
+        "experiment_unit": "user",
+        "n_units": 80_000,
+        "n_clusters": 25,
+        "units_per_cluster": 3_200,
         "duration_days": 21,
     })
     assert spec["n_users"] == 80_000
+    assert spec["n_regions"] == 25
     assert spec["days"] == 21
     assert spec["baseline"] == 1.2
     assert spec["true_effect"] == pytest.approx(0.025)
-    assert spec["n_regions"] == 20  # untouched defaults survive
+    assert spec["metric_type"] == "count"
+
+
+def test_to_simulation_spec_normalizes_count_baseline_to_per_week():
+    spec = to_simulation_spec({
+        **FULL_FIELDS,
+        "baseline": 5.0,
+        "metric_unit": "orders per user per month",
+    })
+    assert spec["baseline"] == pytest.approx(5.0 * 7.0 / 30.4375)
+
+    daily = to_simulation_spec({
+        **FULL_FIELDS,
+        "baseline": 2.0,
+        "metric_unit": "orders per user per day",
+    })
+    assert daily["baseline"] == pytest.approx(14.0)
+
+
+def test_to_simulation_spec_keeps_non_count_baseline_as_stated():
+    spec = to_simulation_spec({
+        **FULL_FIELDS,
+        "metric": "upgrade rate",
+        "metric_unit": "% of active users",
+        "metric_type": "binary",
+        "baseline": 12.5,
+    })
+    assert spec["baseline"] == 12.5
+    assert spec["metric_type"] == "binary"
+
+
+def test_to_simulation_spec_maps_region_experiment_unit():
+    spec = to_simulation_spec({
+        **FULL_FIELDS,
+        "experiment_unit": "region",
+        "n_units": 20,
+        "n_clusters": 20,
+        "units_per_cluster": 2_500,
+    })
+    assert spec["n_regions"] == 20
+    assert spec["n_users"] == 50_000
 
 
 # Spec keys required by docs/interface-contract.md (block_days and metric_type
@@ -203,11 +364,12 @@ def test_default_intake_spec_has_every_required_key():
     missing = [key for key in CONTRACT_SPEC_KEYS if key not in spec]
     assert missing == []
     assert all(spec[key] is not None for key in CONTRACT_SPEC_KEYS)
+    assert spec["metric_type"] == "count"
 
 
 def test_spec_has_every_required_key_with_partial_extraction():
     session = IntakeSession()
-    session.update({"change": "free delivery", "metric": "orders per user per week"})
+    session.update({"fields": {"change": "free delivery", "metric": "orders"}})
     spec = to_simulation_spec(session.values())
 
     missing = [key for key in CONTRACT_SPEC_KEYS if key not in spec]
@@ -216,14 +378,8 @@ def test_spec_has_every_required_key_with_partial_extraction():
     assert spec["true_effect"] == pytest.approx(0.03)
 
 
-def test_risks_to_failures_keyword_mapping():
-    assert "spillover" in risks_to_failures(["shared couriers in a region"])
-    assert "peeking" in risks_to_failures(["we always stop early"])
-    assert risks_to_failures(None) == ["none", "spillover", "peeking"]
-    assert risks_to_failures(["something unrelated"]) == ["none", "spillover", "peeking"]
-
-
 def test_unit_to_designs():
     assert unit_to_designs("region") == ["geo", "switchback"]
+    assert unit_to_designs("account") == ["geo", "switchback"]
     assert unit_to_designs("user") == ["user_level", "switchback"]
     assert unit_to_designs(None) == ["user_level", "switchback"]

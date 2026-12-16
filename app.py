@@ -19,8 +19,8 @@ import streamlit as st
 from experiment_flight_sim import DESIGNS, FAILURES, RoutingLog, run_simulation
 from experiment_flight_sim.intake import (
     IntakeSession,
-    parse_turn,
-    risks_to_failures,
+    fallback_question,
+    intake_turn,
     to_simulation_spec,
     unit_to_designs,
 )
@@ -89,6 +89,7 @@ def _reset_experiment() -> None:
         "has_results",
         "recommendation",
         "recommend_log",
+        "intake_context",
     ):
         st.session_state.pop(key, None)
     st.session_state["stage"] = "intake"
@@ -132,6 +133,12 @@ if st.session_state["stage"] == "intake":
         with st.chat_message(message["role"]):
             st.write(message["content"])
 
+    for conflict in intake.conflicts:
+        st.warning(
+            f"Unresolved discrepancy on **{conflict['field']}**: earlier "
+            f"“{conflict['previous']}”, now “{conflict['new']}”."
+        )
+
     if intake.extracted or intake.pending():
         filled = ", ".join(f"`{name}`" for name in intake.extracted) or "nothing yet"
         line = f"**Extracted:** {filled}"
@@ -145,20 +152,19 @@ if st.session_state["stage"] == "intake":
     if prompt:
         st.session_state["chat"].append({"role": "user", "content": prompt})
         try:
-            before_declined = set(intake.declined)
-            payload = parse_turn(nexus, st.session_state["chat"], log=intake_log)
-            intake.update(payload)
-            newly_declined = [d for d in intake.declined if d not in before_declined]
-            prefix = (
-                f"Got it — I'll use defaults for: {', '.join(newly_declined)}. "
-                if newly_declined
-                else ""
+            result = intake_turn(
+                nexus, st.session_state["chat"], intake, log=intake_log
             )
+            intake.update(result)
+            reply = result["reply"].strip()
             if intake.complete():
-                reply = prefix + "I have everything I need — confirm the setup below."
+                reply = reply or "I have everything I need — confirm the setup below."
             else:
-                question = intake.ask_next()
-                reply = prefix + (question or "Confirm the setup below.")
+                reply = reply or fallback_question(intake.pending()[0])
+                # The model may claim completion before every required field
+                # is stored; keep asking for what code knows is still missing.
+                if result["ready"]:
+                    reply += f" One more thing: {fallback_question(intake.pending()[0])}"
         except ValueError:
             reply = (
                 "I couldn't turn that into settings — could you rephrase, with "
@@ -176,6 +182,20 @@ if st.session_state["stage"] == "intake":
             st.markdown("**Confirm the setup**")
             if defaulted:
                 st.caption(f"Using defaults for: {', '.join(defaulted)} — edit below.")
+            business_type = st.text_input(
+                "Business type", value=str(values["business_type"])
+            )
+            col1, col2 = st.columns(2)
+            metric = col1.text_input("Primary metric", value=str(values["metric"]))
+            metric_unit = col2.text_input(
+                "Metric unit", value=str(values["metric_unit"])
+            )
+            metric_types = ["count", "binary", "amount"]
+            metric_type = st.selectbox(
+                "Metric type",
+                options=metric_types,
+                index=metric_types.index(values.get("metric_type") or "count"),
+            )
             col1, col2 = st.columns(2)
             baseline = col1.number_input(
                 "Baseline (metric value today)", min_value=0.01, max_value=1_000.0,
@@ -185,37 +205,58 @@ if st.session_state["stage"] == "intake":
                 "Smallest lift worth detecting (%)", min_value=0.1, max_value=50.0,
                 value=abs(float(values["minimum_effect_pct"])), step=0.5,
             )
-            traffic = col1.number_input(
-                "Users in the test", min_value=100, max_value=10_000_000,
-                value=int(values["traffic_users"]), step=1_000,
+            units = ["user", "account", "region", "window"]
+            experiment_unit = st.selectbox(
+                "Randomization unit",
+                options=units,
+                index=units.index(values.get("experiment_unit") or "user"),
             )
-            days = col2.number_input(
+            col1, col2, col3 = st.columns(3)
+            n_units = col1.number_input(
+                "Units in the test", min_value=1, max_value=100_000_000,
+                value=int(values["n_units"]), step=1_000,
+            )
+            n_clusters = col2.number_input(
+                "Clusters / regions", min_value=1, max_value=100_000,
+                value=int(values["n_clusters"]), step=1,
+            )
+            units_per_cluster = col3.number_input(
+                "Units per cluster", min_value=1, max_value=1_000_000,
+                value=int(values["units_per_cluster"]), step=100,
+            )
+            days = st.number_input(
                 "Duration (days)", min_value=1, max_value=90,
                 value=int(values["duration_days"]), step=1,
             )
-            unit = st.selectbox(
-                "Randomization unit hint",
-                options=["user", "region", "window"],
-                index=["user", "region", "window"].index(values.get("unit") or "user"),
-            )
-            risks = st.text_input(
-                "Known risks (comma-separated)",
-                value=", ".join(intake.extracted.get("known_risks", [])),
-            )
+            if metric_type != "count":
+                st.caption(
+                    "The simulation engine currently models count metrics; "
+                    "binary and amount metrics are recorded but results are approximate."
+                )
             if st.form_submit_button("Run simulation", type="primary"):
                 confirmed = {
+                    "business_type": business_type.strip(),
+                    "change": str(values["change"]),
+                    "metric": metric.strip(),
+                    "metric_unit": metric_unit.strip(),
+                    "metric_type": metric_type,
                     "baseline": float(baseline),
                     "minimum_effect_pct": float(effect),
-                    "traffic_users": int(traffic),
+                    "experiment_unit": experiment_unit,
+                    "n_units": int(n_units),
+                    "n_clusters": int(n_clusters),
+                    "units_per_cluster": int(units_per_cluster),
                     "duration_days": int(days),
                 }
-                risk_list = [r.strip() for r in risks.split(",") if r.strip()]
                 st.session_state["spec"] = to_simulation_spec(confirmed)
-                st.session_state["designs"] = tuple(unit_to_designs(unit))
-                st.session_state["preferred_design"] = unit_to_designs(unit)[0]
-                st.session_state["failures"] = tuple(
-                    risks_to_failures(risk_list or None)
+                st.session_state["intake_context"] = confirmed
+                st.session_state["designs"] = tuple(
+                    unit_to_designs(experiment_unit)
                 )
+                st.session_state["preferred_design"] = unit_to_designs(
+                    experiment_unit
+                )[0]
+                st.session_state["failures"] = tuple(FAILURES)
                 st.session_state["has_results"] = True
                 st.session_state.pop("recommendation", None)
                 st.session_state["chat"].append(
@@ -306,6 +347,7 @@ with main_col:
                 nexus=nexus,
                 log=recommend_log,
                 preferred_design=st.session_state.get("preferred_design"),
+                context=st.session_state.get("intake_context"),
             )
         st.session_state["recommendation"] = recommendation
         st.session_state["recommend_log"] = recommend_log

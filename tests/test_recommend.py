@@ -91,6 +91,20 @@ def test_build_messages_includes_results_and_preferred_design():
     assert payload["results"][0]["design"] == "user_level"
 
 
+def test_build_messages_includes_experiment_context():
+    messages = build_messages(
+        SPEC, ["user_level", "switchback"], ["none", "spillover"], _results(),
+        context={
+            "business_type": "B2B SaaS",
+            "metric_unit": "upgrades per account per month",
+            "experiment_unit": "account",
+        },
+    )
+    payload = json.loads(messages[1]["content"])
+    assert payload["experiment_context"]["business_type"] == "B2B SaaS"
+    assert payload["experiment_context"]["experiment_unit"] == "account"
+
+
 def test_parse_recommendation_accepts_valid_payload():
     parsed = parse_recommendation(
         {

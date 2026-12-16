@@ -62,6 +62,8 @@ false-positive rate near 0.05, high power, coverage near 0.95.
 Use only the designs, failure modes, and numbers given — do not invent any.
 If "preferred_design" is set and it is biased under the evaluated risks, say
 so plainly and name a design that survives.
+If "experiment_context" is present, use it to tailor the advice: the business
+type, the metric and its unit, and the randomization unit the user described.
 
 Return ONLY a JSON object with these keys:
 - "recommended_design": one of the evaluated design names, exactly as given
@@ -102,6 +104,7 @@ def build_messages(
     failures: Sequence[str],
     results: pd.DataFrame,
     preferred_design: str | None = None,
+    context: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Messages for the Recommend call: system prompt plus a JSON payload."""
     payload = {
@@ -111,6 +114,8 @@ def build_messages(
         "preferred_design": preferred_design,
         "results": results_rows(results),
     }
+    if context:
+        payload["experiment_context"] = dict(context)
     return [
         {"role": "system", "content": RECOMMEND_SYSTEM_PROMPT},
         {"role": "user", "content": json.dumps(payload, indent=2)},
@@ -204,6 +209,7 @@ def recommend(
     nexus: Any = None,
     log: Any = None,
     preferred_design: str | None = None,
+    context: Mapping[str, Any] | None = None,
 ) -> Recommendation:
     """Model-written recommendation, with a deterministic fallback.
 
@@ -214,7 +220,9 @@ def recommend(
     if nexus is not None:
         try:
             response = nexus.complete(
-                build_messages(spec, designs, failures, results, preferred_design),
+                build_messages(
+                    spec, designs, failures, results, preferred_design, context
+                ),
                 log=log,
                 step="Recommend",
                 max_tokens=700,

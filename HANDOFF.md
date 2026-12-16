@@ -9,6 +9,48 @@ in the deployed app), then starts.
 
 ---
 
+## 2026-12-15 · Eng lead · LLM-driven intake + richer schema
+
+**Done**
+- Intake is now LLM-driven (hybrid architecture): one model call per turn
+  returns updated fields, conflicts, reply, and a ready flag; plain code still
+  validates/coerces values, tracks pending/declined fields, labels defaults,
+  and gates the confirm card. The template question picker is gone.
+- Schema extended: `business_type`, `metric_unit`, `metric_type`,
+  `experiment_unit`, `n_units`, `n_clusters`, `units_per_cluster`.
+  `known_risks` removed from intake — every submission now runs **all**
+  failure modes (`FAILURES`).
+- Contradictions are surfaced as `conflicts` and shown as warnings; a
+  conflicting field is not overwritten until the user resolves it (live-tested:
+  metric switched from sales revenue to orders → both metric and baseline
+  flagged and the assistant asked which to use).
+- Count baselines are normalized to per-unit-per-week when building the sim
+  spec (`metric_type` passed through as the existing contract key); binary /
+  amount baselines stay as stated and the confirm card notes the engine's MVP
+  is count-only.
+- Recommend step now receives `experiment_context` (business type, metric and
+  unit, randomization unit, unit counts).
+- Tests: 66 passing locally (added intake schema/conflict/normalization tests
+  and AppTest coverage for the conflict warning and all-failures run). Live
+  smoke test of the new intake turn succeeded.
+
+**In progress** (branch, what is left)
+- Nothing mid-flight on `main`.
+
+**Questions for you / blocked on**
+- **Should the new intake fields be added to the simulation spec / interface
+  contract?** `business_type`, `metric_unit`, `experiment_unit`, `n_units`,
+  `n_clusters`, `units_per_cluster` currently live in intake data and the
+  Recommend context only; the only new spec key is `metric_type`, which was
+  already approved. Adding the rest would be a contract change.
+- **Experiment-unit fields** (`n_units`, `n_clusters`, `units_per_cluster`)
+  are a first pass — to be reviewed with the teammate.
+
+**Start here next shift**
+- Review the contract question above, then check the intake flow in the app.
+
+---
+
 ## 2026-12-15 · Eng lead · contract sign-off
 
 **Done**
