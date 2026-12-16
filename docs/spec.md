@@ -63,7 +63,7 @@ Each failure mode is a separate step that alters the synthetic data, with one se
 | Failure mode | How it is simulated | Setting (default) | Priority |
 | --- | --- | --- | --- |
 | Spillover | Treated demand ties up shared couriers; control users in the same region see longer delivery times and order less | Swept 0–50% of the treatment lift leaking to same-region control users (30% as a single-run default) | Must-have |
-| Sample ratio mismatch | Assignment logging fails for some treatment users, skewed toward low-activity users | 5% of low-activity treatment users missing | Must-have |
+| Sample ratio mismatch | Assignment logging fails for some treatment users, skewed toward low-activity users | 5% of low-activity treatment users missing. Shown as a guardrails note under the recommendation, not as a grid column (it breaks every design the same way) | Must-have |
 | Peeking | Analyst checks repeatedly and stops at the first p < 0.05 | 7 looks over the test (default `peek_daily: 7`; daily is still selectable) | Must-have |
 | Novelty decay | Effect starts high and fades to the true effect | Starts at 3× the true effect, half-life 5 days | Cut (stays a placeholder) |
 | Carryover | Part of a switchback block's effect persists into the next block | 50% carries into one block; `sweep_block_days` recommends the shortest unbiased block (7 days at 0.5) | Built |

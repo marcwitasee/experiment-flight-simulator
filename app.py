@@ -397,6 +397,17 @@ with main_col:
             + ", ".join(FAILURE_LABELS.get(r, r) for r in recommendation.remaining_risks)
         )
 
+    st.info(
+        "**Guardrail — sample ratio mismatch (SRM).** SRM is not in the grid "
+        "because it breaks every design the same way, so it says nothing about "
+        "which design to pick. If even 5% of your least-active treated users "
+        "silently drop out (for example, the new version crashes on old "
+        "phones), the treated group looks better than it is: the estimate is "
+        "biased upward by about 160% and every design here would call it a "
+        "win. Check the treatment/control split with a chi-square test before "
+        "trusting any result."
+    )
+
     st.subheader("Routing log")
     with st.expander("Agent steps", expanded=False):
         intake_log = st.session_state.get("intake_log")

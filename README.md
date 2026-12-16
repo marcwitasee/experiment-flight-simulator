@@ -34,6 +34,8 @@ Given a plain-English experiment question, the app:
    the sequential loop exactly.
 4. **Recommend** — a design in plain English, with the runtime needed and
    remaining risks. The agent pushes back when the preferred design is biased.
+   A guardrails note under the recommendation covers sample ratio mismatch,
+   which breaks every design the same way and so stays out of the grid.
 
 It reports bias, false-positive rate, power, and CI coverage per cell in a
 heatmap, plus a routing log showing which model ran each agent step. Two demo

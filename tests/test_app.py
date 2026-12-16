@@ -133,8 +133,11 @@ def test_confirm_moves_to_results_with_read_only_transcript(fake_nexus):
     assert "Recommendation" in subheaders
     assert "Routing log" in subheaders
     assert len(at.success) == 1
-    # Every grid failure mode runs for every experiment (novelty is cut).
+    # Every grid failure mode runs for every experiment (novelty is cut;
+    # SRM is a guardrails note, not a grid column).
     assert at.session_state["failures"] == tuple(GRID_FAILURES)
+    assert "srm" not in at.session_state["failures"]
+    assert any("sample ratio mismatch" in i.value.lower() for i in at.info)
     # Intake metadata flows into the simulation spec and the Recommend call.
     assert at.session_state["spec"]["metric_type"] == "binary"
     assert at.session_state["spec"]["baseline"] == pytest.approx(

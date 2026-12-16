@@ -27,9 +27,10 @@ DESIGNS: tuple[str, ...] = ("user_level", "switchback", "geo", "cuped")
 FAILURES: tuple[str, ...] = ("none", "spillover", "srm", "peeking", "novelty", "carryover")
 
 # Failures shown in the app's results grid. ``novelty`` is cut (no plug-in);
-# ``srm`` stays for now. The app runs these only; ``run_simulation`` still
-# accepts every name in FAILURES.
-GRID_FAILURES: tuple[str, ...] = ("none", "spillover", "srm", "peeking", "carryover")
+# ``srm`` stays a module but leaves the grid: it breaks every design the same
+# way, so the app shows it as a guardrails note instead. The app runs these
+# only; ``run_simulation`` still accepts every name in FAILURES.
+GRID_FAILURES: tuple[str, ...] = ("none", "spillover", "peeking", "carryover")
 
 RESULT_COLUMNS: tuple[str, ...] = (
     "design",

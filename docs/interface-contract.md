@@ -34,6 +34,11 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 the stub's placeholder numbers. `is_simulated(design, failure)` in
 `simulation.py` reports which is which.
 
+The app's results grid runs `GRID_FAILURES` = `none`, `spillover`, `peeking`,
+`carryover`. `srm` stays a module but is shown as a guardrails note under the
+recommendation, not as a grid column; `novelty` is cut. `run_simulation`
+still accepts every name in `FAILURES`.
+
 ### `designs` values
 
 `user_level` | `switchback` | `geo` | `cuped`
