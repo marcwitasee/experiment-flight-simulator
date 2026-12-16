@@ -70,6 +70,18 @@ def test_find_api_key_from_env_file(monkeypatch, tmp_path):
     assert find_api_key() == "fw-from-file"
 
 
+def test_find_api_key_from_secrets_takes_precedence(monkeypatch):
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw-from-env")
+    assert find_api_key({"FIREWORKS_API_KEY": "fw-from-secrets"}) == "fw-from-secrets"
+
+
+def test_from_env_uses_secrets_without_env_key(monkeypatch, tmp_path):
+    monkeypatch.delenv("FIREWORKS_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)  # empty dir, no .env
+    client = NexusClient.from_env(secrets={"FIREWORKS_API_KEY": "fw-from-secrets"})
+    assert client is not None
+
+
 def test_from_env_returns_none_without_key(monkeypatch, tmp_path):
     monkeypatch.delenv("FIREWORKS_API_KEY", raising=False)
     monkeypatch.chdir(tmp_path)  # empty dir, no .env

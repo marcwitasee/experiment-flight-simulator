@@ -1,7 +1,9 @@
 # 0002: Nexus Auto integration and LLM intake
 
 - **Date:** 2026-12-14
-- **Status:** accepted
+- **Status:** superseded by [0003](0003-model-led-intake.md). The intake now
+  uses model-led questions and a hosted key, and the manual fallback has been
+  removed.
 
 ## Context
 
@@ -18,9 +20,11 @@ required routing layer; its API shape was an open question at kickoff.
   `RoutingLog` directly.
 - **LLM extracts, code decides** — the Parse step asks the model to fill a
   fixed JSON schema (change, metric, baseline, minimum effect, traffic,
-  duration, unit, known risks). Plain code validates the JSON, tracks missing
-  fields, and picks each next question from fixed templates, at most 4. The
-  model never invents schema, questions, or estimators.
+  duration, unit, known risks, declined). Plain code validates the JSON, tracks
+  missing fields, and picks each next question from fixed templates until every
+  field is filled or the user declines (then defaults are used). Parse calls
+  request JSON mode and retry once if the reply is prose. The model never
+  invents schema, questions, or estimators.
 - **Manual fallback stays** — without an API key the app shows the sidebar
   form, so demos, CI, and offline work never depend on a live API.
 

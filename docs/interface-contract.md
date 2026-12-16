@@ -23,6 +23,8 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 
 - `block_days` — switchback block length in days (optional, default 1).
 - `metric_type` — `count` | `binary` | `amount` (optional; MVP is `count` only).
+- `baseline` is per unit per day (intake converts the user's stated period via
+  `to_daily`; see `HANDOFF.md`).
 
 ### `designs` values
 
@@ -87,9 +89,15 @@ def looks(spec: dict) -> list[int]:  # optional; default = last day only
 **Validation** (callable on any module)
 
 ```python
-def validate_design(design, spec, n_runs=500, seed=42) -> dict:
+def validate_design(design, spec=None, n_runs=500, seed=42) -> dict:
     """No failure: bias < 5%, CI coverage 93–97%, null false-positive rate 3–7%."""
 
-def validate_failure(failure, spec, n_runs=200, seed=42) -> dict:
+def validate_failure(failure, design, spec=None, seed=42) -> dict:
     """Runs, keeps the columns, and changes nothing at intensity 0."""
 ```
+
+`spec` is merged over `VALIDATION_SPEC`. `validate_failure` needs a `design`
+to assign treatment before it applies the failure. It runs no Monte Carlo, so
+it takes no `n_runs`. A failure module must define `INTENSITY_KEY`, the spec
+key that sets its strength (0 = off). (Signatures updated 2026-12-15 to match
+`validation.py`; see `HANDOFF.md`.)

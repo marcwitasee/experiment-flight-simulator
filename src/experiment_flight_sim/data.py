@@ -53,15 +53,16 @@ def generate_data(
 ) -> pd.DataFrame:
     """Rows before treatment: unit_id, cluster_id, day, n_days, n_units, base_rate.
 
-    ``spec['baseline']`` is the mean outcome per unit per week; ``base_rate``
-    is the expected total for the row (all its units, all its days).
+    ``spec['baseline']`` is the mean outcome per unit per day (intake converts
+    whatever period the user gave); ``base_rate`` is the expected total for
+    the row (all its units, all its days).
     """
     if grain not in GRAINS:
         raise ValueError(f"grain must be one of {GRAINS}")
     n_units = int(spec["n_users"])
     n_clusters = int(spec["n_regions"])
     days = int(spec["days"])
-    daily_mean = float(spec["baseline"]) / 7.0
+    daily_mean = float(spec["baseline"])
 
     cluster_of_unit = rng.integers(0, n_clusters, size=n_units)
     cluster_mult = np.exp(rng.normal(0.0, CLUSTER_SD, size=n_clusters))

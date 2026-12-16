@@ -62,3 +62,4 @@ def estimate(data: pd.DataFrame, alpha: float = 0.05) -> dict:
     present = np.bincount(units, minlength=n_units) > 0
     effect, se = relative_lift(y[present & t], y[present & ~t])
     return summarize(effect, se, alpha)
+

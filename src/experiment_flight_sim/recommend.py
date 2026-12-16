@@ -3,7 +3,8 @@
 Same division of labor as intake: the model writes the prose and picks a
 design from the evaluated set; plain code validates the JSON, checks that the
 chosen design was actually simulated, and falls back to a deterministic
-recommendation when no model is available (manual mode, CI, demo safety).
+recommendation when the model call fails or returns invalid output, or when
+no client is passed (offline tests and CI).
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ from typing import Any
 
 import pandas as pd
 
-from experiment_flight_sim.intake import extract_json
+from experiment_flight_sim.intake import JSON_RESPONSE_FORMAT, extract_json
+from experiment_flight_sim.validation import FPR_RANGE, MAX_ABS_BIAS_PCT
 
 DESIGN_LABELS: dict[str, str] = {
     "user_level": "User-level",
@@ -31,11 +33,6 @@ FAILURE_LABELS: dict[str, str] = {
     "novelty": "Novelty decay",
     "carryover": "Carryover",
 }
-
-# A failure mode counts as a remaining risk for the chosen design when the
-# design is outside the pass band under it.
-BIAS_LIMIT_PCT = 5.0
-FPR_LIMIT = 0.07
 
 _RESULT_FIELDS = (
     "design",
@@ -62,16 +59,19 @@ false-positive rate near 0.05, high power, coverage near 0.95.
 Use only the designs, failure modes, and numbers given — do not invent any.
 If "preferred_design" is set and it is biased under the evaluated risks, say
 so plainly and name a design that survives.
+If "experiment_context" is present, use it to tailor the advice: the business
+type, the metric and its unit, and the randomization unit the user described.
 
 Return ONLY a JSON object with these keys:
 - "recommended_design": one of the evaluated design names, exactly as given
-- "recommendation": plain-English paragraph naming the design, the test
-  duration the user should plan for (from the spec's "days"), and the
-  remaining risks
-- "remaining_risks": list of short strings, one per failure mode that still
-  threatens the recommended design
+- "recommendation": a concise plain-English paragraph (2-4 sentences) naming
+  the design, the test duration the user should plan for (from the spec's
+  "days"), and the remaining risks
+- "remaining_risks": list of failure mode names exactly as given in
+  "failures_evaluated" (e.g., ["spillover", "peeking"]), one per failure mode
+  that still threatens the recommended design
 
-No markdown, no explanation — JSON only."""
+Keep the whole reply short. No markdown, no explanation — JSON only."""
 
 
 @dataclass(frozen=True)
@@ -82,6 +82,7 @@ class Recommendation:
     text: str
     remaining_risks: list[str] = field(default_factory=list)
     source: str = "model"  # "model" or "fallback"
+    fallback_reason: str | None = None
 
 
 def results_rows(results: pd.DataFrame) -> list[dict[str, Any]]:
@@ -102,6 +103,7 @@ def build_messages(
     failures: Sequence[str],
     results: pd.DataFrame,
     preferred_design: str | None = None,
+    context: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Messages for the Recommend call: system prompt plus a JSON payload."""
     payload = {
@@ -111,6 +113,8 @@ def build_messages(
         "preferred_design": preferred_design,
         "results": results_rows(results),
     }
+    if context:
+        payload["experiment_context"] = dict(context)
     return [
         {"role": "system", "content": RECOMMEND_SYSTEM_PROMPT},
         {"role": "user", "content": json.dumps(payload, indent=2)},
@@ -163,14 +167,16 @@ def _best_design(results: pd.DataFrame) -> tuple[str, float]:
 def _remaining_risks(results: pd.DataFrame, design: str) -> list[str]:
     rows = results[results["design"] == design]
     risky = rows[
-        (rows["bias_pct"].abs() >= BIAS_LIMIT_PCT)
-        | (rows["false_positive_rate"] > FPR_LIMIT)
+        (rows["bias_pct"].abs() >= MAX_ABS_BIAS_PCT)
+        | (rows["false_positive_rate"] > FPR_RANGE[1])
     ]
     return [str(f) for f in risky["failure"] if str(f) != "none"]
 
 
 def fallback_recommendation(
-    spec: Mapping[str, Any], results: pd.DataFrame
+    spec: Mapping[str, Any],
+    results: pd.DataFrame,
+    reason: str | None = None,
 ) -> Recommendation:
     """Deterministic recommendation when no model is available or the call fails."""
     design, mean_abs_bias = _best_design(results)
@@ -191,7 +197,11 @@ def fallback_recommendation(
         f"modes ({mean_abs_bias:.1f}% of the true effect).{runtime}{risk_text}"
     )
     return Recommendation(
-        design=design, text=text, remaining_risks=risks, source="fallback"
+        design=design,
+        text=text,
+        remaining_risks=risks,
+        source="fallback",
+        fallback_reason=reason,
     )
 
 
@@ -204,6 +214,7 @@ def recommend(
     nexus: Any = None,
     log: Any = None,
     preferred_design: str | None = None,
+    context: Mapping[str, Any] | None = None,
 ) -> Recommendation:
     """Model-written recommendation, with a deterministic fallback.
 
@@ -211,13 +222,17 @@ def recommend(
     (normally ``NexusClient``). On any model or validation error we fall back
     to :func:`fallback_recommendation` so the app never shows nothing.
     """
+    reason = "no model available"
     if nexus is not None:
         try:
             response = nexus.complete(
-                build_messages(spec, designs, failures, results, preferred_design),
+                build_messages(
+                    spec, designs, failures, results, preferred_design, context
+                ),
                 log=log,
                 step="Recommend",
-                max_tokens=700,
+                max_tokens=1500,
+                response_format=JSON_RESPONSE_FORMAT,
             )
             parsed = parse_recommendation(extract_json(response.text), designs)
             return Recommendation(
@@ -226,6 +241,6 @@ def recommend(
                 remaining_risks=parsed["remaining_risks"],
                 source="model",
             )
-        except Exception:  # noqa: BLE001 - fall back rather than break the dashboard
-            pass
-    return fallback_recommendation(spec, results)
+        except Exception as exc:  # noqa: BLE001 - fall back rather than break the dashboard
+            reason = f"{type(exc).__name__}: {exc}"
+    return fallback_recommendation(spec, results, reason=reason)

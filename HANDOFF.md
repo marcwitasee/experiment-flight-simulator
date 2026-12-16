@@ -12,18 +12,20 @@ in the deployed app), then starts.
 
 **Done** (branch `stats-tuesday`)
 - Speed-up: the engine now draws one Poisson total per unit (or per cluster × day for switchback) instead of one per unit-day — identical statistics, ~15× faster (~10 ms per simulated experiment at 50k users). Designs/failures declare `GRAIN` and `time_edges` so the engine picks the coarsest data it can. Switchback's regression is plain numpy (matches statsmodels HC1 exactly).
-- Stub swapped: `run_simulation` runs the real engine for every cell that has plug-ins; other cells (geo, cuped) still return the stub's placeholder numbers. New helper `is_simulated(design, failure)` → True/False so the UI can mark placeholder cells.
+- Stub swapped: `run_simulation` runs the real engine for every cell that has plug-ins; other cells (geo, cuped, novelty) still return the stub's placeholder numbers. New helper `is_simulated(design, failure)` → True/False so the UI can mark placeholder cells.
 - Failure plug-ins: `failures/spillover.py`, `srm.py`, `peeking.py`, `carryover.py`. At 50k users: spillover → user-level bias −29%, switchback unaffected; SRM → +160% bias, 100% false positives (both designs); peeking (7 checks) → 12–14% false positives; carryover → switchback bias −31% with 1-day blocks.
 - `sweeps.py`: `sweep_block_days(spec)` tries 1, 2, 3, 7-day switchback blocks under carryover and recommends the shortest unbiased one (7 days at carryover 0.5). Sits on top of `run_simulation`, no contract change.
 - `analytic.py` + test: simulated user-level power matches the textbook formula (e.g. 61% vs 64% at 20k users, 94% vs 96% at 50k; the formula ignores the slightly larger variance in treatment).
+- Merged your latest `main` into `stats-tuesday`: baseline is per day now, so I removed the `/7` in `data.py` and `analytic.py` and set `test_contract.py` to `0.8 / 7.0`.
 
-**Tests**: all passing locally (old 48 + failures + analytic). CI on `stats-tuesday`: check.
+**Tests**: all passing locally. CI on `stats-tuesday`: check.
 
 **Decisions made** (and why)
 - SRM uses the worst case: the least active treated users disappear. Shows that a 5% loss can fake a win bigger than the real effect.
-- Peeking default is 7 checks (`peek_daily: 7` in `intake.py`, was 28): daily checks made the default grid ~4× slower; users can still choose daily.
-- SRM stays as a module but should leave the default grid: it shows 100% false positives for every design and says nothing about design choice. Show it as a "guardrails" note under the recommendation instead.
+- Peeking default is 7 checks (`peek_daily: 7` in `intake.py`, was 28): daily checks made the grid ~4× slower; users can still choose daily.
+- SRM stays as a module but should leave the results grid: it shows 100% false positives for every design and says nothing about design choice. Show it as a "guardrails" note under the recommendation instead.
 - Contract tests: determinism test ignores `runtime_s` (measured time varies) and uses small `n_runs` so CI stays fast.
+- App tests now use fewer runs: the real engine is slower than the stub, so the full-grid app tests timed out at 30 s.
 
 **Answers to your 5 questions**
 1. Switchback grain: days for the demo; 2-hour windows go on next steps.
@@ -32,16 +34,106 @@ in the deployed app), then starts.
 4. Demo 2: account = `cluster_id` → geo/cluster design.
 5. UI: show carryover (now real), hide novelty (cut).
 
+**Answers to your newer questions**
+- Intake fields in the spec: no new contract keys needed. Map `n_units` → `n_users` and `n_clusters` → `n_regions`; `business_type`, `metric_unit` and `experiment_unit` only feed the Recommend step.
+- Validation signatures fix in `interface-contract.md`: OK, approved.
+
 **Questions for you / blocked on**
-- **Speed:** the default grid (2 designs × 4 failures × 500 runs) takes ~3 min; peeking cells ~50 s each. Can you run cells in parallel (process pool) and/or lower the default runs? Target is 30 s.
-- Remove `srm` from `DEFAULT_FAILURES` and add the guardrails note (and maybe `carryover` instead)?
+- **Speed:** the app now runs every failure mode, so a full run takes 3+ min (peeking cells ~50 s each; novelty is still a placeholder). Can you run cells in parallel and/or lower the default runs? Target is 30 s. Dropping `srm` (→ guardrails note) and `novelty` (cut) from the grid also helps.
 - Peeking input: a dropdown (weekly / twice a week / every other day / daily) would be clearer than "number of looks"; the intake could ask "How often will you check the results?"
 - Mark placeholder cells with `is_simulated` until geo and CUPED exist (Thu–Fri).
+- Baseline is per day now: can you check app labels and the README don't still say "per week"?
 - Daily challenge for Dec 15: did either of us post it?
 
 **Start here next shift** (stats lead)
 - Wednesday plan: audit numbers, write the 15–20 benchmark scenarios (5 golden).
 
+---
+
+## 2026-12-15 · Eng lead · full-field intake + baseline period conversion
+
+**Done**
+- Every confirm-card field is now asked for in the intake chat: made
+  `metric_type`, `baseline_period`, `n_clusters`, `units_per_cluster`, and
+  `duration_days` required too (declined fields still fall back to defaults).
+- Baseline is collected as a value plus a period (`day`, `week`, `two_weeks`,
+  `month`, `year` = 1/7/14/30/365 days). `to_daily(value, period_days,
+  metric_type)` converts count/amount linearly and binary geometrically
+  (`1 - (1 - value) ** (1 / period_days)`); rejects non-positive periods and
+  binary values outside 0–1. Binary baselines are stored as shares (10% -> 0.10).
+- `spec["baseline"]` is now per unit per day: `data.py` uses it directly (no
+  `/7`), `validation.py` uses 0.8/7 to keep the same validation distribution,
+  and `docs/interface-contract.md` notes the unit. The confirm card and results
+  show the converted test-length number, e.g. "10.0% per month means about
+  7.1% over your 21-day test".
+- Also fixed: Recommend fallback was caused by `max_tokens=700` truncating the
+  JSON; raised to 1500, tightened the prompt, and the fallback reason now shows
+  under the recommendation.
+- Tests: 75 passing locally; live smoke test confirmed the chat asks for the
+  new fields and extracts baseline period/binary share correctly.
+
+**In progress** (branch, what is left)
+- Nothing mid-flight on `main`.
+
+**Questions for you / blocked on**
+- Contract question from the entry below still open: should the other intake
+  fields (business_type, metric_unit, experiment_unit, n_units, n_clusters,
+  units_per_cluster) be added to the simulation spec? `baseline` unit changed
+  to per-day per the teammate's suggestion and is noted in the contract file.
+- **Contract doc fix, needs your OK:** the validation signatures in
+  `docs/interface-contract.md` now match `validation.py`. They are
+  `validate_design(design, spec=None, n_runs=500, seed=42)` and
+  `validate_failure(failure, design, spec=None, seed=42)`. The doc had
+  `validate_failure(failure, spec, n_runs=200, seed=42)`, but the function
+  needs a design to assign treatment and runs no Monte Carlo. The
+  `INTENSITY_KEY` rule is also written into the contract now. No code changed.
+- ADR 0003 (`docs/decisions/0003-model-led-intake.md`) records the model-led
+  intake, the hosted key, and the removal of the manual fallback. ADR 0002 is
+  marked superseded.
+
+---
+
+## 2026-12-15 · Eng lead · LLM-driven intake + richer schema
+
+**Done**
+- Intake is now LLM-driven (hybrid architecture): one model call per turn
+  returns updated fields, conflicts, reply, and a ready flag; plain code still
+  validates/coerces values, tracks pending/declined fields, labels defaults,
+  and gates the confirm card. The template question picker is gone.
+- Schema extended: `business_type`, `metric_unit`, `metric_type`,
+  `experiment_unit`, `n_units`, `n_clusters`, `units_per_cluster`.
+  `known_risks` removed from intake — every submission now runs **all**
+  failure modes (`FAILURES`).
+- Contradictions are surfaced as `conflicts` and shown as warnings; a
+  conflicting field is not overwritten until the user resolves it (live-tested:
+  metric switched from sales revenue to orders → both metric and baseline
+  flagged and the assistant asked which to use).
+- Count baselines are normalized to per-unit-per-week when building the sim
+  spec (`metric_type` passed through as the existing contract key); binary /
+  amount baselines stay as stated and the confirm card notes the engine's MVP
+  is count-only.
+- Recommend step now receives `experiment_context` (business type, metric and
+  unit, randomization unit, unit counts).
+- Tests: 66 passing locally (added intake schema/conflict/normalization tests
+  and AppTest coverage for the conflict warning and all-failures run). Live
+  smoke test of the new intake turn succeeded.
+
+**In progress** (branch, what is left)
+- Nothing mid-flight on `main`.
+
+**Questions for you / blocked on**
+- **Should the new intake fields be added to the simulation spec / interface
+  contract?** `business_type`, `metric_unit`, `experiment_unit`, `n_units`,
+  `n_clusters`, `units_per_cluster` currently live in intake data and the
+  Recommend context only; the only new spec key is `metric_type`, which was
+  already approved. Adding the rest would be a contract change.
+- **Experiment-unit fields** (`n_units`, `n_clusters`, `units_per_cluster`)
+  are a first pass — to be reviewed with the teammate.
+
+**Start here next shift**
+- Review the contract question above, then check the intake flow in the app.
+
+---
 
 ## 2026-12-15 · Eng lead · contract sign-off
 
@@ -64,11 +156,18 @@ in the deployed app), then starts.
   logged in the routing log. Added tests that `to_simulation_spec` always
   returns every required contract spec key, including when all values are
   defaulted.
+- Intake chat fixes after live testing: Parse now requests JSON mode
+  (`response_format={"type": "json_object"}`) and retries once if the model
+  replies in prose — some Nexus routes ignored the JSON-only prompt, which
+  surfaced as "I couldn't turn that into settings". Removed the 4-question cap:
+  the interview continues until every required field is filled or the user says
+  they cannot provide it, then says it will fall back to defaults. Spec, README,
+  build plan, and ADR 0002 updated to match.
 
 **In progress** (branch, what is left)
 - Nothing mid-flight on `main`.
 
-**Tests**: 48 passing locally on `main` (37 + 9 + 2 new); CI on `main`: check. Golden question 1: not run (nothing deployed; golden set due Wed). Intake chat and Recommend both verified live in the local app.
+**Tests**: 53 passing locally on `main` (37 + 9 + 2 + 5 new); CI on `main`: check. Golden question 1: not run (nothing deployed; golden set due Wed). Intake chat and Recommend both verified live in the local app.
 
 **Decisions made** (and why)
 - Plug-in signatures approved as written in `docs/interface-contract.md`

@@ -23,8 +23,9 @@ that out before committing.
 Given a plain-English experiment question, the app:
 
 1. **Intake** — a chat turns the question into a fixed spec (change, metric,
-   unit, baseline, traffic, smallest lift), asks at most 3–4 follow-ups, labels
-   any defaults, and confirms the spec before anything runs.
+   unit, baseline, traffic, smallest lift), keeps asking until every field is
+   filled or the user declines (then falls back to labelled defaults), and
+   confirms the spec before anything runs.
 2. **Plan** — chooses candidate designs and failure modes from a validated
    library.
 3. **Simulate** — 500 runs per design × failure cell (10,000 simulated
@@ -83,7 +84,7 @@ Demo speed target: the default grid finishes in under 30 seconds.
 
 | Path | Purpose |
 | --- | --- |
-| `app.py` | Streamlit UI: chat intake, controls, heatmap, results, recommendation, routing log |
+| `app.py` | Streamlit UI: chat intake, then results workspace (heatmap, results, recommendation, routing log) |
 | `src/experiment_flight_sim/` | Simulation engine (stub until Day 2), designs, validation, intake, recommendation, Nexus client, routing log |
 | `tests/` | Contract, design, routing, intake, recommendation, and Nexus tests (offline) |
 | `docs/spec.md` | Product spec: pitch, scenarios, intake, designs, failure modes, agent flow, evaluation |
@@ -103,9 +104,15 @@ streamlit run app.py
 
 ### Chat intake (Nexus Auto)
 
-With a Fireworks key, the app interviews you in chat and fills the spec from
-your answers. The Recommend step also calls Nexus Auto; without a key it falls
-back to a deterministic recommendation, and the sidebar form stays available.
+The app interviews you in chat and fills the spec from your answers, then
+switches to a results workspace with the chat docked as a read-only transcript
+("Edit setup" returns to the chat; "New experiment" starts fresh). The
+Recommend step also calls Nexus Auto.
+
+The API key is app-hosted: put `FIREWORKS_API_KEY` in Streamlit secrets
+(`.streamlit/secrets.toml` locally, or the app's secrets in Streamlit Cloud).
+For local development the environment variable or a gitignored `.env` file
+still works as a fallback:
 
 ```bash
 echo 'FIREWORKS_API_KEY=fw-...' > .env   # .env is gitignored
