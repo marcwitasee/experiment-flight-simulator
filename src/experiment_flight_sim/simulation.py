@@ -9,9 +9,9 @@ which is which.
 
 from __future__ import annotations
 
+import logging
 import multiprocessing
 import os
-import sys
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -24,6 +24,15 @@ from experiment_flight_sim.designs import switchback, user_level
 from experiment_flight_sim.engine import cell_metrics
 from experiment_flight_sim.failures import carryover, peeking, spillover, srm
 from experiment_flight_sim.intake import SIMULATION_DEFAULTS
+
+_LOG = logging.getLogger(__name__)
+
+
+def _available_cpus() -> int:
+    """CPUs this process may actually use (containers may expose fewer)."""
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
 
 DESIGNS: tuple[str, ...] = ("user_level", "switchback", "geo", "cuped")
 FAILURES: tuple[str, ...] = ("none", "spillover", "srm", "peeking", "novelty", "carryover")
@@ -217,48 +226,30 @@ def run_simulation(
 
     # Real cells are seeded independently (see _real_cell_row), so running them
     # in parallel gives the same numbers as the sequential loop. Cells are
-    # GIL-bound (pandas), so use processes. If the pool breaks (a worker
-    # OOM-killed, say), fall back to sequential so callers get correct results,
-    # only slower. EFS_JOBS=1 forces sequential. Below MIN_POOL_RUNS per cell
-    # (tests, small checks) process startup would cost more than it saves, so
-    # those always run inline.
+    # GIL-bound (pandas), so use processes; "spawn" is safe with NumPy's
+    # Accelerate BLAS on macOS (fork segfaults after the parent uses linalg).
+    # Spawn workers re-import the app script as __mp_main__, which is why
+    # app.py guards its UI with ``if __name__ == "__main__": main()``. If the
+    # pool breaks anyway (a worker OOM-killed, say), log and fall back to
+    # sequential so callers get correct results, only slower. EFS_JOBS=1
+    # forces sequential. Below MIN_POOL_RUNS per cell (tests, small checks)
+    # process startup would cost more than it saves, so those run inline.
     MIN_POOL_RUNS = 100
     n_real_cells = sum(1 for _, _, d, f in cells if is_simulated(d, f))
     n_jobs = int(os.environ.get("EFS_JOBS", "0")) or min(
-        os.cpu_count() or 1, n_real_cells or 1
+        _available_cpus(), n_real_cells or 1
     )
     if n_jobs > 1 and n_real_cells > 1 and n_runs >= MIN_POOL_RUNS:
         ctx = multiprocessing.get_context("spawn")
-        # Spawn workers re-import the parent's __main__ via its __file__ or
-        # __spec__. Under ``streamlit run`` (and AppTest) __main__ is the app
-        # script, so every worker would re-execute the UI in bare mode and die
-        # with BrokenProcessPool. Workers only need importable modules, never
-        # the script, so hide __main__'s file/spec while the pool spawns.
-        main = sys.modules.get("__main__")
-        hidden = False
-        saved_file = saved_spec = None
-        if main is not None and (
-            hasattr(main, "__file__") or getattr(main, "__spec__", None) is not None
-        ):
-            saved_file = getattr(main, "__file__", None)
-            saved_spec = getattr(main, "__spec__", None)
-            try:
-                if hasattr(main, "__file__"):
-                    del main.__file__
-                main.__spec__ = None
-                hidden = True
-            except (AttributeError, TypeError):
-                hidden = False
         try:
             with ProcessPoolExecutor(max_workers=n_jobs, mp_context=ctx) as pool:
                 rows = list(pool.map(_run_cell, jobs))
         except BrokenProcessPool:
+            _LOG.warning(
+                "simulation worker pool broke; rerunning cells sequentially",
+                exc_info=True,
+            )
             rows = [_run_cell(job) for job in jobs]
-        finally:
-            if hidden:
-                if saved_file is not None:
-                    main.__file__ = saved_file
-                main.__spec__ = saved_spec
     else:
         rows = [_run_cell(job) for job in jobs]
     return pd.DataFrame(rows, columns=list(RESULT_COLUMNS))
