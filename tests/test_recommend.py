@@ -167,6 +167,7 @@ def test_recommend_falls_back_on_bad_model_output():
 
     assert rec.source == "fallback"
     assert rec.design == "switchback"
+    assert "ValueError" in (rec.fallback_reason or "")
 
 
 def test_recommend_falls_back_on_unknown_design():

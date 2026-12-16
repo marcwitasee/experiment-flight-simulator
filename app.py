@@ -18,7 +18,9 @@ import streamlit as st
 
 from experiment_flight_sim import DESIGNS, FAILURES, RoutingLog, run_simulation
 from experiment_flight_sim.intake import (
+    PERIOD_LABELS,
     IntakeSession,
+    describe_baseline,
     fallback_question,
     intake_turn,
     to_simulation_spec,
@@ -197,13 +199,36 @@ if st.session_state["stage"] == "intake":
                 index=metric_types.index(values.get("metric_type") or "count"),
             )
             col1, col2 = st.columns(2)
-            baseline = col1.number_input(
-                "Baseline (metric value today)", min_value=0.01, max_value=1_000.0,
-                value=float(values["baseline"]), step=0.05, format="%.2f",
-            )
+            if metric_type == "binary":
+                baseline = col1.number_input(
+                    "Baseline (share today, e.g. 0.10 = 10%)", min_value=0.0,
+                    max_value=1.0, value=float(values["baseline"]), step=0.01,
+                    format="%.3f",
+                )
+            else:
+                baseline = col1.number_input(
+                    "Baseline (metric value today)", min_value=0.0001,
+                    max_value=1_000_000.0, value=float(values["baseline"]),
+                    step=0.05, format="%.2f",
+                )
             effect = col2.number_input(
                 "Smallest lift worth detecting (%)", min_value=0.1, max_value=50.0,
                 value=abs(float(values["minimum_effect_pct"])), step=0.5,
+            )
+            periods = list(PERIOD_LABELS)
+            baseline_period = st.selectbox(
+                "Baseline period",
+                options=periods,
+                index=periods.index(values.get("baseline_period") or "week"),
+                format_func=lambda p: PERIOD_LABELS[p],
+            )
+            st.caption(
+                describe_baseline(
+                    float(values["baseline"]),
+                    str(values.get("baseline_period") or "week"),
+                    int(values["duration_days"]),
+                    str(values.get("metric_type") or "count"),
+                )
             )
             units = ["user", "account", "region", "window"]
             experiment_unit = st.selectbox(
@@ -241,6 +266,7 @@ if st.session_state["stage"] == "intake":
                     "metric_unit": metric_unit.strip(),
                     "metric_type": metric_type,
                     "baseline": float(baseline),
+                    "baseline_period": baseline_period,
                     "minimum_effect_pct": float(effect),
                     "experiment_unit": experiment_unit,
                     "n_units": int(n_units),
@@ -309,6 +335,17 @@ with main_col:
     col3.metric("True effect", f"{spec['true_effect'] * 100:.1f}%")
     col4.metric("Runs per cell", f"{n_runs:,}")
 
+    intake_context = st.session_state.get("intake_context")
+    if intake_context:
+        st.caption(
+            describe_baseline(
+                float(intake_context["baseline"]),
+                str(intake_context["baseline_period"]),
+                int(intake_context["duration_days"]),
+                str(intake_context["metric_type"]),
+            )
+        )
+
     st.subheader("Crash-test heatmap")
     view = st.radio(
         "Show",
@@ -352,6 +389,9 @@ with main_col:
         st.session_state["recommendation"] = recommendation
         st.session_state["recommend_log"] = recommend_log
     st.success(recommendation.text)
+    if recommendation.source == "fallback":
+        reason = recommendation.fallback_reason or "model unavailable"
+        st.caption(f"Deterministic fallback — {reason}")
     if recommendation.remaining_risks:
         st.caption(
             "Remaining risks: "

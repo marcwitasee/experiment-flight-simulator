@@ -26,12 +26,12 @@ def generate_data(spec: dict, rng: np.random.Generator) -> pd.DataFrame:
     """One row per unit per day, before treatment.
 
     Columns: ``unit_id``, ``cluster_id``, ``day``, ``base_rate`` (expected
-    daily outcome under control). ``spec['baseline']`` is per unit per week.
+    daily outcome under control). ``spec['baseline']`` is per unit per day.
     """
     n_units = int(spec["n_users"])
     n_clusters = int(spec["n_regions"])
     days = int(spec["days"])
-    daily_mean = float(spec["baseline"]) / 7.0
+    daily_mean = float(spec["baseline"])
 
     cluster_of_unit = rng.integers(0, n_clusters, size=n_units)
     cluster_mult = np.exp(rng.normal(0.0, CLUSTER_SD, size=n_clusters))

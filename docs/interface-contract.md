@@ -23,6 +23,8 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 
 - `block_days` — switchback block length in days (optional, default 1).
 - `metric_type` — `count` | `binary` | `amount` (optional; MVP is `count` only).
+- `baseline` is per unit per day (intake converts the user's stated period via
+  `to_daily`; see `HANDOFF.md`).
 
 ### `designs` values
 

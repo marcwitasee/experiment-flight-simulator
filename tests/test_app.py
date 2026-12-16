@@ -18,13 +18,14 @@ FULL_FIELDS = {
     "metric": "purchase rate",
     "metric_unit": "% of sessions",
     "metric_type": "binary",
-    "baseline": 12.0,
+    "baseline": 0.10,
+    "baseline_period": "month",
     "minimum_effect_pct": 3,
     "experiment_unit": "user",
     "n_units": 50_000,
     "n_clusters": 20,
     "units_per_cluster": 2_500,
-    "duration_days": 28,
+    "duration_days": 21,
 }
 
 FULL_TURN = {
@@ -52,6 +53,7 @@ class _FakeNexus:
     ) -> None:
         self.parse_turns = list(parse_turns or [FULL_TURN])
         self.parse_error = parse_error
+        self.recommend_text = json.dumps(RECOMMENDATION)
         self.calls: list[tuple[str, list]] = []
 
     def complete(
@@ -63,7 +65,7 @@ class _FakeNexus:
                 raise self.parse_error
             turn = self.parse_turns.pop(0) if len(self.parse_turns) > 1 else self.parse_turns[0]
             return SimpleNamespace(text=json.dumps(turn))
-        return SimpleNamespace(text=json.dumps(RECOMMENDATION))
+        return SimpleNamespace(text=self.recommend_text)
 
 
 def _use_fake_nexus(monkeypatch, fake: _FakeNexus) -> _FakeNexus:
@@ -128,11 +130,30 @@ def test_confirm_moves_to_results_with_read_only_transcript(fake_nexus):
     assert at.session_state["failures"] == tuple(FAILURES)
     # Intake metadata flows into the simulation spec and the Recommend call.
     assert at.session_state["spec"]["metric_type"] == "binary"
+    assert at.session_state["spec"]["baseline"] == pytest.approx(
+        1 - 0.9 ** (1 / 30)  # 10% per month converted to a daily rate
+    )
     assert at.session_state["intake_context"]["business_type"] == "e-commerce"
+    assert at.session_state["intake_context"]["baseline_period"] == "month"
+    assert any("7.1%" in c.value for c in at.caption)
     steps = [step for step, _ in fake_nexus.calls]
     assert "Parse" in steps and "Recommend" in steps
     recommend_messages = [m for s, m in fake_nexus.calls if s == "Recommend"][0]
     assert "experiment_context" in recommend_messages[1]["content"]
+
+
+def test_fallback_recommendation_shows_reason_caption(monkeypatch):
+    fake = _FakeNexus()
+    fake.recommend_text = "not json"
+    _use_fake_nexus(monkeypatch, fake)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    _run_intake_to_results(at)
+
+    assert not at.exception
+    captions = [c.value for c in at.caption]
+    assert any("Deterministic fallback" in c for c in captions)
+    assert any("ValueError" in c for c in captions)
 
 
 def test_conflict_is_shown_and_does_not_overwrite_field(monkeypatch):

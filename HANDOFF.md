@@ -9,6 +9,39 @@ in the deployed app), then starts.
 
 ---
 
+## 2026-12-15 · Eng lead · full-field intake + baseline period conversion
+
+**Done**
+- Every confirm-card field is now asked for in the intake chat: made
+  `metric_type`, `baseline_period`, `n_clusters`, `units_per_cluster`, and
+  `duration_days` required too (declined fields still fall back to defaults).
+- Baseline is collected as a value plus a period (`day`, `week`, `two_weeks`,
+  `month`, `year` = 1/7/14/30/365 days). `to_daily(value, period_days,
+  metric_type)` converts count/amount linearly and binary geometrically
+  (`1 - (1 - value) ** (1 / period_days)`); rejects non-positive periods and
+  binary values outside 0–1. Binary baselines are stored as shares (10% -> 0.10).
+- `spec["baseline"]` is now per unit per day: `data.py` uses it directly (no
+  `/7`), `validation.py` uses 0.8/7 to keep the same validation distribution,
+  and `docs/interface-contract.md` notes the unit. The confirm card and results
+  show the converted test-length number, e.g. "10.0% per month means about
+  7.1% over your 21-day test".
+- Also fixed: Recommend fallback was caused by `max_tokens=700` truncating the
+  JSON; raised to 1500, tightened the prompt, and the fallback reason now shows
+  under the recommendation.
+- Tests: 75 passing locally; live smoke test confirmed the chat asks for the
+  new fields and extracts baseline period/binary share correctly.
+
+**In progress** (branch, what is left)
+- Nothing mid-flight on `main`.
+
+**Questions for you / blocked on**
+- Contract question from the entry below still open: should the other intake
+  fields (business_type, metric_unit, experiment_unit, n_units, n_clusters,
+  units_per_cluster) be added to the simulation spec? `baseline` unit changed
+  to per-day per the teammate's suggestion and is noted in the contract file.
+
+---
+
 ## 2026-12-15 · Eng lead · LLM-driven intake + richer schema
 
 **Done**

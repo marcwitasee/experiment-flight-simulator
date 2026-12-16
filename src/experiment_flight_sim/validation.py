@@ -18,7 +18,8 @@ VALIDATION_SPEC: dict = {
     "n_users": 5_000,
     "n_regions": 20,
     "days": 28,
-    "baseline": 0.8,
+    # Per unit per day (equivalent to the 0.8/week default).
+    "baseline": 0.8 / 7.0,
     "true_effect": 0.03,
     "split": 0.5,
 }

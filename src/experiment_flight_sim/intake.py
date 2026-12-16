@@ -15,11 +15,28 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+# Baseline period choices, in days (per teammate's intake spec).
+PERIOD_DAYS: dict[str, int] = {
+    "day": 1,
+    "week": 7,
+    "two_weeks": 14,
+    "month": 30,
+    "year": 365,
+}
+PERIOD_LABELS: dict[str, str] = {
+    "day": "day",
+    "week": "week",
+    "two_weeks": "two weeks",
+    "month": "month",
+    "year": "year",
+}
+
 SIMULATION_DEFAULTS: dict[str, Any] = {
     "n_users": 50_000,
     "n_regions": 20,
     "days": 28,
-    "baseline": 0.8,
+    # The engine expects a per-unit-per-day baseline.
+    "baseline": 0.8 / 7.0,
     "true_effect": 0.03,
     "split": 0.5,
     "spillover_leak": 0.30,
@@ -37,6 +54,7 @@ INTAKE_DEFAULTS: dict[str, Any] = {
     "metric_unit": "per user per week",
     "metric_type": "count",
     "baseline": 0.8,
+    "baseline_period": "week",
     "minimum_effect_pct": 3.0,
     "experiment_unit": "user",
     "n_units": 50_000,
@@ -52,6 +70,7 @@ FIELD_NAMES: tuple[str, ...] = (
     "metric_unit",
     "metric_type",
     "baseline",
+    "baseline_period",
     "minimum_effect_pct",
     "experiment_unit",
     "n_units",
@@ -60,16 +79,9 @@ FIELD_NAMES: tuple[str, ...] = (
     "duration_days",
 )
 
-REQUIRED_FIELDS: tuple[str, ...] = (
-    "business_type",
-    "change",
-    "metric",
-    "metric_unit",
-    "baseline",
-    "minimum_effect_pct",
-    "experiment_unit",
-    "n_units",
-)
+# Every field in the confirm card is asked about in the chat; anything the
+# user declines falls back to a labeled default.
+REQUIRED_FIELDS: tuple[str, ...] = FIELD_NAMES
 
 FALLBACK_QUESTIONS: dict[str, str] = {
     "business_type": "What kind of business is this for?",
@@ -79,7 +91,11 @@ FALLBACK_QUESTIONS: dict[str, str] = {
         "What units is that metric measured in (for example, orders per user "
         "per week, or % of sessions)?"
     ),
+    "metric_type": "Is that metric a count, a binary rate/percentage, or an amount?",
     "baseline": "What is that metric's value today, in those units?",
+    "baseline_period": (
+        "What time period is that baseline for — a day, week, two weeks, month, or year?"
+    ),
     "minimum_effect_pct": "What is the smallest lift that would matter to you, in percent?",
     "experiment_unit": (
         "What gets randomized in the test — users, accounts, regions, or time windows?"
@@ -105,8 +121,11 @@ Return ONLY a single JSON object with these keys:
     (e.g., "orders per user per week", "USD per account per month",
     "% of active users")
   - "metric_type": "count", "binary", or "amount" (percentages and rates are "binary")
-  - "baseline": number, the metric's current value in those units
-    (e.g., 0.8 for 0.8 orders per user per week, 12.5 for 12.5%)
+  - "baseline": number, the metric's current value in those units. For
+    "binary" metrics give a share between 0 and 1 (10% -> 0.10).
+    (e.g., 0.8 for 0.8 orders per user per week, 0.10 for 10%)
+  - "baseline_period": "day", "week", "two_weeks", "month", or "year" —
+    the time period the baseline value is stated over
   - "minimum_effect_pct": number, the smallest lift worth detecting, as a percent
     (3 means 3%)
   - "experiment_unit": "user", "account", "region", or "window" — what gets randomized
@@ -128,9 +147,10 @@ Return ONLY a single JSON object with these keys:
   the setup below.
 - "ready": boolean, true only when every required field is collected or declined.
 
-Required fields: business_type, change, metric, metric_unit, baseline,
-minimum_effect_pct, experiment_unit, n_units.
-Optional fields: metric_type, n_clusters, units_per_cluster, duration_days.
+Required fields (ask about every one unless the user declines it):
+business_type, change, metric, metric_unit, metric_type, baseline,
+baseline_period, minimum_effect_pct, experiment_unit, n_units, n_clusters,
+units_per_cluster, duration_days.
 
 Rules:
 - Only use what the user said; never guess a number they did not give.
@@ -150,7 +170,9 @@ Rules:
 - Ask about the kind of business early if it is not yet known.
 - If the user says they don't know or cannot provide a value, put that field
   name in "declined" and leave it out of "fields".
-- Record numbers exactly as the user stated them (do not convert units).
+- Record numbers in the period the user stated them and set "baseline_period";
+  do not convert periods yourself — the app converts the baseline to a daily
+  value. For a binary baseline stated as a percent, store the share (10% -> 0.10).
 - No markdown, no explanation — JSON only."""
 
 
@@ -208,6 +230,24 @@ def _normalize_metric_type(value: Any) -> str | None:
     return None
 
 
+def _normalize_baseline_period(value: Any) -> str | None:
+    text = _clean_text(value)
+    if text is None:
+        return None
+    lowered = text.lower().replace("-", " ").replace("_", " ")
+    if lowered in ("day", "daily", "per day", "1 day"):
+        return "day"
+    if lowered in ("week", "weekly", "per week", "7 days"):
+        return "week"
+    if lowered in ("two weeks", "two  weeks", "biweekly", "fortnight", "14 days"):
+        return "two_weeks"
+    if lowered in ("month", "monthly", "per month", "30 days"):
+        return "month"
+    if lowered in ("year", "yearly", "annual", "annually", "per year", "365 days"):
+        return "year"
+    return None
+
+
 def parse_extraction(payload: Any) -> dict[str, Any]:
     """Keep only known, valid fields from an LLM extraction payload."""
     if not isinstance(payload, Mapping):
@@ -223,9 +263,19 @@ def parse_extraction(payload: Any) -> dict[str, Any]:
     if metric_type:
         out["metric_type"] = metric_type
 
+    period = _normalize_baseline_period(payload.get("baseline_period"))
+    if period:
+        out["baseline_period"] = period
+
     baseline = _to_number(payload.get("baseline"))
-    if baseline is not None and baseline > 0:
-        out["baseline"] = baseline
+    if baseline is not None:
+        if metric_type == "binary" and 1 < baseline <= 100:
+            baseline = baseline / 100.0  # tolerate a percent given as "10"
+        if metric_type == "binary":
+            if 0 <= baseline <= 1:
+                out["baseline"] = baseline
+        elif baseline > 0:
+            out["baseline"] = baseline
 
     effect = _to_number(payload.get("minimum_effect_pct"))
     if effect is not None and effect != 0:
@@ -450,29 +500,58 @@ class IntakeSession:
         return [n for n in REQUIRED_FIELDS if n not in self.extracted]
 
 
-_PER_WEEK_FACTORS: dict[str, float] = {
-    "day": 7.0,
-    "daily": 7.0,
-    "week": 1.0,
-    "weekly": 1.0,
-    "month": 7.0 / 30.4375,
-    "monthly": 7.0 / 30.4375,
-    "quarter": 7.0 / 91.3125,
-    "quarterly": 7.0 / 91.3125,
-    "year": 7.0 / 365.25,
-    "yearly": 7.0 / 365.25,
-}
+def to_daily(value: float, period_days: float, metric_type: str) -> float:
+    """Convert a baseline stated over ``period_days`` to a per-day value.
+
+    count/amount are linear (value / period_days); binary rates compound
+    geometrically (1 - (1 - value) ** (1 / period_days)).
+    """
+    if period_days <= 0:
+        raise ValueError("period_days must be positive")
+    if metric_type == "binary":
+        if not 0 <= value <= 1:
+            raise ValueError("binary baseline must be between 0 and 1")
+        return 1.0 - (1.0 - value) ** (1.0 / period_days)
+    if metric_type in ("count", "amount"):
+        if value < 0:
+            raise ValueError("baseline must be non-negative")
+        return value / period_days
+    raise ValueError(f"unknown metric_type: {metric_type!r}")
 
 
-def _weekly_baseline(baseline: float, metric_unit: str | None, metric_type: str) -> float:
-    """Normalize a count baseline to per-unit-per-week; leave other types as stated."""
-    if metric_type != "count":
-        return baseline
-    unit = (metric_unit or "").lower()
-    for token, factor in _PER_WEEK_FACTORS.items():
-        if re.search(rf"\b{token}\b", unit):
-            return baseline * factor
-    return baseline
+def to_test_length(daily: float, n_days: float, metric_type: str) -> float:
+    """Convert a per-day baseline to the value accumulated over ``n_days``."""
+    if n_days <= 0:
+        raise ValueError("n_days must be positive")
+    if metric_type == "binary":
+        if not 0 <= daily <= 1:
+            raise ValueError("binary daily baseline must be between 0 and 1")
+        return 1.0 - (1.0 - daily) ** n_days
+    if metric_type in ("count", "amount"):
+        if daily < 0:
+            raise ValueError("daily baseline must be non-negative")
+        return daily * n_days
+    raise ValueError(f"unknown metric_type: {metric_type!r}")
+
+
+def describe_baseline(
+    value: float, baseline_period: str, n_days: int, metric_type: str
+) -> str:
+    """Human-readable conversion of a baseline to the test-length value."""
+    period = _normalize_baseline_period(baseline_period) or "week"
+    period_days = PERIOD_DAYS[period]
+    daily = to_daily(value, period_days, metric_type)
+    over = to_test_length(daily, n_days, metric_type)
+    label = PERIOD_LABELS[period]
+    if metric_type == "binary":
+        return (
+            f"{value * 100:.1f}% per {label} means about {over * 100:.1f}% "
+            f"over your {int(n_days)}-day test"
+        )
+    return (
+        f"{value:g} per {label} means about {over:.2f} per unit "
+        f"over your {int(n_days)}-day test"
+    )
 
 
 def to_simulation_spec(
@@ -497,8 +576,9 @@ def to_simulation_spec(
             spec["n_regions"] = n_units
 
     spec["days"] = int(values.get("duration_days") or spec["days"])
-    spec["baseline"] = _weekly_baseline(
-        float(values["baseline"]), values.get("metric_unit"), metric_type
+    period = _normalize_baseline_period(values.get("baseline_period")) or "week"
+    spec["baseline"] = to_daily(
+        float(values["baseline"]), PERIOD_DAYS[period], metric_type
     )
     spec["true_effect"] = float(values["minimum_effect_pct"]) / 100.0
     spec["metric_type"] = metric_type

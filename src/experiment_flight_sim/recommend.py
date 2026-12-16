@@ -67,13 +67,14 @@ type, the metric and its unit, and the randomization unit the user described.
 
 Return ONLY a JSON object with these keys:
 - "recommended_design": one of the evaluated design names, exactly as given
-- "recommendation": plain-English paragraph naming the design, the test
-  duration the user should plan for (from the spec's "days"), and the
-  remaining risks
-- "remaining_risks": list of short strings, one per failure mode that still
-  threatens the recommended design
+- "recommendation": a concise plain-English paragraph (2-4 sentences) naming
+  the design, the test duration the user should plan for (from the spec's
+  "days"), and the remaining risks
+- "remaining_risks": list of failure mode names exactly as given in
+  "failures_evaluated" (e.g., ["spillover", "peeking"]), one per failure mode
+  that still threatens the recommended design
 
-No markdown, no explanation — JSON only."""
+Keep the whole reply short. No markdown, no explanation — JSON only."""
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,7 @@ class Recommendation:
     text: str
     remaining_risks: list[str] = field(default_factory=list)
     source: str = "model"  # "model" or "fallback"
+    fallback_reason: str | None = None
 
 
 def results_rows(results: pd.DataFrame) -> list[dict[str, Any]]:
@@ -175,7 +177,9 @@ def _remaining_risks(results: pd.DataFrame, design: str) -> list[str]:
 
 
 def fallback_recommendation(
-    spec: Mapping[str, Any], results: pd.DataFrame
+    spec: Mapping[str, Any],
+    results: pd.DataFrame,
+    reason: str | None = None,
 ) -> Recommendation:
     """Deterministic recommendation when no model is available or the call fails."""
     design, mean_abs_bias = _best_design(results)
@@ -196,7 +200,11 @@ def fallback_recommendation(
         f"modes ({mean_abs_bias:.1f}% of the true effect).{runtime}{risk_text}"
     )
     return Recommendation(
-        design=design, text=text, remaining_risks=risks, source="fallback"
+        design=design,
+        text=text,
+        remaining_risks=risks,
+        source="fallback",
+        fallback_reason=reason,
     )
 
 
@@ -217,6 +225,7 @@ def recommend(
     (normally ``NexusClient``). On any model or validation error we fall back
     to :func:`fallback_recommendation` so the app never shows nothing.
     """
+    reason = "no model available"
     if nexus is not None:
         try:
             response = nexus.complete(
@@ -225,7 +234,7 @@ def recommend(
                 ),
                 log=log,
                 step="Recommend",
-                max_tokens=700,
+                max_tokens=1500,
                 response_format={"type": "json_object"},
             )
             parsed = parse_recommendation(extract_json(response.text), designs)
@@ -235,6 +244,6 @@ def recommend(
                 remaining_risks=parsed["remaining_risks"],
                 source="model",
             )
-        except Exception:  # noqa: BLE001 - fall back rather than break the dashboard
-            pass
-    return fallback_recommendation(spec, results)
+        except Exception as exc:  # noqa: BLE001 - fall back rather than break the dashboard
+            reason = f"{type(exc).__name__}: {exc}"
+    return fallback_recommendation(spec, results, reason=reason)
