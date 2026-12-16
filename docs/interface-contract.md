@@ -25,6 +25,14 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 - `metric_type` — `count` | `binary` | `amount` (optional; MVP is `count` only).
 - `baseline` is per unit per day (intake converts the user's stated period via
   `to_daily`; see `HANDOFF.md`).
+- `peek_daily` — number of looks for the peeking failure; intake defaults to 7.
+
+### Real vs placeholder cells
+
+`user_level` and `switchback` run the real engine for `none`, `spillover`,
+`srm`, `peeking`, and `carryover`. `geo`, `cuped`, and `novelty` still return
+the stub's placeholder numbers. `is_simulated(design, failure)` in
+`simulation.py` reports which is which.
 
 ### `designs` values
 

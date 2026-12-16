@@ -19,10 +19,10 @@ A flight simulator for experiments: your users aren't independent, but standard 
 | Treatment | $0 delivery fee vs. $2.99 | Simple, familiar marketplace lever |
 | Users | 50,000 | Large enough for stable power estimates, fast to simulate |
 | Regions | 20 | Enough clusters for a geo design, few enough to show its weakness |
-| Time grain | Hourly slots, 2-hour switchback windows | Matches how marketplaces run switchbacks |
+| Time grain | Day-level switchback blocks (`block_days=1`; 2-hour windows are a next step) | Days keep the demo simple and fast; 2-hour windows would match how marketplaces run switchbacks |
 | Duration | 28 days | A realistic test length to "waste" in the pitch |
 | Primary metric | Orders per user per week | Easy to explain to judges |
-| Baseline | 0.8 orders per user per week | Placeholder; adjust to taste |
+| Baseline | 0.8 orders per user per week (stored as a per-day rate, 0.8 / 7) | Stated per week by the user; intake converts to per unit per day |
 | True effect (planted) | +3% | Small enough that design choice matters |
 | Guardrail | Average delivery time (minutes) | The channel through which spillover happens |
 | Split | 50/50 | Default; adjustable in the app |
@@ -48,7 +48,7 @@ Two designs are must-haves for the Wednesday MVP; two more are added Thursday to
 | Design | Randomization unit | Estimator and standard errors | Priority |
 | --- | --- | --- | --- |
 | User-level | Individual users, 50/50 | Difference in means, robust SEs | Must-have |
-| Switchback | Region × 2-hour window | Difference in window means, SEs clustered by window | Must-have |
+| Switchback | Region × day block (`block_days`, default 1) | Difference in block means, SEs clustered by region × block | Must-have |
 | Geo / cluster | Whole regions, 10 vs. 10 | Cluster-level difference in means, cluster-robust SEs with small-sample correction (t with G−1 df) | Stretch |
 | CUPED (analysis option) | Same as user-level | Adjusts for each user's pre-period orders to cut variance | Stretch |
 
@@ -64,9 +64,9 @@ Each failure mode is a separate step that alters the synthetic data, with one se
 | --- | --- | --- | --- |
 | Spillover | Treated demand ties up shared couriers; control users in the same region see longer delivery times and order less | Swept 0–50% of the treatment lift leaking to same-region control users (30% as a single-run default) | Must-have |
 | Sample ratio mismatch | Assignment logging fails for some treatment users, skewed toward low-activity users | 5% of low-activity treatment users missing | Must-have |
-| Peeking | Analyst checks daily and stops at the first p < 0.05 | Daily looks over 28 days | Must-have |
-| Novelty decay | Effect starts high and fades to the true effect | Starts at 3× the true effect, half-life 5 days | Next step (red team covers it) |
-| Carryover | Part of a switchback window's effect persists into the next window | 50% carries into one window | Next step (red team covers it) |
+| Peeking | Analyst checks repeatedly and stops at the first p < 0.05 | 7 looks over the test (default `peek_daily: 7`; daily is still selectable) | Must-have |
+| Novelty decay | Effect starts high and fades to the true effect | Starts at 3× the true effect, half-life 5 days | Cut (stays a placeholder) |
+| Carryover | Part of a switchback block's effect persists into the next block | 50% carries into one block; `sweep_block_days` recommends the shortest unbiased block (7 days at 0.5) | Built |
 
 ## Outputs
 
@@ -125,7 +125,7 @@ The answer key is hand-labeled before any arm runs, and it includes easy cases w
 - More than one guardrail metric
 - Bayesian analysis
 
-**Next steps (pitched, not built):** chat history, an experiments log of past tests, automatic predicted-vs-actual recalibration, and hand-built novelty and carryover failure modes.
+**Next steps (pitched, not built):** chat history, an experiments log of past tests, automatic predicted-vs-actual recalibration, 2-hour switchback windows, and hand-built novelty decay.
 
 ## Demo story
 

@@ -85,7 +85,7 @@ Demo speed target: the default grid finishes in under 30 seconds.
 | Path | Purpose |
 | --- | --- |
 | `app.py` | Streamlit UI: chat intake, then results workspace (heatmap, results, recommendation, routing log) |
-| `src/experiment_flight_sim/` | Simulation engine (stub until Day 2), designs, validation, intake, recommendation, Nexus client, routing log |
+| `src/experiment_flight_sim/` | Simulation engine (`simulation.py`, `engine.py`, `data.py`), designs, failure plug-ins (`failures/`), validation, sweeps (`sweeps.py`), analytic power check (`analytic.py`), intake, recommendation, Nexus client, routing log |
 | `tests/` | Contract, design, routing, intake, recommendation, and Nexus tests (offline) |
 | `docs/spec.md` | Product spec: pitch, scenarios, intake, designs, failure modes, agent flow, evaluation |
 | `docs/build-plan.md` | Roles, day-by-day schedule, testing, evaluation, stretch features |
@@ -118,8 +118,11 @@ still works as a fallback:
 echo 'FIREWORKS_API_KEY=fw-...' > .env   # .env is gitignored
 ```
 
-The app currently runs against the stub engine, so every simulation number is
-synthetic.
+The real engine runs `user_level` and `switchback` designs across the `none`,
+`spillover`, `srm`, `peeking`, and `carryover` failure modes. Cells that have
+no plug-in yet (`geo`, `cuped`, and the `novelty` failure mode) still return
+placeholder numbers; `is_simulated(design, failure)` tells the UI which cells
+are real and which are placeholders.
 
 ## Author
 
