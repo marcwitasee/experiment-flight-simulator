@@ -81,7 +81,7 @@ def fake_nexus(monkeypatch):
 def _run_intake_to_results(at: AppTest) -> AppTest:
     """Drive the chat through extraction and submit the confirm card."""
     at.chat_input[0].set_value("Test a new checkout button on purchase rate.").run()
-    assert at.session_state["intake"].can_confirm()
+    assert at.session_state["intake"].complete()
     run_button = [b for b in at.button if b.label == "Run simulation"][0]
     run_button.click().run()
     return at
@@ -193,6 +193,35 @@ def test_conflict_is_shown_and_does_not_overwrite_field(monkeypatch):
     assert at.session_state["chat"][-1]["content"].startswith("Should the metric")
 
 
+def test_unresolved_conflict_hides_confirm_card(monkeypatch):
+    turns = [
+        FULL_TURN,
+        {
+            "fields": {"metric": "orders"},
+            "declined": [],
+            "conflicts": [{
+                "field": "metric",
+                "previous": "purchase rate",
+                "new": "orders",
+                "question": "Which metric should I use?",
+            }],
+            "reply": "Which metric should I use?",
+            "ready": True,
+        },
+    ]
+    _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=turns))
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.chat_input[0].set_value("Here are all the details.").run()
+    at.chat_input[0].set_value("Actually the metric is orders.").run()
+
+    assert not at.exception
+    assert at.session_state["intake"].complete()  # all fields still resolved
+    assert at.session_state["intake"].conflicts
+    assert any("purchase rate" in w.value for w in at.warning)
+    assert not any(b.label == "Run simulation" for b in at.button)
+
+
 def test_ready_with_missing_field_keeps_asking(monkeypatch):
     # The model claims completion but forgot to store experiment_unit.
     _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=[{
@@ -227,7 +256,6 @@ def test_edit_setup_returns_to_intake_with_chat_intact(fake_nexus):
     assert at.session_state["stage"] == "intake"
     assert len(at.chat_input) == 1
     assert at.session_state["chat"] == chat_before
-    assert at.session_state["has_results"] is False
     assert any(b.label == "Run simulation" for b in at.button)
 
 

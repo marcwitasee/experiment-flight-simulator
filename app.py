@@ -88,7 +88,6 @@ def _reset_experiment() -> None:
         "designs",
         "failures",
         "preferred_design",
-        "has_results",
         "recommendation",
         "recommend_log",
         "intake_context",
@@ -110,8 +109,6 @@ st.caption(
 )
 
 st.session_state.setdefault("stage", "intake")
-st.session_state.setdefault("n_runs", DEFAULT_RUNS)
-st.session_state.setdefault("seed", DEFAULT_SEED)
 
 nexus = NexusClient.from_env(secrets=_streamlit_secrets())
 if nexus is None:
@@ -177,7 +174,7 @@ if st.session_state["stage"] == "intake":
         st.session_state["chat"].append({"role": "assistant", "content": reply})
         st.rerun()
 
-    if intake.can_confirm():
+    if intake.complete() and not intake.conflicts:
         values = intake.values()
         defaulted = intake.defaults_used()
         with st.form("confirm_intake"):
@@ -283,7 +280,6 @@ if st.session_state["stage"] == "intake":
                     experiment_unit
                 )[0]
                 st.session_state["failures"] = tuple(FAILURES)
-                st.session_state["has_results"] = True
                 st.session_state.pop("recommendation", None)
                 st.session_state["chat"].append(
                     {"role": "assistant", "content": "Confirmed — running the simulation."}
@@ -305,7 +301,6 @@ with chat_col:
 
     if st.button("Edit setup", width="stretch"):
         st.session_state["stage"] = "intake"
-        st.session_state["has_results"] = False
         st.session_state.pop("recommendation", None)
         st.rerun()
     if st.button("New experiment", width="stretch"):
@@ -313,27 +308,21 @@ with chat_col:
         st.rerun()
 
 with main_col:
-    if not st.session_state.get("has_results"):
-        st.info("Press **Run simulation** on the setup card to start.")
-        st.stop()
-
     spec = st.session_state["spec"]
     designs = st.session_state["designs"]
     failures = st.session_state["failures"]
-    n_runs = st.session_state["n_runs"]
-    seed = st.session_state["seed"]
 
     run_log = RoutingLog()
     with st.spinner("Running simulations…"):
         with run_log.step("Simulate", model="local Python"):
-            results = _run(spec, designs, failures, n_runs, seed)
+            results = _run(spec, designs, failures, DEFAULT_RUNS, DEFAULT_SEED)
 
     cells = len(designs) * len(failures)
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Cells", cells)
-    col2.metric("Simulated experiments", f"{cells * n_runs:,}")
+    col2.metric("Simulated experiments", f"{cells * DEFAULT_RUNS:,}")
     col3.metric("True effect", f"{spec['true_effect'] * 100:.1f}%")
-    col4.metric("Runs per cell", f"{n_runs:,}")
+    col4.metric("Runs per cell", f"{DEFAULT_RUNS:,}")
 
     intake_context = st.session_state.get("intake_context")
     if intake_context:
@@ -402,11 +391,12 @@ with main_col:
     with st.expander("Agent steps", expanded=False):
         intake_log = st.session_state.get("intake_log")
         recommend_log = st.session_state.get("recommend_log")
-        frames = [
-            log.to_dataframe()
+        logs = [
+            log
             for log in (intake_log, run_log, recommend_log)
             if log is not None and len(log)
         ]
+        frames = [log.to_dataframe() for log in logs]
         log_df = (
             pd.concat(frames, ignore_index=True)
             if frames
@@ -424,12 +414,8 @@ with main_col:
             }
         )
         st.dataframe(log_display, hide_index=True, width="stretch")
-        total_steps = len(log_df)
-        total_seconds = log_df["seconds"].sum() if len(log_df) else 0.0
-        total_tokens = (
-            int(log_df["total_tokens"].fillna(0).sum())
-            if "total_tokens" in log_df
-            else 0
-        )
+        totals = [log.totals() for log in logs]
+        total_steps = sum(t["steps"] for t in totals)
+        total_seconds = sum(t["seconds"] for t in totals)
+        total_tokens = sum(t["total_tokens"] for t in totals)
         st.caption(f"{total_steps} step(s) · {total_seconds:.2f}s · {total_tokens:,} tokens")
-        st.caption("Plan populates once the agent layer grows.")

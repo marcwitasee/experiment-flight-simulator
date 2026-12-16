@@ -79,10 +79,6 @@ FIELD_NAMES: tuple[str, ...] = (
     "duration_days",
 )
 
-# Every field in the confirm card is asked about in the chat; anything the
-# user declines falls back to a labeled default.
-REQUIRED_FIELDS: tuple[str, ...] = FIELD_NAMES
-
 FALLBACK_QUESTIONS: dict[str, str] = {
     "business_type": "What kind of business is this for?",
     "change": "What change do you want to test?",
@@ -442,25 +438,19 @@ class IntakeSession:
     declined: list[str] = field(default_factory=list)
     conflicts: list[dict[str, str]] = field(default_factory=list)
 
-    def update(self, payload: Any) -> None:
-        """Merge one validated intake turn into the session."""
-        if not isinstance(payload, Mapping):
-            raise ValueError("intake payload must be a JSON object")
+    def update(self, result: Mapping[str, Any]) -> None:
+        """Merge one parsed intake turn (see parse_intake_response) into the session."""
+        if not isinstance(result, Mapping):
+            raise ValueError("intake result must be a JSON object")
 
-        if any(key in payload for key in ("fields", "declined", "conflicts")):
-            fields = parse_extraction(payload.get("fields") or {})
-            conflicts = _clean_conflicts(payload.get("conflicts"))
-            declined = _clean_declined(payload.get("declined"), {**self.extracted, **fields})
-        else:  # a bare field mapping (used by tests and simple callers)
-            fields = parse_extraction(payload)
-            conflicts = []
-            declined = []
-
+        fields = dict(result.get("fields") or {})
         # Only fields already stored can conflict with new information.
-        conflicts = [c for c in conflicts if c["field"] in self.extracted]
-        conflicted = {c["field"] for c in conflicts}
-        for name in conflicted:
-            fields.pop(name, None)
+        conflicts = [
+            c for c in result.get("conflicts") or [] if c.get("field") in self.extracted
+        ]
+        for conflict in conflicts:
+            fields.pop(conflict["field"], None)
+        declined = list(result.get("declined") or [])
 
         self.extracted.update(fields)
         for name in declined:
@@ -475,19 +465,16 @@ class IntakeSession:
             self.conflicts.append(conflict)
 
     def pending(self) -> list[str]:
-        """Required fields still missing (neither extracted nor declined)."""
+        """Fields still missing (neither extracted nor declined)."""
         return [
             n
-            for n in REQUIRED_FIELDS
+            for n in FIELD_NAMES
             if n not in self.extracted and n not in self.declined
         ]
 
     def complete(self) -> bool:
+        """True when every field is resolved (extracted or declined)."""
         return not self.pending()
-
-    def can_confirm(self) -> bool:
-        """True when the confirm card should show: every required field resolved."""
-        return self.complete() and bool(self.extracted or self.declined)
 
     def values(self) -> dict[str, Any]:
         """Extracted fields with intake defaults filling any gaps."""
@@ -496,8 +483,8 @@ class IntakeSession:
         return merged
 
     def defaults_used(self) -> list[str]:
-        """Required fields that will be filled from defaults, not the user."""
-        return [n for n in REQUIRED_FIELDS if n not in self.extracted]
+        """Fields that will be filled from defaults, not the user."""
+        return [n for n in FIELD_NAMES if n not in self.extracted]
 
 
 def to_daily(value: float, period_days: float, metric_type: str) -> float:
@@ -554,9 +541,7 @@ def describe_baseline(
     )
 
 
-def to_simulation_spec(
-    values: Mapping[str, Any], overrides: Mapping[str, Any] | None = None
-) -> dict[str, Any]:
+def to_simulation_spec(values: Mapping[str, Any]) -> dict[str, Any]:
     """Map intake values onto the run_simulation spec keys."""
     spec = dict(SIMULATION_DEFAULTS)
     unit = values.get("experiment_unit") or "user"
@@ -582,8 +567,6 @@ def to_simulation_spec(
     )
     spec["true_effect"] = float(values["minimum_effect_pct"]) / 100.0
     spec["metric_type"] = metric_type
-    if overrides:
-        spec.update(overrides)
     return spec
 
 

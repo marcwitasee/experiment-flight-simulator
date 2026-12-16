@@ -190,12 +190,12 @@ def test_session_pending_order_and_completion():
         "units_per_cluster",
         "duration_days",
     ]
-    assert not session.can_confirm()
+    assert not session.complete()
     assert fallback_question(session.pending()[0]).startswith("What kind of business")
 
     session.update({"fields": FULL_FIELDS})
     assert session.complete()
-    assert session.can_confirm()
+    assert session.complete()
     assert session.pending() == []
 
 
@@ -216,7 +216,7 @@ def test_declined_fields_resolve_the_interview_with_defaults():
         "duration_days": 28,
     }, "declined": ["n_units"]})
     assert session.complete()
-    assert session.can_confirm()
+    assert session.complete()
     assert session.defaults_used() == ["n_units"]
     assert session.values()["n_units"] == 50_000
 
