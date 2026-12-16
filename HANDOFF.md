@@ -25,9 +25,9 @@ in the deployed app), then starts.
   "consider a washout (drop the first day of each block)". The audit rule for
   7-day blocks is |bias| < 10% — the old <5% expectation was wrong, not the
   engine.
-- Fix 3: switchback `assign` raises ValueError when `days <= block_days`
-  (fewer than 2 time blocks → degenerate OLS with NaN SEs; that was the 1-day
-  edge case). `run_simulation` catches it and returns NaN metrics + the
+- Fix 3: switchback `assign` raises ValueError when `days < 2 * block_days`
+  (fewer than 2 full time blocks → degenerate OLS with NaN SEs; that was the
+  1-day edge case). `run_simulation` catches it and returns NaN metrics + the
   message.
 - **Contract change, needs your OK:** `run_simulation` results gained a
   `note` column ("" normally; the refusal reason for impossible specs).
