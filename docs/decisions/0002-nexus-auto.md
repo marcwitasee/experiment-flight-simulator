@@ -1,7 +1,9 @@
 # 0002: Nexus Auto integration and LLM intake
 
 - **Date:** 2026-12-14
-- **Status:** accepted
+- **Status:** superseded by [0003](0003-model-led-intake.md). The intake now
+  uses model-led questions and a hosted key, and the manual fallback has been
+  removed.
 
 ## Context
 

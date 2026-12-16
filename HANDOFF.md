@@ -39,6 +39,16 @@ in the deployed app), then starts.
   fields (business_type, metric_unit, experiment_unit, n_units, n_clusters,
   units_per_cluster) be added to the simulation spec? `baseline` unit changed
   to per-day per the teammate's suggestion and is noted in the contract file.
+- **Contract doc fix, needs your OK:** the validation signatures in
+  `docs/interface-contract.md` now match `validation.py`. They are
+  `validate_design(design, spec=None, n_runs=500, seed=42)` and
+  `validate_failure(failure, design, spec=None, seed=42)`. The doc had
+  `validate_failure(failure, spec, n_runs=200, seed=42)`, but the function
+  needs a design to assign treatment and runs no Monte Carlo. The
+  `INTENSITY_KEY` rule is also written into the contract now. No code changed.
+- ADR 0003 (`docs/decisions/0003-model-led-intake.md`) records the model-led
+  intake, the hosted key, and the removal of the manual fallback. ADR 0002 is
+  marked superseded.
 
 ---
 

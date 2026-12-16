@@ -3,7 +3,8 @@
 Same division of labor as intake: the model writes the prose and picks a
 design from the evaluated set; plain code validates the JSON, checks that the
 chosen design was actually simulated, and falls back to a deterministic
-recommendation when no model is available (manual mode, CI, demo safety).
+recommendation when the model call fails or returns invalid output, or when
+no client is passed (offline tests and CI).
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ from typing import Any
 
 import pandas as pd
 
-from experiment_flight_sim.intake import extract_json
+from experiment_flight_sim.intake import JSON_RESPONSE_FORMAT, extract_json
+from experiment_flight_sim.validation import FPR_RANGE, MAX_ABS_BIAS_PCT
 
 DESIGN_LABELS: dict[str, str] = {
     "user_level": "User-level",
@@ -31,11 +33,6 @@ FAILURE_LABELS: dict[str, str] = {
     "novelty": "Novelty decay",
     "carryover": "Carryover",
 }
-
-# A failure mode counts as a remaining risk for the chosen design when the
-# design is outside the pass band under it.
-BIAS_LIMIT_PCT = 5.0
-FPR_LIMIT = 0.07
 
 _RESULT_FIELDS = (
     "design",
@@ -170,8 +167,8 @@ def _best_design(results: pd.DataFrame) -> tuple[str, float]:
 def _remaining_risks(results: pd.DataFrame, design: str) -> list[str]:
     rows = results[results["design"] == design]
     risky = rows[
-        (rows["bias_pct"].abs() >= BIAS_LIMIT_PCT)
-        | (rows["false_positive_rate"] > FPR_LIMIT)
+        (rows["bias_pct"].abs() >= MAX_ABS_BIAS_PCT)
+        | (rows["false_positive_rate"] > FPR_RANGE[1])
     ]
     return [str(f) for f in risky["failure"] if str(f) != "none"]
 
@@ -235,7 +232,7 @@ def recommend(
                 log=log,
                 step="Recommend",
                 max_tokens=1500,
-                response_format={"type": "json_object"},
+                response_format=JSON_RESPONSE_FORMAT,
             )
             parsed = parse_recommendation(extract_json(response.text), designs)
             return Recommendation(

@@ -94,9 +94,10 @@ def test_intake_stage_is_chat_only(fake_nexus):
     assert not at.exception
     assert len(at.chat_input) == 1
     assert [s.value for s in at.subheader] == ["Experiment intake"]
-    assert len(at.sidebar.number_input) == 0
-    assert len(at.sidebar.selectbox) == 0
-    assert len(at.sidebar.multiselect) == 0
+    # No form inputs anywhere until the confirm card appears.
+    assert len(at.number_input) == 0
+    assert len(at.selectbox) == 0
+    assert len(at.multiselect) == 0
 
 
 def test_missing_key_shows_error_and_no_chat(monkeypatch):

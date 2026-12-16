@@ -21,7 +21,7 @@ from typing import Any
 
 from openai import OpenAI
 
-from experiment_flight_sim.routing import RoutingLog, _extract_usage
+from experiment_flight_sim.routing import RoutingLog, extract_usage
 
 DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1"
 AUTO_MODEL = "auto"
@@ -110,7 +110,7 @@ class NexusClient:
         else:
             response = self._create(messages, temperature, max_tokens, response_format)
 
-        prompt, completion, total = _extract_usage(getattr(response, "usage", None))
+        prompt, completion, total = extract_usage(getattr(response, "usage", None))
         return NexusResponse(
             text=response.choices[0].message.content or "",
             model=response.model or self.model,

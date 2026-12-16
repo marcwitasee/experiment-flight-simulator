@@ -23,11 +23,6 @@ venv/
 dist/
 build/
 
-# Node
-node_modules/
-dist/
-coverage/
-
 # Data / artifacts (large files stay out of git)
 data/
 outputs/

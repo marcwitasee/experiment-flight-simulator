@@ -24,17 +24,17 @@ PERIOD_DAYS: dict[str, int] = {
     "year": 365,
 }
 PERIOD_LABELS: dict[str, str] = {
-    "day": "day",
-    "week": "week",
-    "two_weeks": "two weeks",
-    "month": "month",
-    "year": "year",
+    period: period.replace("_", " ") for period in PERIOD_DAYS
 }
 
+_DEFAULT_N_UNITS = 50_000
+_DEFAULT_N_CLUSTERS = 20
+_DEFAULT_DAYS = 28
+
 SIMULATION_DEFAULTS: dict[str, Any] = {
-    "n_users": 50_000,
-    "n_regions": 20,
-    "days": 28,
+    "n_users": _DEFAULT_N_UNITS,
+    "n_regions": _DEFAULT_N_CLUSTERS,
+    "days": _DEFAULT_DAYS,
     # The engine expects a per-unit-per-day baseline.
     "baseline": 0.8 / 7.0,
     "true_effect": 0.03,
@@ -57,10 +57,10 @@ INTAKE_DEFAULTS: dict[str, Any] = {
     "baseline_period": "week",
     "minimum_effect_pct": 3.0,
     "experiment_unit": "user",
-    "n_units": 50_000,
-    "n_clusters": 20,
-    "units_per_cluster": 2_500,
-    "duration_days": 28,
+    "n_units": _DEFAULT_N_UNITS,
+    "n_clusters": _DEFAULT_N_CLUSTERS,
+    "units_per_cluster": _DEFAULT_N_UNITS // _DEFAULT_N_CLUSTERS,
+    "duration_days": _DEFAULT_DAYS,
 }
 
 FIELD_NAMES: tuple[str, ...] = (
@@ -102,7 +102,7 @@ FALLBACK_QUESTIONS: dict[str, str] = {
     "duration_days": "How long can the test run, in days?",
 }
 
-INTAKE_SYSTEM_PROMPT = """You are the intake step of an experiment-design simulator.
+_INTAKE_PROMPT_TEMPLATE = """You are the intake step of an experiment-design simulator.
 Interview the user in plain English until you have the details needed to simulate their A/B test.
 
 Return ONLY a single JSON object with these keys:
@@ -144,9 +144,7 @@ Return ONLY a single JSON object with these keys:
 - "ready": boolean, true only when every required field is collected or declined.
 
 Required fields (ask about every one unless the user declines it):
-business_type, change, metric, metric_unit, metric_type, baseline,
-baseline_period, minimum_effect_pct, experiment_unit, n_units, n_clusters,
-units_per_cluster, duration_days.
+__REQUIRED_FIELDS__.
 
 Rules:
 - Only use what the user said; never guess a number they did not give.
@@ -170,6 +168,10 @@ Rules:
   do not convert periods yourself — the app converts the baseline to a daily
   value. For a binary baseline stated as a percent, store the share (10% -> 0.10).
 - No markdown, no explanation — JSON only."""
+
+INTAKE_SYSTEM_PROMPT = _INTAKE_PROMPT_TEMPLATE.replace(
+    "__REQUIRED_FIELDS__", ", ".join(FIELD_NAMES)
+)
 
 
 def _clean_text(value: Any) -> str | None:

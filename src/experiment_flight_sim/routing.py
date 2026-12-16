@@ -41,7 +41,7 @@ def _get(source: Any, *names: str) -> Any:
     return None
 
 
-def _extract_usage(usage: Any) -> tuple[int | None, int | None, int | None]:
+def extract_usage(usage: Any) -> tuple[int | None, int | None, int | None]:
     """Pull prompt/completion/total tokens out of a mapping or response object."""
     if usage is None:
         return None, None, None
@@ -73,7 +73,7 @@ class StepRecord:
 
     def add_usage(self, usage: Any) -> None:
         """Record token usage from a model response or its ``usage`` object."""
-        self.prompt_tokens, self.completion_tokens, self.total_tokens = _extract_usage(usage)
+        self.prompt_tokens, self.completion_tokens, self.total_tokens = extract_usage(usage)
 
 
 class RoutingLog:
