@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+import sys
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 
 import numpy as np
 import pandas as pd
@@ -215,10 +217,11 @@ def run_simulation(
 
     # Real cells are seeded independently (see _real_cell_row), so running them
     # in parallel gives the same numbers as the sequential loop. Cells are
-    # GIL-bound (pandas), so use processes; "spawn" is safe even after NumPy's
-    # BLAS threads exist, unlike fork. EFS_JOBS=1 forces sequential. Below
-    # MIN_POOL_RUNS per cell (tests, small checks) the process startup would
-    # cost more than it saves, so those always run inline.
+    # GIL-bound (pandas), so use processes. If the pool breaks (a worker
+    # OOM-killed, say), fall back to sequential so callers get correct results,
+    # only slower. EFS_JOBS=1 forces sequential. Below MIN_POOL_RUNS per cell
+    # (tests, small checks) process startup would cost more than it saves, so
+    # those always run inline.
     MIN_POOL_RUNS = 100
     n_real_cells = sum(1 for _, _, d, f in cells if is_simulated(d, f))
     n_jobs = int(os.environ.get("EFS_JOBS", "0")) or min(
@@ -226,8 +229,36 @@ def run_simulation(
     )
     if n_jobs > 1 and n_real_cells > 1 and n_runs >= MIN_POOL_RUNS:
         ctx = multiprocessing.get_context("spawn")
-        with ProcessPoolExecutor(max_workers=n_jobs, mp_context=ctx) as pool:
-            rows = list(pool.map(_run_cell, jobs))
+        # Spawn workers re-import the parent's __main__ via its __file__ or
+        # __spec__. Under ``streamlit run`` (and AppTest) __main__ is the app
+        # script, so every worker would re-execute the UI in bare mode and die
+        # with BrokenProcessPool. Workers only need importable modules, never
+        # the script, so hide __main__'s file/spec while the pool spawns.
+        main = sys.modules.get("__main__")
+        hidden = False
+        saved_file = saved_spec = None
+        if main is not None and (
+            hasattr(main, "__file__") or getattr(main, "__spec__", None) is not None
+        ):
+            saved_file = getattr(main, "__file__", None)
+            saved_spec = getattr(main, "__spec__", None)
+            try:
+                if hasattr(main, "__file__"):
+                    del main.__file__
+                main.__spec__ = None
+                hidden = True
+            except (AttributeError, TypeError):
+                hidden = False
+        try:
+            with ProcessPoolExecutor(max_workers=n_jobs, mp_context=ctx) as pool:
+                rows = list(pool.map(_run_cell, jobs))
+        except BrokenProcessPool:
+            rows = [_run_cell(job) for job in jobs]
+        finally:
+            if hidden:
+                if saved_file is not None:
+                    main.__file__ = saved_file
+                main.__spec__ = saved_spec
     else:
         rows = [_run_cell(job) for job in jobs]
     return pd.DataFrame(rows, columns=list(RESULT_COLUMNS))
