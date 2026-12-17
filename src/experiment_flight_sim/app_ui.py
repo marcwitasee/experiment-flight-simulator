@@ -587,11 +587,11 @@ def main() -> None:
                 if not sweeps.empty:
                     st.markdown("**Failure intensity sweeps**")
                     st.caption(
-                        "Each failure mode swept over a range of intensities. A design "
-                        "breaks when bias reaches 5% of the true effect, the "
-                        "false-positive rate exceeds 7%, or coverage drops below 93%. "
-                        "Break-even is the lowest intensity from which every higher "
-                        "intensity also fails."
+                        "Each failure mode swept over a range of intensities. A design breaks "
+                        "when bias reaches 5% of the true effect, or the false-positive rate / "
+                        "coverage leave the Monte Carlo-aware band around 5% / 95% (the band "
+                        "widens at fewer runs). Break-even is the lowest intensity from which "
+                        "every higher intensity also fails."
                     )
                     for failure, (param, values) in FAILURE_SWEEPS.items():
                         group = sweeps[sweeps["failure"] == failure]
@@ -651,7 +651,15 @@ def main() -> None:
                         "Switchback is tested at several block lengths; the bias is "
                         "the carryover bias at that length."
                     )
-                    block_display = block_table.copy()
+                    block_display = block_table[
+                        [
+                            "block_days",
+                            "bias_pct",
+                            "power",
+                            "ci_coverage",
+                            "false_positive_rate",
+                        ]
+                    ].copy()
                     block_display.columns = [
                         "Block days",
                         "Bias %",

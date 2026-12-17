@@ -295,7 +295,7 @@ def test_fallback_plan_shows_reason_caption(monkeypatch):
     plan_result = at.session_state["plan"]
     assert plan_result.source == "fallback"
     assert "ValueError" in plan_result.fallback_reason
-    assert plan_result.designs == ["user_level", "switchback"]  # plan_designs rules
+    assert plan_result.designs == ["user_level", "switchback", "geo"]  # plan_designs rules
     assert plan_result.failures == list(GRID_FAILURES)
     captions = [c.value for c in at.caption]
     assert any("Deterministic fallback plan" in c for c in captions)

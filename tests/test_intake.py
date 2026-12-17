@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import pytest
 
 from experiment_flight_sim.intake import (
-    GEO_GATED_NOTE,
     GLOBAL_NOTE,
     INTAKE_MAX_TOKENS,
     INTAKE_RETRY_NOTE,
@@ -524,19 +523,17 @@ def test_plan_nothing_shared_user_target_is_user_level_only():
     assert plan.notes == []
 
 
-def test_plan_shared_supply_user_target_adds_switchback_and_notes_geo_gated():
+def test_plan_shared_supply_user_target_adds_switchback_and_geo():
     plan = _plan(interference=["shared_supply"])
-    assert plan.designs == ["user_level", "switchback"]  # geo gated out while a stub
+    assert plan.designs == ["user_level", "switchback", "geo"]  # geo is simulated now
     assert plan.preferred_design == "user_level"
-    assert GEO_GATED_NOTE in plan.notes
 
 
 def test_plan_shared_account_has_no_switchback():
     plan = _plan(interference=["shared_account"], n_groups=1_200, group_label="company")
-    assert plan.designs == ["user_level"]
+    assert plan.designs == ["user_level", "geo"]
     assert "switchback" not in plan.designs
     assert plan.preferred_design == "user_level"
-    assert GEO_GATED_NOTE in plan.notes
 
 
 def test_plan_social_ties_no_switchback_and_approx_note():
@@ -544,17 +541,15 @@ def test_plan_social_ties_no_switchback_and_approx_note():
     assert friends.designs == ["user_level"]
     assert SOCIAL_NOTE in friends.notes
     schools = _plan(interference=["social_ties"], n_groups=40, group_label="schools")
-    assert schools.designs == ["user_level"]  # geo gated out today
-    assert GEO_GATED_NOTE in schools.notes
+    assert schools.designs == ["user_level", "geo"]  # geo fits a real grouping
 
 
 def test_plan_location_target_has_no_user_level():
     plan = _plan(interference=["none"], target_level="location", n_groups=6,
                  group_label="restaurant")
     assert "user_level" not in plan.designs
-    assert plan.designs == ["switchback"]
+    assert plan.designs == ["switchback", "geo"]
     assert plan.preferred_design is None
-    assert GEO_GATED_NOTE in plan.notes
 
 
 def test_plan_everyone_with_one_group_has_no_runnable_design():
@@ -566,14 +561,14 @@ def test_plan_everyone_with_one_group_has_no_runnable_design():
 
 def test_plan_everyone_with_groups_offers_switchback():
     plan = _plan(target_level="everyone", n_groups=20, interference=["shared_supply"])
-    assert plan.designs == ["switchback"]
+    assert plan.designs == ["switchback", "geo"]
     assert "user_level" not in plan.designs
     assert plan.preferred_design is None
 
 
 def test_plan_unknown_interference_is_conservative():
     plan = _plan(interference=["unknown"])
-    assert plan.designs == ["user_level", "switchback"]
+    assert plan.designs == ["user_level", "switchback", "geo"]
     assert plan.preferred_design == "user_level"
     assert UNKNOWN_NOTE in plan.notes
 

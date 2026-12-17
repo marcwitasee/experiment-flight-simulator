@@ -32,13 +32,19 @@ def _block(data: pd.DataFrame, spec: dict | None = None) -> np.ndarray:
 def assign(data: pd.DataFrame, spec: dict, rng: np.random.Generator) -> np.ndarray:
     """0/1 treatment per row, drawn independently for each (cluster, block).
 
-    Raises ValueError when the spec allows fewer than 2 full time blocks
-    (days < 2 x block_days): there is nothing to switch back between and the
-    estimator would be degenerate (more parameters than cluster x day cells).
-    The count comes from the spec, not the data — callers may pass data
-    coarsely binned (e.g. one row for the whole test).
+    Raises ValueError when the spec cannot support the design: fewer than 2
+    regions/groups to switch between (n_regions < 2), or fewer than 2 full
+    time blocks (days < 2 x block_days). In either case the estimator would be
+    degenerate — with one cluster, treatment cannot be separated from the
+    cluster effects. Both counts come from the spec, not the data — callers
+    may pass data coarsely binned (e.g. one row for the whole test).
     """
     split = float(spec.get("split", 0.5))
+    n_regions = int(spec.get("n_regions", 2))
+    if n_regions < 2:
+        raise ValueError(
+            "switchback needs at least 2 regions or groups to switch between"
+        )
     days = int(spec["days"])
     block_days = int(spec.get("block_days", BLOCK_DAYS))
     if days < 2 * block_days:

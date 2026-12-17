@@ -1,0 +1,431 @@
+"""Plain-language crash test: verdicts, wording, and guardrails.
+
+Turns the simulation grid and the failure-intensity sweeps into one row per
+design x problem with a ✅ / ⚠️ / ❌ verdict and a plain-English headline,
+detail, and fix (see docs/plain-language.md). Nothing is simulated here — this
+module only re-labels numbers the engine already produced, using the sweeps'
+own pass rule (``sweeps.break_reasons`` / ``validation.pass_limits``) so the
+break verdicts match the sweeps view exactly.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+import numpy as np
+import pandas as pd
+
+from experiment_flight_sim.intake import SIMULATION_DEFAULTS
+from experiment_flight_sim.sweeps import break_even, break_reasons
+from experiment_flight_sim.validation import pass_limits
+
+# Problems shown in the crash test. Peeking and SRM are guardrails, not cells:
+# peeking breaks every design the same way and is covered by guardrails(),
+# SRM likewise (and has no plug-in sweep).
+PROBLEMS: tuple[str, ...] = ("none", "spillover", "carryover")
+
+SUMMARY_COLUMNS: tuple[str, ...] = (
+    "design",
+    "problem",
+    "verdict",
+    "breaks_at",
+    "icon",
+    "headline",
+    "detail",
+    "fix",
+)
+
+ICONS: dict[str, str] = {
+    "works": "✅",
+    "never_breaks": "✅",
+    "underpowered": "⚠️",
+    "breaks_past": "⚠️",
+    "needs_turns": "⚠️",
+    "breaks_at_smallest": "❌",
+    "cant_run": "❌",
+}
+
+CANT_RUN_HEADLINE = "Can't run with your setup"
+SPILLOVER_FIX = "take turns by region (switchback) or split whole regions (geo)"
+POWER_FIX = (
+    "raise the smallest effect worth detecting, add more people, "
+    "or use past behavior (CUPED)"
+)
+
+
+def _note(row: Mapping[str, object]) -> str:
+    """The row's ``note`` as a clean string ('' when absent/blank/NaN)."""
+    value = row.get("note", "") if hasattr(row, "get") else ""
+    if value is None:
+        return ""
+    try:
+        if pd.isna(value):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    text = str(value).strip()
+    return "" if text.lower() == "nan" else text
+
+
+def _cell(
+    design: str,
+    problem: str,
+    verdict: str,
+    breaks_at: float | None,
+    headline: str,
+    detail: str,
+    fix: str,
+) -> dict[str, object]:
+    return {
+        "design": design,
+        "problem": problem,
+        "verdict": verdict,
+        "breaks_at": breaks_at,
+        "icon": ICONS[verdict],
+        "headline": headline,
+        "detail": detail,
+        "fix": fix,
+    }
+
+
+def _none_cell(design: str, grid_row: Mapping[str, object] | None) -> dict[str, object]:
+    """"If everything goes to plan": driven by power, not by the break rule."""
+    if grid_row is None:
+        return _cell(
+            design, "none", "cant_run", None, CANT_RUN_HEADLINE,
+            "this design can't run with your setup", "",
+        )
+    note = _note(grid_row)
+    if note:
+        return _cell(design, "none", "cant_run", None, CANT_RUN_HEADLINE, note, "")
+    power = float(grid_row.get("power", float("nan")))
+    if not np.isfinite(power):
+        return _cell(
+            design, "none", "cant_run", None, CANT_RUN_HEADLINE,
+            "this design can't run with your setup", "",
+        )
+    if power < 0.5:
+        return _cell(
+            design, "none", "underpowered", None, "Too small to detect",
+            "too small to detect reliably", POWER_FIX,
+        )
+    return _cell(
+        design, "none", "works", None, "Works",
+        f"catches a real effect of your size {round(100 * power)} times out of 100",
+        "",
+    )
+
+
+def _sweep_cell(
+    design: str,
+    problem: str,
+    rows: list[dict[str, object]],
+    n_runs: int,
+    best_block_days: int | None,
+) -> dict[str, object]:
+    """One swept problem: where the design breaks, in plain words."""
+    if not rows:
+        return _cell(
+            design, problem, "cant_run", None, CANT_RUN_HEADLINE,
+            "this design can't be tested for this problem yet", "",
+        )
+    for row in rows:
+        note = _note(row)
+        if note:
+            return _cell(design, problem, "cant_run", None, CANT_RUN_HEADLINE, note, "")
+
+    ordered = sorted(rows, key=lambda r: float(r["intensity"]))
+    if any(
+        all(
+            not np.isfinite(float(row.get(key, float("nan"))))
+            for key in ("bias_pct", "false_positive_rate", "ci_coverage")
+        )
+        for row in ordered
+    ):
+        # A row with no numbers at all: the design could not run this problem.
+        return _cell(
+            design, problem, "cant_run", None, CANT_RUN_HEADLINE,
+            "this design can't run with your setup", "",
+        )
+    intensities = [float(r["intensity"]) for r in ordered]
+    reason_lists = [break_reasons(row, n_runs) for row in ordered]
+    broken = [bool(reasons) for reasons in reason_lists]
+    if not any(broken):
+        verdict, at = "never_breaks", None
+    elif broken[0]:
+        verdict, at = "breaks_at_smallest", intensities[0]
+    else:
+        verdict = "breaks_past"
+        # The sweeps' break-even (ignores isolated noisy rows); if the rule
+        # finds no stable threshold, fall back to the lowest broken point.
+        at = break_even(
+            pd.DataFrame(
+                {"intensity": intensities, "breaks": broken, "reasons": reason_lists}
+            )
+        )["threshold"]
+        if at is None:
+            at = min(
+                i
+                for i, is_broken in zip(intensities, broken, strict=True)
+                if is_broken
+            )
+
+    breaking = verdict in ("breaks_at_smallest", "breaks_past")
+    if problem == "spillover":
+        fix = SPILLOVER_FIX if breaking else ""
+        if verdict == "never_breaks":
+            headline = "Never breaks"
+            detail = (
+                "holds up at every amount of leaking we tested "
+                f"(up to {intensities[-1]:.0%})"
+            )
+        elif verdict == "breaks_at_smallest":
+            headline = "Breaks at the smallest amount"
+            detail = f"even {intensities[0]:.0%} leaking makes it misleading"
+        else:
+            headline = f"Breaks past {at:.0%}"
+            detail = f"{at:.0%} leaking or more makes it misleading"
+    else:  # carryover
+        if design == "switchback":
+            fix = (
+                f"switch every {best_block_days} days "
+                "and skip the first day of each turn"
+                if best_block_days
+                else "switch less often (longer turns) and skip the first day of each turn"
+            ) if breaking else ""
+        else:
+            fix = (
+                "switch less often (longer turns) and skip the first day of each turn"
+                if breaking
+                else ""
+            )
+        if verdict == "never_breaks":
+            headline = "Never breaks"
+            detail = (
+                "holds up at every amount of lingering we tested "
+                f"(up to {intensities[-1]:.0%})"
+            )
+        elif verdict == "breaks_at_smallest":
+            if design == "switchback" and best_block_days:
+                headline = "Breaks with short turns"
+                detail = (
+                    f"shorter turns than {best_block_days} days "
+                    "give a misleading answer"
+                )
+            else:
+                headline = "Breaks at the smallest amount"
+                detail = (
+                    f"even {intensities[0]:.0%} of the effect lingering "
+                    "gives a misleading answer"
+                )
+        else:
+            headline = f"Breaks past {at:.0%}"
+            detail = f"{at:.0%} of the effect lingering or more gives a misleading answer"
+    return _cell(design, problem, verdict, at, headline, detail, fix)
+
+
+def _bias_within_limit(row: Mapping[str, object], n_runs: int) -> bool:
+    """|bias_pct| under the bias limit, widened by the row's own MC noise."""
+    bias = float(row.get("bias_pct", float("nan")))
+    if not np.isfinite(bias):
+        return False
+    limit = pass_limits(
+        n_runs,
+        sd_estimate=row.get("sd_estimate"),
+        true_effect=row.get("true_effect"),
+    )["bias_max_pct"]
+    return abs(bias) < limit
+
+
+def _recommended_block(block_sweep: pd.DataFrame, n_runs: int) -> int | None:
+    """Shortest block length within the bias limit, else the least-biased one.
+
+    Mirrors ``sweeps.sweep_block_days``'s recommendation rule, including the
+    Monte Carlo widening of the bias limit.
+    """
+    if block_sweep is None or block_sweep.empty:
+        return None
+    records = block_sweep.to_dict("records")
+    ok = [r for r in records if _bias_within_limit(r, n_runs)]
+    if ok:
+        return int(min(int(r["block_days"]) for r in ok))
+    finite = [r for r in records if np.isfinite(float(r.get("bias_pct", float("nan"))))]
+    if not finite:
+        return None
+    least = min(finite, key=lambda r: abs(float(r["bias_pct"])))
+    return int(least["block_days"])
+
+
+def _block_sweep_cell(
+    design: str, block_sweep: pd.DataFrame, n_runs: int
+) -> dict[str, object]:
+    """Switchback x carryover judged at the recommended turn length."""
+    best = _recommended_block(block_sweep, n_runs)
+    if best is None:
+        return _cell(
+            design, "carryover", "cant_run", None, CANT_RUN_HEADLINE,
+            "this design can't run with your setup", "",
+        )
+    picked = block_sweep[block_sweep["block_days"].astype(int) == best]
+    row = picked.iloc[0].to_dict() if len(picked) else {}
+    note = _note(row)
+    if note:
+        return _cell(design, "carryover", "cant_run", None, CANT_RUN_HEADLINE, note, "")
+    bias = float(row.get("bias_pct", float("nan")))
+    if not np.isfinite(bias):
+        return _cell(
+            design, "carryover", "cant_run", None, CANT_RUN_HEADLINE,
+            "this design can't run with your setup", "",
+        )
+    if _bias_within_limit(row, n_runs):
+        return _cell(
+            design, "carryover", "works", None,
+            f"Works with {best}-day turns",
+            f"switch every {best} days; shorter turns give a misleading answer",
+            "",
+        )
+    return _cell(
+        design, "carryover", "needs_turns", None,
+        f"Needs {best}-day turns",
+        f"even with {best}-day turns it shows about {100 + bias:.0f}% of the real effect",
+        f"switch every {best} days and skip the first day of each turn (not simulated yet)",
+    )
+
+
+def crash_test_summary(
+    grid: pd.DataFrame,
+    sweeps: pd.DataFrame,
+    n_runs: int,
+    *,
+    best_block_days: int | None = None,
+    block_sweep: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """One plain-language row per design x problem (none / spillover / carryover).
+
+    Parameters
+    ----------
+    grid:
+        ``run_simulation`` output (the ``none`` rows drive the "everything goes
+        to plan" verdict via power).
+    sweeps:
+        ``sweep_cells`` / ``sweep_failure`` output; the spillover and carryover
+        verdicts come from its rows and the sweeps' own pass rule at ``n_runs``.
+    n_runs:
+        Monte Carlo runs behind the numbers; sets the noise-aware pass limits.
+    best_block_days:
+        Recommended switchback turn length (from ``sweep_block_days``); used in
+        the carryover-on-switchback wording. Optional — without it the fix says
+        "longer turns" instead of a specific number.
+    block_sweep:
+        The table returned by ``sweeps.sweep_block_days``. When given, the
+        switchback x carryover row is judged at the recommended turn length
+        (shortest block within the bias limit, else the least-biased one)
+        instead of the 1-day carryover sweep. When None, the sweep-based
+        wording above is kept.
+    """
+    designs = list(grid["design"].drop_duplicates()) if not grid.empty else (
+        list(sweeps["design"].drop_duplicates()) if not sweeps.empty else []
+    )
+    rows: list[dict[str, object]] = []
+    for design in designs:
+        none_rows = grid[
+            (grid["design"] == design) & (grid["failure"] == "none")
+        ] if not grid.empty else pd.DataFrame()
+        grid_row = none_rows.iloc[0].to_dict() if len(none_rows) else None
+        rows.append(_none_cell(design, grid_row))
+        for problem in ("spillover", "carryover"):
+            if problem == "carryover" and design == "switchback" and block_sweep is not None:
+                rows.append(_block_sweep_cell(design, block_sweep, n_runs))
+                continue
+            part = sweeps[
+                (sweeps["design"] == design) & (sweeps["failure"] == problem)
+            ] if not sweeps.empty else pd.DataFrame()
+            rows.append(
+                _sweep_cell(design, problem, part.to_dict("records"), n_runs, best_block_days)
+            )
+    return pd.DataFrame(rows, columns=list(SUMMARY_COLUMNS))
+
+
+def _peeking_fpr(sweeps: pd.DataFrame, looks: int, design: str) -> float | None:
+    """The design's false-positive rate at the user's check frequency.
+
+    Uses the nearest tested frequency if the exact one was not swept. Falls
+    back to user_level when the requested design has no peeking rows.
+    """
+    if sweeps is None or sweeps.empty or "failure" not in sweeps:
+        return None
+    peek = sweeps[sweeps["failure"] == "peeking"]
+    if "design" in peek.columns:
+        chosen = peek[peek["design"] == design]
+        if chosen.empty and design != "user_level":
+            chosen = peek[peek["design"] == "user_level"]
+        if not chosen.empty:
+            peek = chosen
+    if peek.empty:
+        return None
+    intensities = peek["intensity"].astype(float)
+    nearest = intensities.iloc[(intensities - looks).abs().argsort()].iloc[0]
+    at_freq = peek[intensities == nearest]
+    rates = pd.to_numeric(at_freq["false_positive_rate"], errors="coerce").dropna()
+    return float(rates.max()) if len(rates) else None
+
+
+def guardrails(
+    spec: Mapping[str, object],
+    sweeps: pd.DataFrame,
+    n_runs: int,
+    design: str | None = None,
+) -> list[dict[str, object]]:
+    """Plain-language guardrail notes: peeking and sample ratio mismatch.
+
+    Each item is ``{problem, title, message, fixes}``. These problems are not
+    crash-test cells: they break every design the same way, so the fix is about
+    process, not design choice. ``design`` is the recommended design — the
+    peeking message quotes that design's false-win rate at the user's check
+    frequency (user_level when not given).
+    """
+    full_spec = {**SIMULATION_DEFAULTS, **(dict(spec) if spec else {})}
+    looks = int(full_spec["peek_daily"])
+    days = int(full_spec["days"])
+
+    fpr = _peeking_fpr(sweeps, looks, design or "user_level")
+    if fpr is not None and fpr > 0 and np.isfinite(fpr):
+        odds = round(1.0 / fpr)
+        message = (
+            f"Looking at results {looks} times over {days} days raises the chance "
+            f"of a false win from 1 in 20 to about 1 in {odds}."
+        )
+    else:
+        message = (
+            f"Looking at results {looks} times over {days} days raises the chance "
+            "of a false win well above the intended 1 in 20."
+        )
+    peeking = {
+        "problem": "peeking",
+        "title": "Checking results early",
+        "message": message,
+        "fixes": [
+            "pick the end date now and don't stop early",
+            "if you want to stop early, use a sequential test, e.g. O'Brien-Fleming",
+        ],
+    }
+
+    loss_pct = round(100 * float(full_spec["srm_loss"]))
+    srm = {
+        "problem": "srm",
+        "title": "Some people never get the change",
+        "message": (
+            "Sample ratio mismatch isn't in the grid because it breaks every design "
+            f"the same way. If even {loss_pct}% of your least-active treated users "
+            "silently drop out (for example, the new version crashes on old phones), "
+            "the treated group looks better than it is: the estimate is biased "
+            "upward by about 160% and every design here would call it a win. Check "
+            "that the split is close to 50/50 (a chi-square test) before trusting "
+            "any result."
+        ),
+        "fixes": [
+            "check that the split is close to 50/50 (a chi-square test) "
+            "before trusting results"
+        ],
+    }
+    return [peeking, srm]

@@ -30,9 +30,9 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 
 ### Real vs placeholder cells
 
-`user_level` and `switchback` run the real engine for `none`, `spillover`,
-`srm`, `peeking`, and `carryover`. `geo`, `cuped`, and `novelty` still return
-the stub's placeholder numbers. `is_simulated(design, failure)` in
+`user_level`, `switchback`, and `geo` run the real engine for `none`,
+`spillover`, `srm`, `peeking`, and `carryover`. `cuped` and `novelty` still
+return the stub's placeholder numbers. `is_simulated(design, failure)` in
 `simulation.py` reports which is which.
 
 The app runs the failure modes the Plan step chose. `PLAN_FAILURES` in
@@ -55,8 +55,16 @@ does not choose it, the SRM guardrail note stays under the recommendation.
 ### Returned columns
 
 `design`, `failure`, `n_runs`, `true_effect`, `mean_estimate`, `bias_pct`,
-`false_positive_rate`, `power`, `ci_coverage`, `runtime_s`, `note`
+`false_positive_rate`, `power`, `ci_coverage`, `sd_estimate`, `runtime_s`, `note`
 
+- `sd_estimate` — optional column, **added 2026-12-17, pending eng lead's OK**:
+  standard deviation of the per-run effect estimates (finite values only,
+  ddof=1). The Monte Carlo noise behind `bias_pct`; NaN for placeholder cells
+  and for cells that could not run. The sweep rows and the plain-language
+  verdicts use it to widen the bias limit
+  (`validation.pass_limits(n_runs, sd_estimate, true_effect)` — 5% plus 3
+  Monte Carlo standard errors of the mean estimate), so a low-power design's
+  noisy bias is not flagged as a break. See `HANDOFF.md`.
 - `note` — empty string for normal cells. When a design refuses an impossible
   spec (e.g. switchback with fewer than 2 time blocks), the cell's metrics are
   NaN and `note` carries the reason for the UI. Added 2026-12-16; see

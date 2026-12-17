@@ -31,11 +31,7 @@ from experiment_flight_sim.simulation import (
     _default_jobs,
     is_simulated,
 )
-from experiment_flight_sim.validation import (
-    COVERAGE_RANGE,
-    FPR_RANGE,
-    MAX_ABS_BIAS_PCT,
-)
+from experiment_flight_sim.validation import pass_limits
 
 _LOG = logging.getLogger(__name__)
 
@@ -65,19 +61,38 @@ SWEEP_COLUMNS: tuple[str, ...] = (
     "false_positive_rate",
     "power",
     "ci_coverage",
+    "sd_estimate",
+    "true_effect",
     "breaks",
     "reasons",
+    "note",
 )
 
 
-def break_reasons(row: Mapping[str, object]) -> list[str]:
-    """Why a sweep row counts as broken: the validation pass rule."""
+def break_reasons(row: Mapping[str, object], n_runs: int) -> list[str]:
+    """Why a sweep row counts as broken: the pass rule, widened for MC noise.
+
+    The false-positive and coverage limits come from ``pass_limits(n_runs)``
+    (5% / 95% ± 2 Monte Carlo standard errors) instead of the 500-run
+    validation bands. The bias limit also widens by the row's own Monte Carlo
+    noise when ``sd_estimate`` and ``true_effect`` are present (a low-power
+    design like geo is noisy, not broken). Rows with NaN metrics (a design
+    that cannot run this spec) never break.
+    """
+    limits = pass_limits(
+        n_runs,
+        sd_estimate=row.get("sd_estimate"),
+        true_effect=row.get("true_effect"),
+    )
+    bias = float(row["bias_pct"])
+    fpr = float(row["false_positive_rate"])
+    coverage = float(row["ci_coverage"])
     reasons: list[str] = []
-    if abs(float(row["bias_pct"])) >= MAX_ABS_BIAS_PCT:
+    if np.isfinite(bias) and abs(bias) >= limits["bias_max_pct"]:
         reasons.append("bias")
-    if float(row["false_positive_rate"]) > FPR_RANGE[1]:
+    if np.isfinite(fpr) and fpr > limits["fpr_max"]:
         reasons.append("false positives")
-    if float(row["ci_coverage"]) < COVERAGE_RANGE[0]:
+    if np.isfinite(coverage) and coverage < limits["coverage_min"]:
         reasons.append("coverage")
     return reasons
 
@@ -93,21 +108,43 @@ def _sweep_row(args: tuple) -> dict[str, object]:
         rng = np.random.default_rng([seed, di, fi])
     else:
         rng = np.random.default_rng([seed, di, fi, index + 1])
-    metrics = cell_metrics(
-        REAL_DESIGNS[design], REAL_FAILURES[failure], full_spec, n_runs, rng
-    )
-    reasons = break_reasons(metrics)
-    return {
+    base = {
         "design": design,
         "failure": failure,
         "param": param,
         "intensity": float(value),
+    }
+    try:
+        metrics = cell_metrics(
+            REAL_DESIGNS[design], REAL_FAILURES[failure], full_spec, n_runs, rng
+        )
+    except ValueError as exc:
+        # A design can refuse an impossible spec (e.g. switchback with fewer
+        # than 2 regions). The row counts as "can't run", not "breaks".
+        return {
+            **base,
+            "bias_pct": float("nan"),
+            "false_positive_rate": float("nan"),
+            "power": float("nan"),
+            "ci_coverage": float("nan"),
+            "sd_estimate": float("nan"),
+            "true_effect": float(full_spec["true_effect"]),
+            "breaks": False,
+            "reasons": [],
+            "note": str(exc),
+        }
+    reasons = break_reasons(metrics, n_runs)
+    return {
+        **base,
         "bias_pct": round(metrics["bias_pct"], 2),
         "false_positive_rate": round(metrics["false_positive_rate"], 4),
         "power": round(metrics["power"], 4),
         "ci_coverage": round(metrics["ci_coverage"], 4),
+        "sd_estimate": round(metrics["sd_estimate"], 6),
+        "true_effect": metrics["true_effect"],
         "breaks": bool(reasons),
         "reasons": reasons,
+        "note": "",
     }
 
 
@@ -132,10 +169,15 @@ def _grid_lookup(
 
 
 def _sweep_row_from_grid(
-    record: Mapping[str, object], design: str, failure: str, param: str, value: float
+    record: Mapping[str, object],
+    design: str,
+    failure: str,
+    param: str,
+    value: float,
+    n_runs: int,
 ) -> dict[str, object]:
     """A sweep row built from the grid's default-intensity row (no re-simulation)."""
-    reasons = break_reasons(record)
+    reasons = break_reasons(record, n_runs)
     return {
         "design": design,
         "failure": failure,
@@ -145,8 +187,11 @@ def _sweep_row_from_grid(
         "false_positive_rate": round(float(record["false_positive_rate"]), 4),
         "power": round(float(record["power"]), 4),
         "ci_coverage": round(float(record["ci_coverage"]), 4),
+        "sd_estimate": round(float(record.get("sd_estimate", float("nan"))), 6),
+        "true_effect": float(record.get("true_effect", float("nan"))),
         "breaks": bool(reasons),
         "reasons": reasons,
+        "note": "",
     }
 
 
@@ -238,7 +283,7 @@ def sweep_cells(
             for value in values:
                 if float(value) == default:
                     reused[(design, failure, float(value))] = _sweep_row_from_grid(
-                        record, design, failure, param, value
+                        record, design, failure, param, value, n_runs
                     )
     skip_keys = {(design, failure) for design, failure, _ in reused}
     jobs = _sweep_jobs(spec, designs, failures, n_runs, seed, skip_keys=skip_keys)
@@ -368,13 +413,32 @@ def _block_row(args: tuple) -> dict[str, object]:
     """Top-level so a process pool can pickle it."""
     spec, block, n_runs, seed = args
     rng = np.random.default_rng([seed, block])
-    m = cell_metrics(switchback, carryover, {**spec, "block_days": block}, n_runs, rng)
+    try:
+        m = cell_metrics(
+            switchback, carryover, {**spec, "block_days": block}, n_runs, rng
+        )
+    except ValueError as exc:
+        # The design refused the spec (e.g. fewer than 2 regions): record the
+        # reason on the row instead of raising, like _sweep_row.
+        return {
+            "block_days": block,
+            "bias_pct": float("nan"),
+            "power": float("nan"),
+            "ci_coverage": float("nan"),
+            "false_positive_rate": float("nan"),
+            "sd_estimate": float("nan"),
+            "true_effect": float(spec.get("true_effect", float("nan"))),
+            "note": str(exc),
+        }
     return {
         "block_days": block,
         "bias_pct": m["bias_pct"],
         "power": m["power"],
         "ci_coverage": m["ci_coverage"],
         "false_positive_rate": m["false_positive_rate"],
+        "sd_estimate": m["sd_estimate"],
+        "true_effect": m["true_effect"],
+        "note": "",
     }
 
 
@@ -394,15 +458,28 @@ def sweep_block_days(
     memory-capped process pool as the grid (sequential below 100 runs or when
     only one worker is available).
     Returns one row per block length (block_days, bias_pct, power, ci_coverage,
-    false_positive_rate), the recommended block length — the shortest unbiased
-    one, or the least-biased one when every option is biased — and ``None`` or
-    a washout note for that fallback case.
+    false_positive_rate, sd_estimate, true_effect, note), the recommended
+    block length — the shortest unbiased one, or the least-biased one when
+    every option is biased — and ``None`` or a note. The note is a washout
+    suggestion in the biased fallback case, or the design's own refusal message
+    when it cannot run the spec at all (then ``best`` is None). "Unbiased" is
+    judged against ``pass_limits`` widened by each row's own Monte Carlo noise
+    (``sd_estimate``).
     """
     days = int(spec.get("days") or 28)
     feasible = tuple(b for b in block_options if days >= 2 * b)
     if not feasible:
         empty = pd.DataFrame(
-            columns=["block_days", "bias_pct", "power", "ci_coverage", "false_positive_rate"]
+            columns=[
+                "block_days",
+                "bias_pct",
+                "power",
+                "ci_coverage",
+                "false_positive_rate",
+                "sd_estimate",
+                "true_effect",
+                "note",
+            ]
         )
         return empty, None, "switchback needs at least 2 days"
 
@@ -416,6 +493,9 @@ def sweep_block_days(
             "power": float(record["power"]),
             "ci_coverage": float(record["ci_coverage"]),
             "false_positive_rate": float(record["false_positive_rate"]),
+            "sd_estimate": float(record.get("sd_estimate", float("nan"))),
+            "true_effect": float(record.get("true_effect", float("nan"))),
+            "note": "",
         }
 
     jobs = [
@@ -444,8 +524,19 @@ def sweep_block_days(
         for block in feasible
     ]
     table = pd.DataFrame(rows)
-    ok = table[table["bias_pct"].abs() < MAX_ABS_BIAS_PCT]
+    within = [
+        abs(float(bias))
+        < pass_limits(n_runs, sd, true_effect)["bias_max_pct"]
+        for bias, sd, true_effect in zip(
+            table["bias_pct"], table["sd_estimate"], table["true_effect"], strict=True
+        )
+    ]
+    ok = table[within]
     if len(ok):
         return table, int(ok["block_days"].min()), None
-    least_biased = table.loc[table["bias_pct"].abs().idxmin()]
+    finite = table[table["bias_pct"].notna()]
+    if finite.empty:
+        message = next((str(n) for n in table["note"] if str(n)), "can't run with this setup")
+        return table, None, message
+    least_biased = finite.loc[finite["bias_pct"].abs().idxmin()]
     return table, int(least_biased["block_days"]), WASHOUT_NOTE

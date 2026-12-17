@@ -94,7 +94,7 @@ def test_build_messages_includes_facts_and_fixed_library():
     assert payload["facts"]["n_groups"] == 20
     designs = {d["name"]: d["available"] for d in payload["designs"]}
     assert designs["user_level"] is True and designs["switchback"] is True
-    assert designs["geo"] is False  # placeholder until its plug-in lands
+    assert designs["geo"] is True  # real plug-in is registered now
     assert payload["failures"] == list(PLAN_FAILURES)
     assert "srm" in payload["failures"]
     assert set(payload["swept_automatically"]) == {"spillover", "peeking", "carryover"}
@@ -109,17 +109,16 @@ def test_build_messages_includes_facts_and_fixed_library():
 
 def test_infeasible_designs_are_removed():
     payload = {**MODEL_PLAN, "designs": ["user_level", "switchback", "geo", "cuped"]}
-    # Location targeting: user_level is impossible; geo/cuped are placeholders.
+    # Location targeting: user_level is impossible; geo is real, cuped is a placeholder.
     result = parse_plan(payload, {**FACTS, "target_level": "location", "n_groups": 6})
-    assert result.designs == ["switchback"]
+    assert result.designs == ["switchback", "geo"]
     assert result.preferred_design is None
     assert any("Removed user_level" in note for note in result.notes)
-    assert any("Removed geo" in note for note in result.notes)
     assert any("Removed cuped" in note for note in result.notes)
 
     # Switchback needs >= 2 groups.
     single = parse_plan(payload, {**FACTS, "n_groups": 1, "interference": ["none"]})
-    assert single.designs == ["user_level"]
+    assert single.designs == ["user_level", "geo"]
     assert any("Removed switchback" in note for note in single.notes)
 
 

@@ -123,6 +123,13 @@ def cell_metrics(
     null = simulate_runs(design, failure, spec, 0.0, n_runs, rng)
     mean_estimate = float(alt["effects"].mean())
     bias_pct = (mean_estimate - true_effect) / true_effect * 100.0 if true_effect else 0.0
+    # Spread of the per-run estimates (finite values only): the Monte Carlo
+    # noise behind the mean estimate, so a low-power design's bias_pct can be
+    # judged against its own noise instead of a fixed 5%.
+    finite_effects = alt["effects"][np.isfinite(alt["effects"])]
+    sd_estimate = (
+        float(np.std(finite_effects, ddof=1)) if len(finite_effects) > 1 else float("nan")
+    )
     return {
         "n_runs": n_runs,
         "true_effect": true_effect,
@@ -131,4 +138,5 @@ def cell_metrics(
         "false_positive_rate": float(null["significant"].mean()),
         "power": float(alt["significant"].mean()),
         "ci_coverage": float(alt["covered"].mean()),
+        "sd_estimate": sd_estimate,
     }
