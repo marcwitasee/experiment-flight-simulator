@@ -131,6 +131,7 @@ def test_confirm_moves_to_results_with_read_only_transcript(fake_nexus):
     assert len(at.metric) == 4
     subheaders = [s.value for s in at.subheader]
     assert "Crash-test heatmap" in subheaders
+    assert "Robustness sweeps" in subheaders
     assert "Results" in subheaders
     assert "Recommendation" in subheaders
     assert "Routing log" in subheaders
@@ -152,6 +153,7 @@ def test_confirm_moves_to_results_with_read_only_transcript(fake_nexus):
     assert "Parse" in steps and "Recommend" in steps
     recommend_messages = [m for s, m in fake_nexus.calls if s == "Recommend"][0]
     assert "experiment_context" in recommend_messages[1]["content"]
+    assert "sweep_summary" in recommend_messages[1]["content"]
 
 
 def test_fallback_recommendation_shows_reason_caption(monkeypatch):

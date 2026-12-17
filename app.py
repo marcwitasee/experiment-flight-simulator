@@ -35,6 +35,12 @@ from experiment_flight_sim.intake import (
 )
 from experiment_flight_sim.nexus import NexusClient
 from experiment_flight_sim.recommend import DESIGN_LABELS, FAILURE_LABELS, recommend
+from experiment_flight_sim.sweeps import (
+    FAILURE_SWEEPS,
+    break_even,
+    sweep_cells,
+    sweep_summary,
+)
 
 # Runs per cell. 200 keeps Monte Carlo noise ~±1.5 points on rates while the
 # full grid finishes in seconds; overridable so UI tests run the real engine
@@ -53,6 +59,26 @@ INTRO = (
 def _run(spec: dict, designs: tuple[str, ...], failures: tuple[str, ...],
          n_runs: int, seed: int) -> pd.DataFrame:
     return run_simulation(spec, list(designs), list(failures), n_runs=n_runs, seed=seed)
+
+
+@st.cache_data(show_spinner=False)
+def _run_sweeps(spec: dict, designs: tuple[str, ...], failures: tuple[str, ...],
+                n_runs: int, seed: int) -> pd.DataFrame:
+    return sweep_cells(spec, list(designs), list(failures), n_runs=n_runs, seed=seed)
+
+
+def _intensity_label(failure: str, value: float) -> str:
+    """Human-readable intensity: percents for leaks/carryover, count for looks."""
+    if failure == "peeking":
+        return f"{int(value)} looks"
+    return f"{value * 100:g}%"
+
+
+def _break_text(failure: str, result: dict) -> str:
+    if result["threshold"] is None:
+        return "does not break across the swept range"
+    reasons = ", ".join(result["reasons"])
+    return f"breaks at {_intensity_label(failure, result['threshold'])} ({reasons})"
 
 
 def _heatmap(results: pd.DataFrame, value_col: str, fmt: str, by_magnitude: bool):
@@ -329,6 +355,8 @@ def main() -> None:
         with st.spinner("Running simulations…"):
             with run_log.step("Simulate", model="local Python"):
                 results = _run(spec, designs, failures, DEFAULT_RUNS, DEFAULT_SEED)
+            with run_log.step("Sweep", model="local Python"):
+                sweeps = _run_sweeps(spec, designs, failures, DEFAULT_RUNS, DEFAULT_SEED)
 
         cells = len(designs) * len(failures)
         col1, col2, col3, col4 = st.columns(4)
@@ -367,6 +395,60 @@ def main() -> None:
             )
             st.caption("Darker red means a higher false-positive rate; 0.05 is the target.")
 
+        if not sweeps.empty:
+            st.subheader("Robustness sweeps")
+            st.caption(
+                "Each failure mode swept over a range of intensities. A design breaks "
+                "when bias reaches 5% of the true effect, the false-positive rate "
+                "exceeds 7%, or coverage drops below 93%. Break-even is the lowest "
+                "intensity from which every higher intensity also fails."
+            )
+            for failure, (param, values) in FAILURE_SWEEPS.items():
+                group = sweeps[sweeps["failure"] == failure]
+                if group.empty:
+                    continue
+                labels = ", ".join(_intensity_label(failure, float(v)) for v in values)
+                st.markdown(f"**{FAILURE_LABELS.get(failure, failure)}** — `{param}`: {labels}")
+                for design in designs:
+                    part = group[group["design"] == design]
+                    if part.empty:
+                        continue
+                    st.caption(
+                        f"{DESIGN_LABELS.get(design, design)}: "
+                        + _break_text(failure, break_even(part))
+                    )
+                table = group.copy()
+                table["intensity"] = table["intensity"].map(
+                    lambda v, f=failure: _intensity_label(f, float(v))
+                )
+                table["design"] = table["design"].map(DESIGN_LABELS)
+                table["reasons"] = table["reasons"].map(
+                    lambda r: ", ".join(r) if isinstance(r, list) else r
+                )
+                table = table[
+                    [
+                        "design",
+                        "intensity",
+                        "bias_pct",
+                        "false_positive_rate",
+                        "power",
+                        "ci_coverage",
+                        "breaks",
+                        "reasons",
+                    ]
+                ]
+                table.columns = [
+                    "Design",
+                    "Intensity",
+                    "Bias %",
+                    "False-positive rate",
+                    "Power",
+                    "Coverage",
+                    "Breaks",
+                    "Reason",
+                ]
+                st.dataframe(table, width="stretch", hide_index=True)
+
         st.subheader("Results")
         display = results.copy()
         display["design"] = display["design"].map(DESIGN_LABELS)
@@ -387,6 +469,7 @@ def main() -> None:
                     log=recommend_log,
                     preferred_design=st.session_state.get("preferred_design"),
                     context=st.session_state.get("intake_context"),
+                    sweep_summary=sweep_summary(sweeps) if not sweeps.empty else None,
                 )
             st.session_state["recommendation"] = recommendation
             st.session_state["recommend_log"] = recommend_log
