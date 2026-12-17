@@ -112,7 +112,7 @@ def test_default_jobs_capped_by_memory_headroom(monkeypatch):
 
     monkeypatch.setattr(simulation, "_available_cpus", lambda: 32)
     monkeypatch.setattr(simulation, "_memory_headroom_mb", lambda: 600)
-    assert simulation._default_jobs(8) == 3  # 600 // 200
+    assert simulation._default_jobs(8) == 600 // simulation.WORKER_MEMORY_MB
     monkeypatch.setattr(simulation, "_memory_headroom_mb", lambda: 50)
     assert simulation._default_jobs(8) == 1  # never zero workers
     monkeypatch.setattr(simulation, "_memory_headroom_mb", lambda: None)
