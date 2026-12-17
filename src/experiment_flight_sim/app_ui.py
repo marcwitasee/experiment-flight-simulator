@@ -399,9 +399,10 @@ def main() -> None:
             st.subheader("Robustness sweeps")
             st.caption(
                 "Each failure mode swept over a range of intensities. A design breaks "
-                "when bias reaches 5% of the true effect, the false-positive rate "
-                "exceeds 7%, or coverage drops below 93%. Break-even is the lowest "
-                "intensity from which every higher intensity also fails."
+                "when bias reaches 5% of the true effect, or the false-positive rate / "
+                "coverage leave the Monte Carlo-aware band around 5% / 95% (the band "
+                "widens at fewer runs). Break-even is the lowest intensity from which "
+                "every higher intensity also fails."
             )
             for failure, (param, values) in FAILURE_SWEEPS.items():
                 group = sweeps[sweeps["failure"] == failure]

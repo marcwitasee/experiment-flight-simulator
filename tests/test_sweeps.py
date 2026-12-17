@@ -1,16 +1,21 @@
 """Offline tests for failure-intensity sweeps (sweeps.py)."""
 
+import math
+
 import pandas as pd
+import pytest
 
 from experiment_flight_sim import run_simulation
 from experiment_flight_sim.sweeps import (
     FAILURE_SWEEPS,
     SWEEP_COLUMNS,
     break_even,
+    break_reasons,
     sweep_cells,
     sweep_failure,
     sweep_summary,
 )
+from experiment_flight_sim.validation import pass_limits
 
 SPEC = {
     "n_users": 5_000,
@@ -30,6 +35,50 @@ def test_sweep_config_excludes_srm_and_novelty():
     )
     assert FAILURE_SWEEPS["peeking"] == ("peek_daily", (2, 4, 7, 14, 28))
     assert FAILURE_SWEEPS["carryover"] == ("carryover", (0.25, 0.5, 0.75))
+
+
+def test_pass_limits_widen_with_fewer_runs():
+    at_200 = pass_limits(200)
+    at_500 = pass_limits(500)
+    two_se_500 = 2 * math.sqrt(0.05 * 0.95 / 500)
+    assert at_500["fpr_max"] == pytest.approx(0.05 + two_se_500)
+    assert at_500["coverage_min"] == pytest.approx(0.95 - two_se_500)
+    assert at_500["fpr_max"] == pytest.approx(0.069, abs=0.0005)
+    assert at_200["fpr_max"] == pytest.approx(0.081, abs=0.0005)
+    assert at_200["fpr_max"] > at_500["fpr_max"]
+    assert at_200["coverage_min"] < at_500["coverage_min"]
+    # Cell metrics carry no SD of the estimates, so bias keeps the fixed limit.
+    assert at_200["bias_max_pct"] == at_500["bias_max_pct"] == 5.0
+    with pytest.raises(ValueError, match="n_runs"):
+        pass_limits(0)
+
+
+def test_break_rule_tolerates_monte_carlo_noise_at_200_runs():
+    """FPR 0.075 is noise at 200 runs but a real break at 500."""
+    row = {"bias_pct": 0.5, "false_positive_rate": 0.075, "ci_coverage": 0.95}
+    assert break_reasons(row, n_runs=200) == []
+    assert break_reasons(row, n_runs=500) == ["false positives"]
+
+
+def test_break_rule_ignores_nan_rows():
+    """A design that cannot run the spec never counts as broken."""
+    row = {
+        "bias_pct": float("nan"),
+        "false_positive_rate": float("nan"),
+        "ci_coverage": float("nan"),
+    }
+    assert break_reasons(row, n_runs=200) == []
+
+
+def test_sweep_with_one_region_returns_note_instead_of_raising():
+    table = sweep_failure(
+        {**SPEC, "n_regions": 1}, "switchback", "carryover", n_runs=5
+    )
+    assert list(table.columns) == list(SWEEP_COLUMNS)
+    assert len(table) == 3
+    assert table["bias_pct"].isna().all()
+    assert not table["breaks"].any()
+    assert table["note"].str.contains("at least 2 regions or groups").all()
 
 
 def test_sweep_failure_returns_one_row_per_intensity():

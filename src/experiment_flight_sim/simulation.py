@@ -128,6 +128,23 @@ def _cell_row(
     rng = np.random.default_rng([seed, design_index, failure_index])
 
     true_effect = float(spec.get("true_effect", 0.03))
+    n_regions = int(spec.get("n_regions", SIMULATION_DEFAULTS["n_regions"]))
+    if design == "geo" and n_regions < 2:
+        # No geo plug-in yet, but placeholder numbers for an impossible setup
+        # (one region: no cluster comparison is possible) would mislead.
+        return {
+            "design": design,
+            "failure": failure,
+            "n_runs": int(n_runs),
+            "true_effect": true_effect,
+            "mean_estimate": float("nan"),
+            "bias_pct": float("nan"),
+            "false_positive_rate": float("nan"),
+            "power": float("nan"),
+            "ci_coverage": float("nan"),
+            "runtime_s": round(float(n_runs * rng.uniform(0.002, 0.008)), 2),
+            "note": "geo needs at least 2 regions or groups",
+        }
     recovery = _BASE_RECOVERY[design]
     power = _BASE_POWER[design]
     fpr = 0.05

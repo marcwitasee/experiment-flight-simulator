@@ -61,8 +61,10 @@ Intake prompt (question → spec)
 I1. Missing information. If baseline or the smallest lift worth detecting is missing, ask for it before running. If the user doesn't know:
 Baseline: use a typical industry value, label it clearly as an assumption, and pass a low / mid / high range to the simulation.
 Smallest lift: don't invent one; it's a business choice, not a market fact. Leave it empty and let Recommend report the smallest lift the test can detect. (S8)
-I2. Ask how often they'll check results (sets peek_daily). (S7)
-I3. Capture who could be affected by whom: shared drivers, couriers, sellers, inventory, team accounts, cities. This feeds the spillover and cluster choices. (S1, S3, S5)
+I2. Ask how often they'll check results (sets peek_daily). Explain why it matters with a plain example, so the user doesn't think it's a trick question:
+"How often will you look at the results before the test ends? For example: only at the end, once a week, or every day. This matters because checking often and stopping as soon as it looks good makes false wins much more likely. If you look daily, I'll suggest a way to do that safely." (S7)
+I3. Capture who could be affected by whom. First infer it from the question: the business type often says it (delivery, ride-hailing, marketplace → shared drivers/sellers; B2B seats → team accounts). If it's unclear, ask one plain question:
+"Do your customers compete for something limited, like drivers, stock, delivery slots or appointments? Or do they share accounts or teams, so one person's change affects another's?" Write the answer into the spec as: shared_resource (short text, e.g. "drivers", or none), cluster_type (region, account, restaurant, or none) with n_regions = number of clusters, and spillover_leak (how much of the effect leaks to others; if unknown, use 0.3 and label it an assumption). (S1, S3, S5)
 
 Plan prompt (spec → which designs and failures to simulate)
 Always include user_level with no failure as the reference. Then add:

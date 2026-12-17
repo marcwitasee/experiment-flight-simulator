@@ -8,6 +8,103 @@ The next person reads this note, runs the end-to-end check (golden question 1
 in the deployed app), then starts.
 
 ---
+
+## 2026-12-16 · Stats lead · ~5 h · number audit, fixes, benchmark scenarios, plan (branch `stats-tuesday`)
+
+**Done**
+- Audited the engine's numbers: `scripts/audit_numbers.py`, full report in
+  `docs/audit-2026-12-16.md`. 17 PASS / 0 FAIL after fixes (2 remaining rows
+  are geo/cuped placeholders, marked STUB). Headlines: simulated power matches
+  the analytic formula (0.2pp at 50k users, 2.3pp at 20k); spillover leaves
+  user-level at 71% of the effect and switchback untouched; peeking FPR 11%;
+  null FPR 4–5%.
+- Fix 1: stub cells no longer divide by zero under `true_effect=0`; bias is
+  NaN, mirroring the real engine's guard.
+- Fix 2: `sweep_block_days` now returns `(table, best, note)`. When no block
+  length is unbiased (the norm: carryover decays geometrically, so 7-day
+  blocks still carry ≈ −6pp bias), it recommends the least-biased block plus
+  "consider a washout (drop the first day of each block)". The audit rule for
+  7-day blocks is |bias| < 10%; the old < 5% expectation was wrong, not the
+  engine.
+- Fix 3: switchback `assign` raises ValueError when `days < 2 * block_days`
+  (fewer than 2 full time blocks → unreliable or degenerate fit; e.g. 1 day,
+  or 10 days with 7-day blocks). The check uses the spec, not the data, because
+  `validate_failure` passes coarsely binned data (all rows day=0).
+  `run_simulation` catches it and returns NaN metrics + the message.
+- **Contract change, needs your OK:** `run_simulation` results gained a
+  `note` column ("" normally; the refusal reason for impossible specs).
+  `docs/interface-contract.md` updated. The sweep's 3-tuple return is a
+  separate-layer change, not a `run_simulation` contract change.
+- Benchmark: `docs/benchmark-scenarios.md`, 17 scenarios (S1–S5 golden), each
+  with expected spec, design and main risk. Includes traps: user asks for the
+  wrong design, wrong metric, unit mismatch, hidden carryover, missing info.
+- **Prompt rules per step** at the bottom of that file: Intake (I1–I3),
+  Plan (P1–P5), Recommend (R0–R12). Please paste each block into its prompt.
+  P1–P4 matter: they make Plan add spillover/carryover/peeking/SRM to the grid,
+  otherwise Recommend has no numbers to explain. R0 = base the design on the
+  simulation numbers; when a rule disagrees, say which assumption flips it.
+- Tests: +4 (null-effect stubs don't crash; days=1 returns the note; assign
+  guard raises; days=10 / block_days=7 is refused). Block-sweep test updated:
+  it compares endpoints (1-day most biased, 7-day least, < 10pp) because at
+  150 runs the 2d/3d pair is within Monte Carlo noise; the 500-run audit
+  enforces the full trend and passes.
+- Ran golden S2 in the deployed app and graded it: right design (user_level)
+  for the wrong reasons. It picked it because switchback showed garbage with
+  1 cluster (+111% bias), called spillover the main risk (expected: none), and
+  never quoted power (84%). Fixes are in the plan.
+- Plan through Sunday, split by person: `docs/todo-eng-lead.md` (yours).
+- Accessible results page: mockups in `docs/mockups/`, wording and ✅/⚠️/❌
+  rules in `docs/plain-language.md`.
+- Red team one-page spec: `docs/red-team-spec.md`.
+
+**In progress**
+- Nothing mid-flight.
+
+**Tests**: full suite 97 passing locally (4:21) + the new days=10 guard test.
+CI on `stats-tuesday`: pending (pushed at 12:30 AM; please check). Flaky:
+`test_confirm_moves_to_results_with_read_only_transcript` sits at the 30 s
+AppTest timeout and flips with machine load (also fails on a clean checkout of
+the previous commit). Pre-existing, not from today's fixes.
+
+**Decisions made** (and why)
+- Keep the gradually-fading carryover model: more realistic, and "longer blocks
+  help but don't fully fix it → washout" is a good demo story.
+- Intake also captures `shared_resource` and `cluster_type` (rule I3); like the
+  other intake fields, they're agent-only (Intake → Plan → Recommend), not
+  contract keys.
+- Results must be readable by non-experts (even I got lost in the heatmap):
+  answer first, plain-language ✅/⚠️/❌ grid, technical tables under
+  "Show the math".
+- Main crash-test view = break-even ("how much can go wrong before each design
+  breaks?") instead of results at assumed strengths. The 30% leak / 7 looks /
+  0.5 carryover defaults were illustrative, not data-based.
+- Peeking and SRM leave the grid and become guardrail cards with their fixes:
+  they affect every design the same way, so they don't help choose one.
+- Every ⚠️ must show its fix (e.g. "switch every 7 days, skip day 1 → ✅").
+
+**Questions for you / blocked on**
+- OK with the new `note` column in `run_simulation` results? The UI should show
+  it when a cell's metrics are NaN.
+- App-test timeout: fewer runs (`EFS_APP_RUNS`), a higher AppTest timeout, or
+  drop `srm`/`novelty` from the app grid? I'd drop SRM (we agreed it's a
+  guardrails note, not a grid cell).
+- OK with the red team handshake in `docs/red-team-spec.md`?
+  `gate(module_source)` → ok/error and `score(module, spec, designs)` → damage
+  rows (both mine). If we agree tonight, we both build Friday in parallel.
+- Does the plan in `docs/todo-eng-lead.md` fit your hours? Push back on
+  anything that doesn't; the results-page redesign is the biggest new item.
+
+**Start here next shift** (eng lead)
+- Merge `stats-tuesday`, then the Streamlit resource fixes, then paste the
+  prompt rules. Full order in `docs/todo-eng-lead.md`.
+
+**Start here next shift** (stats lead)
+- Two quick engine fixes (switchback/geo need ≥ 2 clusters; sweep limits scale
+  with the number of runs), break-even summary, then geo/cluster design with
+  small-sample correction + design-effect test (1 + (m − 1) × ICC).
+
+--- 
+
 ## 2026-12-16 · Eng lead · MVP live + golden question 1
 
 **Done** (merged to `main`, PR #3 + follow-up `c92ef5b`)

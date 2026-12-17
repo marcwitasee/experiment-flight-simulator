@@ -31,11 +31,7 @@ from experiment_flight_sim.simulation import (
     _default_jobs,
     is_simulated,
 )
-from experiment_flight_sim.validation import (
-    COVERAGE_RANGE,
-    FPR_RANGE,
-    MAX_ABS_BIAS_PCT,
-)
+from experiment_flight_sim.validation import pass_limits
 
 _LOG = logging.getLogger(__name__)
 
@@ -67,17 +63,28 @@ SWEEP_COLUMNS: tuple[str, ...] = (
     "ci_coverage",
     "breaks",
     "reasons",
+    "note",
 )
 
 
-def break_reasons(row: Mapping[str, object]) -> list[str]:
-    """Why a sweep row counts as broken: the validation pass rule."""
+def break_reasons(row: Mapping[str, object], n_runs: int) -> list[str]:
+    """Why a sweep row counts as broken: the pass rule, widened for MC noise.
+
+    The false-positive and coverage limits come from ``pass_limits(n_runs)``
+    (5% / 95% ± 2 Monte Carlo standard errors) instead of the 500-run
+    validation bands, so a 200-run sweep does not flag noise as a break.
+    Rows with NaN metrics (a design that cannot run this spec) never break.
+    """
+    limits = pass_limits(n_runs)
+    bias = float(row["bias_pct"])
+    fpr = float(row["false_positive_rate"])
+    coverage = float(row["ci_coverage"])
     reasons: list[str] = []
-    if abs(float(row["bias_pct"])) >= MAX_ABS_BIAS_PCT:
+    if np.isfinite(bias) and abs(bias) >= limits["bias_max_pct"]:
         reasons.append("bias")
-    if float(row["false_positive_rate"]) > FPR_RANGE[1]:
+    if np.isfinite(fpr) and fpr > limits["fpr_max"]:
         reasons.append("false positives")
-    if float(row["ci_coverage"]) < COVERAGE_RANGE[0]:
+    if np.isfinite(coverage) and coverage < limits["coverage_min"]:
         reasons.append("coverage")
     return reasons
 
@@ -93,21 +100,39 @@ def _sweep_row(args: tuple) -> dict[str, object]:
         rng = np.random.default_rng([seed, di, fi])
     else:
         rng = np.random.default_rng([seed, di, fi, index + 1])
-    metrics = cell_metrics(
-        REAL_DESIGNS[design], REAL_FAILURES[failure], full_spec, n_runs, rng
-    )
-    reasons = break_reasons(metrics)
-    return {
+    base = {
         "design": design,
         "failure": failure,
         "param": param,
         "intensity": float(value),
+    }
+    try:
+        metrics = cell_metrics(
+            REAL_DESIGNS[design], REAL_FAILURES[failure], full_spec, n_runs, rng
+        )
+    except ValueError as exc:
+        # A design can refuse an impossible spec (e.g. switchback with fewer
+        # than 2 regions). The row counts as "can't run", not "breaks".
+        return {
+            **base,
+            "bias_pct": float("nan"),
+            "false_positive_rate": float("nan"),
+            "power": float("nan"),
+            "ci_coverage": float("nan"),
+            "breaks": False,
+            "reasons": [],
+            "note": str(exc),
+        }
+    reasons = break_reasons(metrics, n_runs)
+    return {
+        **base,
         "bias_pct": round(metrics["bias_pct"], 2),
         "false_positive_rate": round(metrics["false_positive_rate"], 4),
         "power": round(metrics["power"], 4),
         "ci_coverage": round(metrics["ci_coverage"], 4),
         "breaks": bool(reasons),
         "reasons": reasons,
+        "note": "",
     }
 
 
@@ -256,7 +281,7 @@ def sweep_block_days(
             }
         )
     table = pd.DataFrame(rows)
-    ok = table[table["bias_pct"].abs() < MAX_ABS_BIAS_PCT]
+    ok = table[table["bias_pct"].abs() < pass_limits(n_runs)["bias_max_pct"]]
     if len(ok):
         return table, int(ok["block_days"].min()), None
     least_biased = table.loc[table["bias_pct"].abs().idxmin()]
