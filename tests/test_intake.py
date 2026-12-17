@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import pytest
 
 from experiment_flight_sim.intake import (
+    INTAKE_MAX_TOKENS,
+    INTAKE_RETRY_NOTE,
     IntakeSession,
     describe_baseline,
     extract_json,
@@ -268,6 +270,47 @@ def test_intake_turn_asks_for_json_and_retries_prose_once():
     assert len(fake.calls) == 2
     assert all(fmt == {"type": "json_object"} for _, fmt in fake.calls)
     assert "Current state" in fake.calls[0][0][0]["content"]
+
+
+class _BudgetFakeNexus:
+    """Fake that returns (text, finish_reason) replies and records max_tokens."""
+
+    def __init__(self, replies):
+        self._replies = list(replies)
+        self.calls = []
+
+    def complete(self, messages, *, max_tokens=None, **kwargs):
+        self.calls.append({"messages": messages, "max_tokens": max_tokens})
+        text, finish = self._replies.pop(0)
+        return SimpleNamespace(text=text, finish_reason=finish)
+
+
+def test_intake_turn_retries_truncated_reply_with_double_budget():
+    # A reasoning model spent the whole budget on hidden reasoning: empty
+    # content, finish_reason "length". The retry must not just repeat the cap.
+    fake = _BudgetFakeNexus([
+        ("", "length"),
+        ('{"fields": {"baseline": 0.08}, "reply": "Got it", "ready": false}', "stop"),
+    ])
+    chat = [{"role": "user", "content": "8% convert per month"}]
+    result = intake_turn(fake, chat, IntakeSession())
+    assert result["fields"] == {"baseline": 0.08}
+    first, second = fake.calls
+    assert first["max_tokens"] == INTAKE_MAX_TOKENS
+    assert second["max_tokens"] == 2 * INTAKE_MAX_TOKENS
+    # Truncation is not a prose problem: resend the same messages, no note.
+    assert second["messages"] == first["messages"]
+
+
+def test_intake_turn_prose_retry_keeps_budget_and_adds_note():
+    fake = _BudgetFakeNexus([
+        ("Sure, happy to help!", "stop"),
+        ('{"fields": {"baseline": 0.8}, "reply": "Thanks", "ready": false}', "stop"),
+    ])
+    intake_turn(fake, [{"role": "user", "content": "0.8 orders"}], IntakeSession())
+    first, second = fake.calls
+    assert second["max_tokens"] == INTAKE_MAX_TOKENS
+    assert second["messages"][-1]["content"] == INTAKE_RETRY_NOTE
 
 
 def test_intake_turn_raises_after_two_prose_replies():
