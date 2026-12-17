@@ -34,6 +34,40 @@ def _available_cpus() -> int:
         return len(os.sched_getaffinity(0))
     return os.cpu_count() or 1
 
+
+# Rough peak memory of one spawned worker (it re-imports the app script, which
+# imports Streamlit). Used to size the pool inside a memory-capped container:
+# Streamlit Community Cloud gives an app ~1 GB, so spawning one worker per CPU
+# got the server OOM-killed mid-run.
+WORKER_MEMORY_MB = 200
+
+
+def _memory_headroom_mb() -> int | None:
+    """Free memory in this container's cgroup v2 budget, or None if unknown."""
+    try:
+        with open("/sys/fs/cgroup/memory.max") as handle:
+            limit = handle.read().strip()
+        with open("/sys/fs/cgroup/memory.current") as handle:
+            used = int(handle.read().strip())
+    except (OSError, ValueError):
+        return None
+    if limit == "max":
+        return None
+    try:
+        limit_bytes = int(limit)
+    except ValueError:
+        return None
+    return max(0, (limit_bytes - used) // (1024 * 1024))
+
+
+def _default_jobs(n_cells: int) -> int:
+    """Worker count capped by CPU count and, in a cgroup, by free memory."""
+    jobs = min(_available_cpus(), n_cells)
+    headroom = _memory_headroom_mb()
+    if headroom is not None:
+        jobs = min(jobs, max(1, headroom // WORKER_MEMORY_MB))
+    return max(1, jobs)
+
 DESIGNS: tuple[str, ...] = ("user_level", "switchback", "geo", "cuped")
 FAILURES: tuple[str, ...] = ("none", "spillover", "srm", "peeking", "novelty", "carryover")
 
@@ -267,9 +301,7 @@ def run_simulation(
     # process startup would cost more than it saves, so those run inline.
     MIN_POOL_RUNS = 100
     n_real_cells = sum(1 for _, _, d, f in cells if is_simulated(d, f))
-    n_jobs = int(os.environ.get("EFS_JOBS", "0")) or min(
-        _available_cpus(), n_real_cells or 1
-    )
+    n_jobs = int(os.environ.get("EFS_JOBS", "0")) or _default_jobs(n_real_cells or 1)
     if n_jobs > 1 and n_real_cells > 1 and n_runs >= MIN_POOL_RUNS:
         ctx = multiprocessing.get_context("spawn")
         try:
