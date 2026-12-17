@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import time
 import zlib
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -258,6 +259,9 @@ class RedTeamReport:
     n_runs: int = 0
     seed: int = 42
     source: str = "model"  # "model" or "unavailable"
+    # Wall-clock seconds per stage of the run (invent, write in parallel,
+    # check, score, total), filled by ``run_red_team``.
+    timings: dict[str, float] = field(default_factory=dict)
 
     @property
     def available(self) -> bool:
@@ -735,6 +739,44 @@ def attack_writing_timing(log: Any) -> pd.DataFrame:
     ).reset_index(drop=True)
 
 
+def redteam_timings(report: RedTeamReport, log: Any = None) -> dict[str, float]:
+    """Side-box timings for the red team card, in seconds.
+
+    ``invent``, ``write`` (wall time of the parallel writer rounds), ``check``
+    (validity gate, including retries) and ``score`` (run against every
+    design) come from the report. ``total`` is the whole run; ``sequential`` is
+    the same work one model call at a time (sum of model-call seconds from the
+    routing log plus check + score). Falls back to the routing log when a
+    cached report has no recorded timings.
+    """
+    timings = dict(report.timings or {})
+    if log is not None:
+        records = list(log.records)
+        if "invent" not in timings:
+            timings["invent"] = sum(
+                r.seconds for r in records if r.step.startswith("Red team: propose")
+            )
+        if "write" not in timings:
+            timings["write"] = sum(
+                r.seconds
+                for r in records
+                if r.step.startswith(("Red team: write ", "Red team: retry "))
+            )
+    timings.setdefault("check", 0.0)
+    timings.setdefault("score", 0.0)
+    model_seconds = timings["invent"] + timings["write"]
+    if log is not None:
+        model_seconds = sum(
+            r.seconds
+            for r in log.records
+            if r.step.startswith(("Red team: propose", "Red team: write ", "Red team: retry "))
+        ) or model_seconds
+    timings["sequential"] = model_seconds + timings["check"] + timings["score"]
+    if "total" not in timings:
+        timings["total"] = timings["sequential"]
+    return {key: round(float(value), 2) for key, value in timings.items()}
+
+
 def plain_failure_status(error: str | None) -> str:
     """Plain-language status for an attack that was not scored (no jargon)."""
     text = (error or "").lower()
@@ -874,6 +916,7 @@ def run_red_team(
         raise ValueError("n_attacks and n_runs must be positive; max_retries >= 0")
 
     tested = already_tested_failures(results)
+    started = time.perf_counter()
     try:
         ideas, rejected_ideas = propose_attacks(
             spec,
@@ -892,12 +935,17 @@ def run_red_team(
             source="unavailable",
             **base_report,
         )
+    invent_seconds = time.perf_counter() - started
     if not ideas:
         return RedTeamReport(
             status="unavailable",
             reason="model proposed no usable attacks",
             rejected_ideas=rejected_ideas,
             source="unavailable",
+            timings={
+                "invent": round(invent_seconds, 3),
+                "total": round(time.perf_counter() - started, 3),
+            },
             **base_report,
         )
 
@@ -942,12 +990,16 @@ def run_red_team(
             cutoff_messages=build_mini_attack_messages(idea, spec, gate_design),
         )
 
+    write_seconds = 0.0
+    check_seconds = 0.0
+    score_seconds = 0.0
     for round_index in range(max_retries + 1):
         if not pending:
             break
 
         # Model calls run in parallel (network-bound, cheap on the 1 GB box).
         responses: dict[str, tuple[Any, str | None]] = {}
+        write_started = time.perf_counter()
         with ThreadPoolExecutor(max_workers=min(WRITER_THREADS, len(pending))) as pool:
             futures = {pool.submit(_write, idea): idea for idea in pending}
             for future in as_completed(futures):
@@ -956,6 +1008,7 @@ def run_red_team(
                     responses[idea.slug] = (future.result(), None)
                 except Exception as exc:  # noqa: BLE001 - retry or reject this attack
                     responses[idea.slug] = (None, f"{type(exc).__name__}: {exc}")
+        write_seconds += time.perf_counter() - write_started
 
         # Gate and score run one module at a time (one spawned runner worker).
         next_pending: list[AttackIdea] = []
@@ -979,6 +1032,7 @@ def run_red_team(
                 continue
 
             code = response
+            isolated_started = time.perf_counter()
             outcome = run_isolated(
                 code,
                 f"redteam_attack_{idea.slug}",
@@ -990,6 +1044,13 @@ def run_red_team(
                 _attack_seed(idea.slug),
                 timeout_s=run_timeout_s,
             )
+            inner = outcome.get("timings") or {}
+            if "check" in inner and "score" in inner:
+                check_seconds += float(inner["check"])
+                score_seconds += float(inner["score"])
+            else:
+                # Rejected / timed out before scoring: count it as check time.
+                check_seconds += time.perf_counter() - isolated_started
             if outcome.get("status") == "ok":
                 outcomes[idea.slug] = AttackResult(
                     idea,
@@ -1033,5 +1094,12 @@ def run_red_team(
         attacks=[outcomes[idea.slug] for idea in ideas],
         rejected_ideas=rejected_ideas,
         skipped_designs=skipped_designs,
+        timings={
+            "invent": round(invent_seconds, 3),
+            "write": round(write_seconds, 3),
+            "check": round(check_seconds, 3),
+            "score": round(score_seconds, 3),
+            "total": round(time.perf_counter() - started, 3),
+        },
         **base_report,
     )

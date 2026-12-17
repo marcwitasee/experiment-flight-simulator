@@ -5,20 +5,25 @@ from types import SimpleNamespace
 import pytest
 
 from experiment_flight_sim.intake import (
+    DEFAULT_RISK_LEVEL,
     GLOBAL_NOTE,
     INTAKE_MAX_TOKENS,
     INTAKE_RETRY_NOTE,
     INTAKE_SYSTEM_PROMPT,
     NEED_GROUPS_NOTE,
+    RISK_KEYS,
+    RISK_LEVELS,
     SOCIAL_NOTE,
     UNKNOWN_NOTE,
     IntakeSession,
     describe_baseline,
     extract_json,
     fallback_question,
+    intake_messages,
     intake_turn,
     parse_extraction,
     parse_intake_response,
+    parse_risk_ratings,
     plan_designs,
     to_daily,
     to_simulation_spec,
@@ -674,6 +679,193 @@ def test_intake_prompt_names_all_targeting_levels_finest_first():
         "If the user says \"city by city\", check whether individual customers "
         "could be split too" in prompt
     )
+
+
+VALID_RATINGS = {
+    "spillover": {"level": "high", "why": "couriers are shared within a city"},
+    "peeking": {"level": "medium", "why": "a manager checks the dashboard daily"},
+    "carryover": {"level": "none", "why": "the banner is removed after the test"},
+    "srm": {"level": "low", "why": "old app versions may miss the change"},
+}
+
+
+def test_parse_risk_ratings_keeps_valid_entries_and_normalizes():
+    parsed = parse_risk_ratings({
+        "Spillover": {"level": "HIGH", "why": "  couriers are shared\nwithin a city. "},
+        "peeking": "medium",
+        "carry_over": {"level": "none", "why": ""},
+        "sample ratio mismatch": {"level": "low", "reason": "old app versions"},
+    })
+    assert parsed == {
+        "spillover": {"level": "high", "why": "couriers are shared within a city"},
+        "peeking": {"level": "medium", "why": ""},
+        "carryover": {"level": "none", "why": ""},
+        "srm": {"level": "low", "why": "old app versions"},
+    }
+
+
+def test_parse_risk_ratings_drops_unknown_keys_and_bad_levels():
+    parsed = parse_risk_ratings({
+        "spillover": {"level": "high", "why": "shared drivers"},
+        "peeking": {"level": "very high", "why": "dashboard"},
+        "carryover": {"why": "no level given"},
+        "srm": {"level": "unknown"},
+        "novelty": {"level": "high", "why": "not a crash-test risk"},
+        "made_up": "high",
+        "srm2": 0.5,
+    })
+    assert parsed == {"spillover": {"level": "high", "why": "shared drivers"}}
+    assert parse_risk_ratings(None) == {}
+    assert parse_risk_ratings("high") == {}
+    assert parse_risk_ratings(["spillover"]) == {}
+
+
+def test_parse_risk_ratings_trims_why_to_one_short_line():
+    long_why = "the manager and the whole growth team look at the dashboard " * 3
+    parsed = parse_risk_ratings({"peeking": {"level": "high", "why": long_why}})
+    why = parsed["peeking"]["why"]
+    assert "\n" not in why
+    assert why.endswith("…")
+    assert len(why) <= 80
+    assert not why[:-1].endswith(" ")
+
+
+def test_parse_intake_response_includes_risk_ratings():
+    result = parse_intake_response({
+        "fields": {"metric": "orders"},
+        "reply": "What is the smallest lift?",
+        "risk_ratings": {
+            "spillover": {"level": "high", "why": "couriers are shared within a city"},
+            "peeking": {"level": "bogus", "why": "dropped"},
+        },
+    })
+    assert result["risk_ratings"] == {
+        "spillover": {"level": "high", "why": "couriers are shared within a city"},
+    }
+    assert parse_intake_response({"fields": {}})["risk_ratings"] == {}
+
+
+def test_session_risk_ratings_carry_across_turns_and_refine():
+    session = IntakeSession()
+    session.update({
+        "fields": {},
+        "risk_ratings": {
+            "spillover": {"level": "high", "why": "couriers are shared within a city"},
+            "peeking": {"level": "low", "why": "results checked once a week"},
+        },
+    })
+    assert set(session.risk_ratings) == {"spillover", "peeking"}
+
+    # Next turn refines one risk and adds another; spillover is untouched.
+    session.update({
+        "fields": {},
+        "risk_ratings": {
+            "peeking": {"level": "medium", "why": "a manager checks the dashboard daily"},
+            "srm": {"level": "low", "why": "old app versions may miss the change"},
+        },
+    })
+    assert session.risk_ratings["spillover"] == {
+        "level": "high",
+        "why": "couriers are shared within a city",
+    }
+    assert session.risk_ratings["peeking"] == {
+        "level": "medium",
+        "why": "a manager checks the dashboard daily",
+    }
+    assert session.risk_ratings["srm"]["level"] == "low"
+
+    # An invalid later value is dropped; the previous valid rating stays.
+    session.update({"fields": {}, "risk_ratings": {"srm": {"level": "catastrophic"}}})
+    assert session.risk_ratings["srm"]["level"] == "low"
+
+
+def test_session_risk_rating_falls_back_to_conservative_low():
+    session = IntakeSession()
+    assert RISK_KEYS == ("spillover", "peeking", "carryover", "srm")
+    assert RISK_LEVELS == ("none", "low", "medium", "high")
+    assert DEFAULT_RISK_LEVEL == "low"
+    for risk in RISK_KEYS:
+        assert session.risk_rating(risk) == {"level": "low", "why": ""}
+    session.update({"fields": {}, "risk_ratings": VALID_RATINGS})
+    rating = session.risk_rating("spillover")
+    assert rating == VALID_RATINGS["spillover"]
+    rating["level"] = "mutated"
+    assert session.risk_ratings["spillover"]["level"] == "high"  # returned copy
+    with pytest.raises(ValueError):
+        session.risk_rating("novelty")
+
+
+def test_risk_ratings_never_reach_values_or_the_simulation_spec():
+    session = IntakeSession()
+    session.update({"fields": FULL_FIELDS, "risk_ratings": VALID_RATINGS})
+    values = session.values()
+    assert "risk_ratings" not in values
+    assert not any(key in values for key in RISK_KEYS)
+    spec = to_simulation_spec(values)
+    assert "risk_ratings" not in spec
+    # Exactly the contract keys (+ metric_type): no rating values leak in.
+    # ("carryover" in the spec is the simulation intensity, not a rating.)
+    assert set(spec) - {"metric_type"} == set(CONTRACT_SPEC_KEYS)
+    assert spec["carryover"] == 0.50
+    assert "couriers are shared" not in str(spec)
+
+
+def test_missing_or_declined_risk_ratings_never_block_intake():
+    without = IntakeSession()
+    without.update({"fields": FULL_FIELDS})
+    assert without.complete()
+    assert without.pending() == []
+    assert without.risk_ratings == {}
+
+    declined = IntakeSession()
+    declined.update({"fields": FULL_FIELDS, "declined": ["risk_ratings"]})
+    assert declined.complete()
+    assert "risk_ratings" not in declined.declined
+    assert "risk_ratings" not in declined.pending()
+    assert "risk_ratings" not in declined.defaults_used()
+
+    # Ratings on a complete session do not change pending/complete either.
+    rated = IntakeSession()
+    rated.update({"fields": FULL_FIELDS, "risk_ratings": VALID_RATINGS})
+    assert rated.complete()
+    assert rated.pending() == []
+    assert rated.defaults_used() == without.defaults_used()
+
+
+def test_intake_messages_state_carries_risk_ratings_for_refinement():
+    session = IntakeSession()
+    session.update({"fields": {}, "risk_ratings": VALID_RATINGS})
+    messages = intake_messages([{"role": "user", "content": "hi"}], session)
+    marker = "Current state (do not re-ask fields already extracted): "
+    state = messages[0]["content"].split(marker, 1)[1]
+    assert '"risk_ratings"' in state
+    assert "couriers are shared within a city" in state
+
+
+def test_intake_turn_returns_risk_ratings():
+    fake = _FakeNexus([
+        '{"fields": {"metric": "orders"}, "reply": "What is the smallest lift?",'
+        ' "risk_ratings": {"spillover": {"level": "high", "why": "shared couriers"}}}'
+    ])
+    result = intake_turn(fake, [{"role": "user", "content": "orders"}], IntakeSession())
+    assert result["risk_ratings"] == {
+        "spillover": {"level": "high", "why": "shared couriers"}
+    }
+
+
+def test_intake_prompt_has_risk_rating_rules():
+    prompt = " ".join(INTAKE_SYSTEM_PROMPT.split())
+    assert '"risk_ratings"' in prompt
+    for risk in RISK_KEYS:
+        assert f'"{risk}"' in prompt
+    for level in RISK_LEVELS:
+        assert f'"{level}"' in prompt
+    assert "NEVER ask the user to rate a risk" in prompt
+    assert "couriers are shared within a city" in prompt
+    assert "a manager checks the dashboard daily" in prompt
+    assert "Absence of a mention is NOT absence of a risk" in prompt
+    assert 'When the facts say nothing either way, use "low"' in prompt
+    assert "Keep each \"why\" to one short plain phrase" in prompt
 
 
 def test_intake_prompt_counts_people_not_events():

@@ -4,15 +4,17 @@ Two stages:
 
 1. **Intake** — a full-width chat interviews the user and fills the spec.
    Confirming the setup starts the simulation and moves to stage 2.
-2. **Results** — the chat docks as a read-only transcript beside the
-   dashboard (metrics, heatmap, results, recommendation, routing log).
-   "Edit setup" returns to intake with the chat intact; "New experiment"
-   starts a fresh intake.
+2. **Results** — a compact summary line and 5-step bar, the structured
+   recommendation card, the collapsed break-even crash test (summary.py), the
+   red team card, the collapsed "Show the math" section (raw results, sweeps,
+   settings, routing log) and a pre-registration download. "Edit setup"
+   returns to intake with the chat intact; "New experiment" starts fresh.
 
 The API key is app-hosted: ``FIREWORKS_API_KEY`` comes from Streamlit secrets
 in a deployment, falling back to the environment or ``.env`` for local dev.
 """
 
+import html
 import os
 
 import pandas as pd
@@ -22,6 +24,7 @@ from experiment_flight_sim import RoutingLog, run_simulation
 from experiment_flight_sim.intake import (
     INTERFERENCE_OPTIONS,
     PERIOD_LABELS,
+    RISK_KEYS,
     TARGET_LEVELS,
     IntakeSession,
     describe_baseline,
@@ -29,23 +32,29 @@ from experiment_flight_sim.intake import (
     intake_turn,
     to_simulation_spec,
 )
-from experiment_flight_sim.matrix import (
-    build_matrix,
-    design_label,
-    failure_label,
-    render_matrix_html,
-    render_srm_bar,
-    srm_bar_text,
-)
+from experiment_flight_sim.labels import PROBLEM_TITLES, design_title
 from experiment_flight_sim.nexus import NexusClient
 from experiment_flight_sim.plan import plan as run_plan
 from experiment_flight_sim.recommend import DESIGN_LABELS, FAILURE_LABELS, recommend
 from experiment_flight_sim.redteam import (
     attack_writing_timing,
-    plain_attack_status,
-    plain_summary,
+    redteam_timings,
     run_red_team,
 )
+from experiment_flight_sim.results_view import (
+    catch_rate_sentence,
+    crash_test_caption,
+    crash_test_html,
+    preregistration_markdown,
+    question_summary,
+    recommendation_html,
+    redteam_headline,
+    redteam_n_written,
+    redteam_table_html,
+    redteam_timing_html,
+    step_bar_html,
+)
+from experiment_flight_sim.summary import crash_test_summary, guardrails
 from experiment_flight_sim.sweeps import (
     FAILURE_SWEEPS,
     break_even,
@@ -388,344 +397,230 @@ def main() -> None:
         st.stop()
 
     # ---------------------------------------------------------------- stage 2: results
-    chat_col, main_col = st.columns([1, 2.2], gap="large")
+    spec = dict(st.session_state["spec"])
+    intake_context = st.session_state.get("intake_context") or {}
+    group_label = str(intake_context.get("group_label") or "")
 
-    with chat_col:
-        st.subheader("Experiment intake")
-        st.caption("Read-only transcript")
-        for message in st.session_state["chat"]:
-            with st.chat_message(message["role"]):
-                st.write(message["content"])
+    plan_result = st.session_state.get("plan")
+    if plan_result is None:
+        plan_log = RoutingLog()
+        with st.spinner("Planning the simulations…"):
+            plan_result = run_plan(intake_context, nexus=nexus, log=plan_log)
+        st.session_state["plan"] = plan_result
+        st.session_state["plan_log"] = plan_log
+    plan_log = st.session_state.get("plan_log")
+    designs = tuple(plan_result.designs)
+    failures = tuple(plan_result.failures)
+    preferred_design = plan_result.preferred_design
+    plan_notes = list(plan_result.notes)
 
-        if st.button("Edit setup", width="stretch"):
-            st.session_state["stage"] = "intake"
-            st.session_state.pop("recommendation", None)
-            st.session_state.pop("redteam_report", None)
-            st.session_state.pop("redteam_log", None)
-            st.rerun()
-        if st.button("New experiment", width="stretch"):
-            _reset_experiment()
-            st.rerun()
+    if not designs:
+        st.subheader("No runnable design")
+        for note in plan_notes:
+            st.warning(note)
+        st.caption(
+            "No numbers are shown because this setup has no design the simulator "
+            "can run yet."
+        )
+        st.stop()
 
-    with main_col:
-        spec = dict(st.session_state["spec"])
-        intake_context = st.session_state.get("intake_context") or {}
+    run_log = RoutingLog()
+    with st.spinner("Running simulations…"):
+        with run_log.step("Simulate", model="local Python"):
+            results = _run(spec, designs, failures, DEFAULT_RUNS, DEFAULT_SEED)
+        if plan_result.sweeps:
+            with run_log.step("Sweep", model="local Python"):
+                sweeps = _run_sweeps(
+                    spec,
+                    designs,
+                    tuple(plan_result.sweeps),
+                    DEFAULT_RUNS,
+                    DEFAULT_SEED,
+                    results,
+                )
+        else:
+            sweeps = pd.DataFrame()
+        block_table = pd.DataFrame()
+        best_block = None
+        block_note = None
+        if "switchback" in designs:
+            with run_log.step("Block sweep", model="local Python"):
+                block_table, best_block, block_note = _run_block_sweep(
+                    spec, DEFAULT_RUNS, DEFAULT_SEED, results
+                )
 
-        plan_result = st.session_state.get("plan")
-        if plan_result is None:
-            plan_log = RoutingLog()
-            with st.spinner("Planning the simulations…"):
-                plan_result = run_plan(intake_context, nexus=nexus, log=plan_log)
-            st.session_state["plan"] = plan_result
-            st.session_state["plan_log"] = plan_log
-        plan_log = st.session_state.get("plan_log")
-        designs = tuple(plan_result.designs)
-        failures = tuple(plan_result.failures)
-        preferred_design = plan_result.preferred_design
-        plan_notes = list(plan_result.notes)
+    block_sweep_context = (
+        {
+            "description": (
+                "Switchback carryover bias at each tested block length; "
+                "block_days is the length of one block in days."
+            ),
+            "table": block_table.to_dict("records"),
+            "recommended_block_days": best_block,
+            "note": block_note,
+        }
+        if not block_table.empty
+        else None
+    )
 
-        if not designs:
-            st.subheader("No runnable design")
-            for note in plan_notes:
-                st.warning(note)
-            st.caption(
-                "No numbers are shown because this setup has no design the simulator "
-                "can run yet."
+    recommendation = st.session_state.get("recommendation")
+    if recommendation is None:
+        recommend_log = RoutingLog()
+        with st.spinner("Writing recommendation…"):
+            recommendation = recommend(
+                spec,
+                list(designs),
+                list(failures),
+                results,
+                nexus=nexus,
+                log=recommend_log,
+                preferred_design=preferred_design,
+                context={
+                    **intake_context,
+                    "plan_notes": plan_notes,
+                    "plan_rationale": plan_result.rationale,
+                    "block_sweep": block_sweep_context,
+                },
+                sweep_summary=sweep_summary(sweeps) if not sweeps.empty else None,
             )
-            st.stop()
+        st.session_state["recommendation"] = recommendation
+        st.session_state["recommend_log"] = recommend_log
 
-        run_log = RoutingLog()
-        with st.spinner("Running simulations…"):
-            with run_log.step("Simulate", model="local Python"):
-                results = _run(spec, designs, failures, DEFAULT_RUNS, DEFAULT_SEED)
-            if plan_result.sweeps:
-                with run_log.step("Sweep", model="local Python"):
-                    sweeps = _run_sweeps(
-                        spec,
-                        designs,
-                        tuple(plan_result.sweeps),
-                        DEFAULT_RUNS,
-                        DEFAULT_SEED,
-                        results,
-                    )
-            else:
-                sweeps = pd.DataFrame()
-            block_table = pd.DataFrame()
-            best_block = None
-            block_note = None
-            if "switchback" in designs:
-                with run_log.step("Block sweep", model="local Python"):
-                    block_table, best_block, block_note = _run_block_sweep(
-                        spec, DEFAULT_RUNS, DEFAULT_SEED, results
-                    )
+    # Crash test (break-even grid + guardrails) and the recommendation card.
+    crash = crash_test_summary(
+        results,
+        sweeps,
+        DEFAULT_RUNS,
+        best_block_days=best_block,
+        block_sweep=block_table if not block_table.empty else None,
+    )
+    guards = guardrails(spec, sweeps, DEFAULT_RUNS, design=recommendation.design)
+    rec_block_days = best_block if recommendation.design == "switchback" else None
+    rec_none = crash[
+        (crash["design"] == recommendation.design) & (crash["problem"] == "none")
+    ]
+    catch_sentence = catch_rate_sentence(
+        rec_none.iloc[0].to_dict() if len(rec_none) else None
+    )
 
-        block_sweep_context = (
+    # ---- compact question summary + 5-step bar + navigation
+    chat = st.session_state.get("chat") or []
+    user_messages = [m["content"] for m in chat if m.get("role") == "user"]
+    first_message = user_messages[0] if user_messages else ""
+    st.markdown(
+        '<div class="efs-question" style="background:#f4f6fb;border:1px solid #d9e0ef;'
+        'border-radius:8px;padding:8px 12px;font-size:0.9rem;margin-bottom:8px;">'
+        f"💬 {html.escape(question_summary(first_message, len(user_messages) - 1))}"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    redteam_report = st.session_state.get("redteam_report")
+    simulated_experiments = len(designs) * len(failures) * DEFAULT_RUNS
+    st.markdown(
+        step_bar_html(
+            [True, True, True, True, redteam_report is not None],
+            simulated_experiments,
+        ),
+        unsafe_allow_html=True,
+    )
+    nav1, nav2, _ = st.columns([1, 1, 4])
+    if nav1.button("Edit setup", width="stretch"):
+        st.session_state["stage"] = "intake"
+        st.session_state.pop("recommendation", None)
+        st.session_state.pop("redteam_report", None)
+        st.session_state.pop("redteam_log", None)
+        st.rerun()
+    if nav2.button("New experiment", width="stretch"):
+        _reset_experiment()
+        st.rerun()
+
+    # ---- 1. Our recommendation
+    st.subheader("Our recommendation")
+    st.markdown(
+        recommendation_html(
             {
-                "description": (
-                    "Switchback carryover bias at each tested block length; "
-                    "block_days is the length of one block in days."
-                ),
-                "table": block_table.to_dict("records"),
-                "recommended_block_days": best_block,
-                "note": block_note,
-            }
-            if not block_table.empty
+                "title": recommendation.title,
+                "why": recommendation.why,
+                "do": list(recommendation.do),
+                "check": recommendation.check,
+            },
+            recommendation.design,
+            group_label=group_label,
+            block_days=rec_block_days,
+            catch_sentence=catch_sentence,
+        ),
+        unsafe_allow_html=True,
+    )
+    if recommendation.source == "fallback":
+        reason = recommendation.fallback_reason or "model unavailable"
+        st.caption(f"Deterministic fallback — {reason}")
+
+    # ---- 2. Crash test (collapsed): break-even grid + guardrails + legend
+    with st.expander(
+        "Crash test — ✅/⚠️/❌ grid for every design × what could go wrong",
+        expanded=False,
+    ):
+        st.markdown("### How much can go wrong before each design breaks?")
+        st.caption(crash_test_caption(DEFAULT_RUNS))
+        intake_session = st.session_state.get("intake")
+        risk_ratings = (
+            {key: intake_session.risk_rating(key) for key in RISK_KEYS}
+            if intake_session is not None
             else None
         )
+        st.markdown(
+            crash_test_html(
+                crash,
+                guards,
+                group_label=group_label,
+                interference=intake_context.get("interference"),
+                n_runs=DEFAULT_RUNS,
+                risk_ratings=risk_ratings,
+            ),
+            unsafe_allow_html=True,
+        )
 
-        recommendation = st.session_state.get("recommendation")
-        if recommendation is None:
-            recommend_log = RoutingLog()
-            with st.spinner("Writing recommendation…"):
-                recommendation = recommend(
-                    spec,
-                    list(designs),
-                    list(failures),
-                    results,
-                    nexus=nexus,
-                    log=recommend_log,
-                    preferred_design=preferred_design,
-                    context={
-                        **intake_context,
-                        "plan_notes": plan_notes,
-                        "plan_rationale": plan_result.rationale,
-                        "block_sweep": block_sweep_context,
-                    },
-                    sweep_summary=sweep_summary(sweeps) if not sweeps.empty else None,
-                )
-            st.session_state["recommendation"] = recommendation
-            st.session_state["recommend_log"] = recommend_log
-
-        # Recommendation first, then the SRM guardrail note right under it.
-        st.subheader("Recommendation")
-        st.success(recommendation.text)
-        if recommendation.source == "fallback":
-            reason = recommendation.fallback_reason or "model unavailable"
-            st.caption(f"Deterministic fallback — {reason}")
-        if recommendation.remaining_risks:
-            st.caption(
-                "Remaining risks: "
-                + ", ".join(FAILURE_LABELS.get(r, r) for r in recommendation.remaining_risks)
+    # ---- 3. Red team
+    st.subheader("Red team: we tried to break this recommendation")
+    st.caption(
+        "A strong model proposes ways the recommended design could fail that "
+        "the crash test hasn't covered yet. Fast models write each attack as a "
+        "small simulation module; only attacks that pass the automatic checks "
+        "and change the results are scored against each design."
+    )
+    redteam_log = st.session_state.get("redteam_log")
+    if st.button("Run red team", width="stretch"):
+        redteam_log = RoutingLog()
+        with st.spinner("Writing and testing attacks…"):
+            redteam_report = run_red_team(
+                spec,
+                recommendation.design,
+                list(designs),
+                results,
+                nexus=nexus,
+                log=redteam_log,
+                plan_context={
+                    "rationale": plan_result.rationale,
+                    "notes": plan_notes,
+                },
             )
-
-        if "srm" not in failures:
-            st.info(
-                "**Guardrail — sample ratio mismatch (SRM).** SRM is not in the grid "
-                "because it breaks every design the same way, so it says nothing about "
-                "which design to pick. If even 5% of your least-active treated users "
-                "silently drop out (for example, the new version crashes on old "
-                "phones), the treated group looks better than it is: the estimate is "
-                "biased upward by about 160% and every design here would call it a "
-                "win. Check the treatment/control split with a chi-square test before "
-                "trusting any result."
-            )
-
-        st.subheader("How each design holds up")
-        matrix_failures = tuple(f for f in failures if f != "srm")
-        matrix = build_matrix(
-            results,
-            sweeps,
-            designs,
-            matrix_failures,
-            group_label=str(intake_context.get("group_label") or ""),
-        )
-        st.markdown(render_matrix_html(matrix), unsafe_allow_html=True)
-        if "srm" in failures:
-            bar = srm_bar_text(results, designs)
-            if bar:
-                st.markdown(render_srm_bar(bar), unsafe_allow_html=True)
-        st.caption(
-            "Red: breaks even at mild or typical levels. Amber: only breaks when the "
-            "problem is severe. Green: holds up at every level tested. Grey: couldn't "
-            "simulate."
-        )
-
-        show_math = bool(
-            plan_result.rationale or plan_notes or not sweeps.empty or not block_table.empty
-        )
-        if show_math:
-            with st.expander("See the math", expanded=False):
-                if plan_result.source == "fallback":
-                    reason = plan_result.fallback_reason or "model unavailable"
-                    st.caption(f"Deterministic fallback plan — {reason}")
-                if plan_result.rationale:
-                    st.markdown("**Why these simulations**")
-                    designs_reason = plan_result.rationale.get("designs")
-                    if designs_reason:
-                        st.caption(f"Designs: {designs_reason}")
-                    for failure, reason in (
-                        plan_result.rationale.get("failures_included") or {}
-                    ).items():
-                        st.caption(
-                            f"Included {FAILURE_LABELS.get(failure, failure)}: {reason}"
-                        )
-                    for failure, reason in (
-                        plan_result.rationale.get("failures_left_out") or {}
-                    ).items():
-                        st.caption(
-                            f"Left out {FAILURE_LABELS.get(failure, failure)}: {reason}"
-                        )
-                for note in plan_notes:
-                    st.info(note)
-
-                cells = len(designs) * len(failures)
-                col1, col2, col3, col4 = st.columns(4)
-                col1.metric("Cells", cells)
-                col2.metric("Simulated experiments", f"{cells * DEFAULT_RUNS:,}")
-                col3.metric("True effect", f"{spec['true_effect'] * 100:.1f}%")
-                col4.metric("Runs per cell", f"{DEFAULT_RUNS:,}")
-                if intake_context:
-                    st.caption(
-                        describe_baseline(
-                            float(intake_context["baseline"]),
-                            str(intake_context["baseline_period"]),
-                            int(intake_context["duration_days"]),
-                            str(intake_context["metric_type"]),
-                        )
-                    )
-
-                if not sweeps.empty:
-                    st.markdown("**Failure intensity sweeps**")
-                    st.caption(
-                        "Each failure mode swept over a range of intensities. A design breaks "
-                        "when bias reaches 5% of the true effect, or the false-positive rate / "
-                        "coverage leave the Monte Carlo-aware band around 5% / 95% (the band "
-                        "widens at fewer runs). Break-even is the lowest intensity from which "
-                        "every higher intensity also fails."
-                    )
-                    for failure, (param, values) in FAILURE_SWEEPS.items():
-                        group = sweeps[sweeps["failure"] == failure]
-                        if group.empty:
-                            continue
-                        if failure == "peeking":
-                            values_text = ", ".join(str(int(v)) for v in values)
-                        else:
-                            values_text = ", ".join(f"{float(v) * 100:g}%" for v in values)
-                        param_label = SWEEP_PARAM_LABELS.get(param, param)
-                        st.markdown(
-                            f"**{failure_label(failure)}** — {param_label}: {values_text}"
-                        )
-                        for design in designs:
-                            part = group[group["design"] == design]
-                            if part.empty:
-                                continue
-                            st.caption(
-                                f"{DESIGN_LABELS.get(design, design)}: "
-                                + _break_text(failure, break_even(part))
-                            )
-                        table = group.copy()
-                        table["intensity"] = table["intensity"].map(
-                            lambda v, f=failure: _intensity_label(f, float(v))
-                        )
-                        table["design"] = table["design"].map(DESIGN_LABELS)
-                        table["reasons"] = table["reasons"].map(
-                            lambda r: ", ".join(r) if isinstance(r, list) else r
-                        )
-                        table = table[
-                            [
-                                "design",
-                                "intensity",
-                                "bias_pct",
-                                "false_positive_rate",
-                                "power",
-                                "ci_coverage",
-                                "breaks",
-                                "reasons",
-                            ]
-                        ]
-                        table.columns = [
-                            "Design",
-                            "Intensity",
-                            "Bias %",
-                            "False-positive rate",
-                            "Power",
-                            "Coverage",
-                            "Breaks",
-                            "Reason",
-                        ]
-                        st.dataframe(table, width="stretch", hide_index=True)
-
-                if not block_table.empty:
-                    st.markdown("**Switchback block length**")
-                    st.caption(
-                        "Switchback is tested at several block lengths; the bias is "
-                        "the carryover bias at that length."
-                    )
-                    block_display = block_table[
-                        [
-                            "block_days",
-                            "bias_pct",
-                            "power",
-                            "ci_coverage",
-                            "false_positive_rate",
-                        ]
-                    ].copy()
-                    block_display.columns = [
-                        "Block days",
-                        "Bias %",
-                        "Power",
-                        "Coverage",
-                        "False-positive rate",
-                    ]
-                    st.dataframe(block_display, width="stretch", hide_index=True)
-                    if best_block is not None:
-                        st.caption(f"Recommended block length: {best_block} days.")
-                    if block_note:
-                        st.caption(block_note)
-
-        # ------------------------------------------------------------- red team
-        st.subheader("Red team")
-        st.caption(
-            "A strong model proposes ways the recommended design could fail that "
-            "the simulation hasn't covered yet. Fast models write each attack as a "
-            "small simulation module; only attacks that pass the automatic checks "
-            "and change the results are scored against each design."
-        )
-        redteam_report = st.session_state.get("redteam_report")
-        if st.button("Run red team", width="stretch"):
-            redteam_log = RoutingLog()
-            with st.spinner("Writing and testing attacks…"):
-                redteam_report = run_red_team(
-                    spec,
-                    recommendation.design,
-                    list(designs),
-                    results,
-                    nexus=nexus,
-                    log=redteam_log,
-                    plan_context={
-                        "rationale": plan_result.rationale,
-                        "notes": plan_notes,
-                    },
+        st.session_state["redteam_report"] = redteam_report
+        st.session_state["redteam_log"] = redteam_log
+    if redteam_report is not None:
+        if redteam_report.status != "ok":
+            st.info(f"Red team unavailable: {redteam_report.reason or 'no attacks'}")
+        else:
+            st.markdown(f"**{redteam_headline(redteam_report)}**")
+            table_col, timing_col = st.columns([2.2, 1])
+            with table_col:
+                st.markdown(
+                    redteam_table_html(redteam_report), unsafe_allow_html=True
                 )
-            st.session_state["redteam_report"] = redteam_report
-            st.session_state["redteam_log"] = redteam_log
-        if redteam_report is not None:
-            if redteam_report.status != "ok":
-                st.info(f"Red team unavailable: {redteam_report.reason or 'no attacks'}")
-            else:
-                group_label = str(intake_context.get("group_label") or "")
-                rec_label = design_label(
-                    str(redteam_report.recommended_design or ""), group_label
-                )
-                st.markdown(f"**{plain_summary(redteam_report, rec_label)}**")
-                overview = pd.DataFrame(
-                    [
-                        {
-                            "Attack": attack.idea.title,
-                            "What it tries": attack.idea.mechanism,
-                            "Result": plain_attack_status(
-                                attack, redteam_report.recommended_design, rec_label
-                            ),
-                        }
-                        for attack in redteam_report.attacks
-                    ]
-                )
-                st.dataframe(overview, width="stretch", hide_index=True)
                 if redteam_report.skipped_designs:
                     st.caption(
                         "Not simulated yet, so not scored: "
                         + ", ".join(
-                            design_label(d, group_label)
+                            f"{design_title(d, group_label)} ({d})"
                             for d in redteam_report.skipped_designs
                         )
                     )
@@ -737,135 +632,337 @@ def main() -> None:
                             for item in redteam_report.rejected_ideas
                         )
                     )
-                with st.expander("Technical details", expanded=False):
-                    ranked = redteam_report.ranked()
-                    if not ranked.empty:
-                        st.markdown("**Ranked attacks (damage to the recommended design)**")
-                        st.caption(
-                            "Damage is a placeholder score: the worst excess over the pass "
-                            "band (|bias| ≥ 5%, false-positive rate > 7%, coverage < 93%)."
-                        )
-                        ranked_table = ranked[
-                            [
-                                "title",
-                                "mechanism",
-                                "design",
-                                "bias_pct",
-                                "false_positive_rate",
-                                "ci_coverage",
-                                "passes",
-                                "damage",
-                            ]
-                        ].copy()
-                        ranked_table["design"] = ranked_table["design"].map(DESIGN_LABELS)
-                        ranked_table.columns = [
-                            "Attack",
-                            "Mechanism",
-                            "Design scored",
-                            "Bias %",
-                            "False-positive rate",
-                            "Coverage",
-                            "Survives",
-                            "Damage",
+            with timing_col:
+                timings = redteam_timings(redteam_report, redteam_log)
+                st.markdown(
+                    redteam_timing_html(
+                        timings, redteam_n_written(redteam_log, redteam_report)
+                    ),
+                    unsafe_allow_html=True,
+                )
+            with st.expander("Technical details", expanded=False):
+                ranked = redteam_report.ranked()
+                if not ranked.empty:
+                    st.markdown("**Ranked attacks (damage to the recommended design)**")
+                    st.caption(
+                        "Damage is a placeholder score: the worst excess over the pass "
+                        "band (|bias| ≥ 5%, false-positive rate > 7%, coverage < 93%)."
+                    )
+                    ranked_table = ranked[
+                        [
+                            "title",
+                            "mechanism",
+                            "design",
+                            "bias_pct",
+                            "false_positive_rate",
+                            "ci_coverage",
+                            "passes",
+                            "damage",
                         ]
-                        st.dataframe(ranked_table, width="stretch", hide_index=True)
-                    metrics = redteam_report.metrics()
-                    if not metrics.empty:
-                        raw = metrics[
-                            [
-                                "attack_title",
-                                "design",
-                                "bias_pct",
-                                "false_positive_rate",
-                                "power",
-                                "ci_coverage",
-                                "note",
-                            ]
-                        ].copy()
-                        raw["design"] = raw["design"].map(DESIGN_LABELS)
-                        raw.columns = [
-                            "Attack",
-                            "Design",
-                            "Bias %",
-                            "False-positive rate",
-                            "Power",
-                            "Coverage",
-                            "Note",
-                        ]
-                        st.markdown("**Raw results per attack and design**")
-                        st.dataframe(raw, width="stretch", hide_index=True)
-                    rejected = [
-                        a for a in redteam_report.attacks if a.status == "rejected"
+                    ].copy()
+                    ranked_table["design"] = ranked_table["design"].map(DESIGN_LABELS)
+                    ranked_table.columns = [
+                        "Attack",
+                        "Mechanism",
+                        "Design scored",
+                        "Bias %",
+                        "False-positive rate",
+                        "Coverage",
+                        "Survives",
+                        "Damage",
                     ]
-                    if rejected:
-                        st.markdown("**Rejected attacks (error detail)**")
-                        st.dataframe(
-                            pd.DataFrame(
-                                [
-                                    {
-                                        "Attack": attack.idea.title,
-                                        "Attempts": attack.attempts,
-                                        "Reason": attack.error or "validation failed",
-                                    }
-                                    for attack in rejected
-                                ]
-                            ),
-                            width="stretch",
-                            hide_index=True,
-                        )
-                    timing = attack_writing_timing(st.session_state.get("redteam_log"))
-                    if not timing.empty:
-                        st.markdown("**Attack-writing time by served model**")
-                        st.caption(
-                            "Observational only: Nexus Auto chooses the model per call, so "
-                            "this is what actually ran, not a controlled comparison."
-                        )
-                        timing_display = timing.rename(
-                            columns={
-                                "model": "Served model",
-                                "calls": "Calls",
-                                "seconds": "Seconds",
-                                "mean_seconds": "Mean seconds",
-                                "prompt_tokens": "Prompt tokens",
-                                "completion_tokens": "Completion tokens",
-                                "total_tokens": "Total tokens",
-                            }
-                        )
-                        st.dataframe(timing_display, width="stretch", hide_index=True)
+                    st.dataframe(ranked_table, width="stretch", hide_index=True)
+                metrics = redteam_report.metrics()
+                if not metrics.empty:
+                    raw = metrics[
+                        [
+                            "attack_title",
+                            "design",
+                            "bias_pct",
+                            "false_positive_rate",
+                            "power",
+                            "ci_coverage",
+                            "note",
+                        ]
+                    ].copy()
+                    raw["design"] = raw["design"].map(DESIGN_LABELS)
+                    raw.columns = [
+                        "Attack",
+                        "Design",
+                        "Bias %",
+                        "False-positive rate",
+                        "Power",
+                        "Coverage",
+                        "Note",
+                    ]
+                    st.markdown("**Raw results per attack and design**")
+                    st.dataframe(raw, width="stretch", hide_index=True)
+                rejected = [
+                    a for a in redteam_report.attacks if a.status == "rejected"
+                ]
+                if rejected:
+                    st.markdown("**Rejected attacks (error detail)**")
+                    st.dataframe(
+                        pd.DataFrame(
+                            [
+                                {
+                                    "Attack": attack.idea.title,
+                                    "Attempts": attack.attempts,
+                                    "Reason": attack.error or "validation failed",
+                                }
+                                for attack in rejected
+                            ]
+                        ),
+                        width="stretch",
+                        hide_index=True,
+                    )
+                timing = attack_writing_timing(redteam_log)
+                if not timing.empty:
+                    st.markdown("**Attack-writing time by served model**")
+                    st.caption(
+                        "Observational only: Nexus Auto chooses the model per call, so "
+                        "this is what actually ran, not a controlled comparison."
+                    )
+                    timing_display = timing.rename(
+                        columns={
+                            "model": "Served model",
+                            "calls": "Calls",
+                            "seconds": "Seconds",
+                            "mean_seconds": "Mean seconds",
+                            "prompt_tokens": "Prompt tokens",
+                            "completion_tokens": "Completion tokens",
+                            "total_tokens": "Total tokens",
+                        }
+                    )
+                    st.dataframe(timing_display, width="stretch", hide_index=True)
 
-        st.subheader("Routing log")
-        with st.expander("Agent steps", expanded=False):
-            intake_log = st.session_state.get("intake_log")
-            recommend_log = st.session_state.get("recommend_log")
-            redteam_log = st.session_state.get("redteam_log")
-            logs = [
-                log
-                for log in (intake_log, plan_log, run_log, recommend_log, redteam_log)
-                if log is not None and len(log)
+    # ---- 4. Show the math (collapsed): raw results, sweeps, settings, routing log
+    with st.expander(
+        "Show the math — raw numbers, sweeps, simulation settings, full routing log",
+        expanded=False,
+    ):
+        if plan_result.source == "fallback":
+            reason = plan_result.fallback_reason or "model unavailable"
+            st.caption(f"Deterministic fallback plan — {reason}")
+        if plan_result.rationale:
+            st.markdown("**Why these simulations**")
+            designs_reason = plan_result.rationale.get("designs")
+            if designs_reason:
+                st.caption(f"Designs: {designs_reason}")
+            for failure, reason in (
+                plan_result.rationale.get("failures_included") or {}
+            ).items():
+                st.caption(f"Included {FAILURE_LABELS.get(failure, failure)}: {reason}")
+            for failure, reason in (
+                plan_result.rationale.get("failures_left_out") or {}
+            ).items():
+                st.caption(f"Left out {FAILURE_LABELS.get(failure, failure)}: {reason}")
+        for note in plan_notes:
+            st.info(note)
+
+        st.markdown("**Settings**")
+        cells = len(designs) * len(failures)
+        col1, col2, col3, col4 = st.columns(4)
+        col1.metric("Cells", cells)
+        col2.metric("Simulated experiments", f"{cells * DEFAULT_RUNS:,}")
+        col3.metric("True effect", f"{spec['true_effect'] * 100:.1f}%")
+        col4.metric("Runs per cell", f"{DEFAULT_RUNS:,}")
+        if intake_context:
+            st.caption(
+                describe_baseline(
+                    float(intake_context["baseline"]),
+                    str(intake_context["baseline_period"]),
+                    int(intake_context["duration_days"]),
+                    str(intake_context["metric_type"]),
+                )
+            )
+        settings_rows = [
+            ("Days", spec.get("days")),
+            ("People", spec.get("n_users")),
+            ("Groups", spec.get("n_regions")),
+            ("Split", spec.get("split")),
+            ("Spillover leak (default)", spec.get("spillover_leak")),
+            ("Peeking looks (default)", spec.get("peek_daily")),
+            ("Carryover (default)", spec.get("carryover")),
+            ("SRM loss (default)", spec.get("srm_loss")),
+            ("Seed", DEFAULT_SEED),
+        ]
+        st.dataframe(
+            pd.DataFrame(settings_rows, columns=["Setting", "Value"]),
+            width="stretch",
+            hide_index=True,
+        )
+
+        if not results.empty:
+            st.markdown("**Raw results at the default strengths**")
+            st.caption(
+                "One row per design × failure mode. These are the numbers behind "
+                "the crash test before the step-by-step sweeps."
+            )
+            raw_grid = results[
+                [
+                    "design",
+                    "failure",
+                    "bias_pct",
+                    "false_positive_rate",
+                    "power",
+                    "ci_coverage",
+                    "note",
+                ]
+            ].copy()
+            raw_grid["design"] = raw_grid["design"].map(DESIGN_LABELS)
+            raw_grid["failure"] = raw_grid["failure"].map(FAILURE_LABELS)
+            raw_grid.columns = [
+                "Design",
+                "Failure mode",
+                "Bias %",
+                "False-positive rate",
+                "Power",
+                "Coverage",
+                "Note",
             ]
-            frames = [log.to_dataframe() for log in logs]
-            log_df = (
-                pd.concat(frames, ignore_index=True)
-                if frames
-                else pd.DataFrame(columns=["step", "model", "seconds"])
+            st.dataframe(raw_grid, width="stretch", hide_index=True)
+
+        if not sweeps.empty:
+            st.markdown("**Failure intensity sweeps**")
+            st.caption(
+                "Each failure mode swept over a range of intensities. A design breaks "
+                "when bias reaches 5% of the true effect, or the false-positive rate / "
+                "coverage leave the Monte Carlo-aware band around 5% / 95% (the band "
+                "widens at fewer runs). Break-even is the lowest intensity from which "
+                "every higher intensity also fails."
             )
-            log_display = log_df.rename(
-                columns={
-                    "step": "Step",
-                    "model": "Model",
-                    "seconds": "Seconds",
-                    "prompt_tokens": "Prompt tokens",
-                    "completion_tokens": "Completion tokens",
-                    "total_tokens": "Total tokens",
-                    "status": "Status",
-                }
+            for failure, (param, values) in FAILURE_SWEEPS.items():
+                group = sweeps[sweeps["failure"] == failure]
+                if group.empty:
+                    continue
+                if failure == "peeking":
+                    values_text = ", ".join(str(int(v)) for v in values)
+                else:
+                    values_text = ", ".join(f"{float(v) * 100:g}%" for v in values)
+                param_label = SWEEP_PARAM_LABELS.get(param, param)
+                heading = PROBLEM_TITLES.get(failure, failure)
+                st.markdown(f"**{heading}** — {param_label}: {values_text}")
+                for design in designs:
+                    part = group[group["design"] == design]
+                    if part.empty:
+                        continue
+                    st.caption(
+                        f"{DESIGN_LABELS.get(design, design)}: "
+                        + _break_text(failure, break_even(part))
+                    )
+                table = group.copy()
+                table["intensity"] = table["intensity"].map(
+                    lambda v, f=failure: _intensity_label(f, float(v))
+                )
+                table["design"] = table["design"].map(DESIGN_LABELS)
+                table["reasons"] = table["reasons"].map(
+                    lambda r: ", ".join(r) if isinstance(r, list) else r
+                )
+                table = table[
+                    [
+                        "design",
+                        "intensity",
+                        "bias_pct",
+                        "false_positive_rate",
+                        "power",
+                        "ci_coverage",
+                        "breaks",
+                        "reasons",
+                    ]
+                ]
+                table.columns = [
+                    "Design",
+                    "Intensity",
+                    "Bias %",
+                    "False-positive rate",
+                    "Power",
+                    "Coverage",
+                    "Breaks",
+                    "Reason",
+                ]
+                st.dataframe(table, width="stretch", hide_index=True)
+
+        if not block_table.empty:
+            st.markdown("**Switchback block length**")
+            st.caption(
+                "Switchback is tested at several block lengths; the bias is "
+                "the carryover bias at that length."
             )
-            st.dataframe(log_display, hide_index=True, width="stretch")
-            totals = [log.totals() for log in logs]
-            total_steps = sum(t["steps"] for t in totals)
-            total_seconds = sum(t["seconds"] for t in totals)
-            total_tokens = sum(t["total_tokens"] for t in totals)
-            st.caption(f"{total_steps} step(s) · {total_seconds:.2f}s · {total_tokens:,} tokens")
+            block_display = block_table[
+                [
+                    "block_days",
+                    "bias_pct",
+                    "power",
+                    "ci_coverage",
+                    "false_positive_rate",
+                ]
+            ].copy()
+            block_display.columns = [
+                "Block days",
+                "Bias %",
+                "Power",
+                "Coverage",
+                "False-positive rate",
+            ]
+            st.dataframe(block_display, width="stretch", hide_index=True)
+            if best_block is not None:
+                st.caption(f"Recommended block length: {best_block} days.")
+            if block_note:
+                st.caption(block_note)
+
+        st.markdown("**Routing log**")
+        intake_log = st.session_state.get("intake_log")
+        recommend_log = st.session_state.get("recommend_log")
+        logs = [
+            log
+            for log in (intake_log, plan_log, run_log, recommend_log, redteam_log)
+            if log is not None and len(log)
+        ]
+        frames = [log.to_dataframe() for log in logs]
+        log_df = (
+            pd.concat(frames, ignore_index=True)
+            if frames
+            else pd.DataFrame(columns=["step", "model", "seconds"])
+        )
+        log_display = log_df.rename(
+            columns={
+                "step": "Step",
+                "model": "Model",
+                "seconds": "Seconds",
+                "prompt_tokens": "Prompt tokens",
+                "completion_tokens": "Completion tokens",
+                "total_tokens": "Total tokens",
+                "status": "Status",
+            }
+        )
+        st.dataframe(log_display, hide_index=True, width="stretch")
+        totals = [log.totals() for log in logs]
+        total_steps = sum(t["steps"] for t in totals)
+        total_seconds = sum(t["seconds"] for t in totals)
+        total_tokens = sum(t["total_tokens"] for t in totals)
+        st.caption(f"{total_steps} step(s) · {total_seconds:.2f}s · {total_tokens:,} tokens")
+
+    # ---- 5. Pre-registration download
+    prereg = preregistration_markdown(
+        intake_context,
+        {
+            "design": recommendation.design,
+            "title": recommendation.title,
+            "why": recommendation.why,
+            "do": list(recommendation.do),
+            "check": recommendation.check,
+        },
+        list(designs),
+        best_block_days=rec_block_days,
+    )
+    st.download_button(
+        "⬇ Download pre-registration — design, end date and analysis plan to share with your team",
+        data=prereg,
+        file_name="pre-registration.md",
+        mime="text/markdown",
+        width="stretch",
+    )
 
 
 if __name__ == "__main__":

@@ -105,36 +105,64 @@ def test_build_messages_includes_experiment_context():
     assert payload["experiment_context"]["experiment_unit"] == "account"
 
 
+VALID = {
+    "recommended_design": "switchback",
+    "title": "Take turns by city, switching every 7 days",
+    "why": "Taking turns keeps the answer close to the real effect.",
+    "do": ["fix the end date in advance", "skip the first day after each switch"],
+    "check": "the split of cities is close to 50/50",
+    "remaining_risks": ["carryover"],
+}
+
+
 def test_parse_recommendation_accepts_valid_payload():
-    parsed = parse_recommendation(
-        {
-            "recommended_design": "switchback",
-            "recommendation": "Run a switchback for 28 days.",
-            "remaining_risks": ["carryover"],
-        },
-        ["user_level", "switchback"],
-    )
+    parsed = parse_recommendation(VALID, ["user_level", "switchback"])
 
     assert parsed["recommended_design"] == "switchback"
+    assert parsed["title"] == "Take turns by city, switching every 7 days"
+    assert parsed["why"] == "Taking turns keeps the answer close to the real effect."
+    assert parsed["do"] == ["fix the end date in advance", "skip the first day after each switch"]
+    assert parsed["check"] == "the split of cities is close to 50/50"
     assert parsed["remaining_risks"] == ["carryover"]
 
 
 def test_parse_recommendation_rejects_unknown_design():
     with pytest.raises(ValueError, match="recommended_design"):
         parse_recommendation(
-            {"recommended_design": "geo", "recommendation": "Use geo."},
+            {**VALID, "recommended_design": "geo"},
             ["user_level", "switchback"],
         )
 
 
-def test_recommend_uses_model_json_and_logs_step():
-    content = json.dumps(
-        {
-            "recommended_design": "switchback",
-            "recommendation": "Run a switchback for 28 days; carryover remains a risk.",
-            "remaining_risks": ["carryover"],
-        }
+def test_parse_recommendation_rejects_missing_fields():
+    for key in ("title", "why", "check", "do"):
+        payload = {k: v for k, v in VALID.items() if k != key}
+        with pytest.raises(ValueError, match=key):
+            parse_recommendation(payload, ["switchback"])
+    with pytest.raises(ValueError, match="do"):
+        parse_recommendation({**VALID, "do": []}, ["switchback"])
+
+
+def test_parse_recommendation_rejects_jargon_in_card_fields():
+    for bad in (
+        {"why": "It has less bias."},
+        {"title": "User_level is best"},
+        {"check": "check the false-positive rate"},
+        {"do": ["improve coverage"]},
+    ):
+        with pytest.raises(ValueError, match="jargon"):
+            parse_recommendation({**VALID, **bad}, ["switchback"])
+
+
+def test_parse_recommendation_strips_do_prefix_and_caps_at_three():
+    parsed = parse_recommendation(
+        {**VALID, "do": ["Do: first", "second", "third", "fourth"]}, ["switchback"]
     )
+    assert parsed["do"] == ["first", "second", "third"]
+
+
+def test_recommend_uses_model_json_and_logs_step():
+    content = json.dumps(VALID)
     log = RoutingLog()
     rec = recommend(
         SPEC, ["user_level", "switchback"], ["none", "spillover"], _results(),
@@ -143,11 +171,26 @@ def test_recommend_uses_model_json_and_logs_step():
 
     assert rec.source == "model"
     assert rec.design == "switchback"
-    assert "28 days" in rec.text
+    assert rec.title == VALID["title"]
+    assert rec.why == VALID["why"]
+    assert rec.do == VALID["do"]
+    assert rec.check == VALID["check"]
+    assert "Take turns by city" in rec.text
+    assert "Check before trusting results:" in rec.text
     assert rec.remaining_risks == ["carryover"]
     assert len(log) == 1
     assert log.records[0].step == "Recommend"
     assert log.records[0].model == "strong-model"
+
+
+def test_recommend_falls_back_on_jargon_output():
+    content = json.dumps({**VALID, "why": "This has a large bias."})
+    rec = recommend(
+        SPEC, ["user_level", "switchback"], ["none", "spillover"], _results(),
+        nexus=_fake_nexus(content),
+    )
+    assert rec.source == "fallback"
+    assert "jargon" in (rec.fallback_reason or "")
 
 
 def test_recommend_falls_back_without_nexus():
@@ -171,9 +214,7 @@ def test_recommend_falls_back_on_bad_model_output():
 
 
 def test_recommend_falls_back_on_unknown_design():
-    content = json.dumps(
-        {"recommended_design": "geo", "recommendation": "x", "remaining_risks": []}
-    )
+    content = json.dumps({**VALID, "recommended_design": "geo"})
     rec = recommend(
         SPEC, ["user_level", "switchback"], ["none", "spillover"], _results(),
         nexus=_fake_nexus(content),
@@ -183,14 +224,20 @@ def test_recommend_falls_back_on_unknown_design():
     assert rec.design == "switchback"
 
 
-def test_fallback_recommendation_names_design_and_risks():
-    rec = fallback_recommendation(SPEC, _results())
+def test_fallback_recommendation_is_plain_and_structured():
+    rec = fallback_recommendation(SPEC, _results(), context={"group_label": "city"})
 
     assert isinstance(rec, Recommendation)
     assert rec.design == "switchback"
-    assert "Switchback" in rec.text
-    assert "28-day" in rec.text
+    assert rec.title == "Take turns by city"
+    assert "28 days" in rec.why
+    assert "stays closest to the real effect" in rec.why
+    assert rec.do and all(isinstance(item, str) and item for item in rec.do)
+    assert rec.check
     assert rec.remaining_risks == []
+    card_text = " ".join([rec.title, rec.why, rec.check, *rec.do]).lower()
+    for jargon in ("bias", "fpr", "coverage", "p-value", "user_level", "geo"):
+        assert jargon not in card_text
 
 
 def test_fallback_reports_remaining_risks_for_chosen_design():
@@ -209,7 +256,7 @@ def test_fallback_reports_remaining_risks_for_chosen_design():
 
     assert rec.design == "switchback"
     assert rec.remaining_risks == ["spillover"]
-    assert "Spillover" in rec.text
+    assert any("alternate whole groups" in item for item in rec.do)
 
 
 def test_build_messages_includes_sweep_summary():
@@ -256,3 +303,5 @@ def test_recommend_prompt_has_rules_and_plain_language_style():
     assert "you'd see a fake win about 1 time in 7" in prompt
     assert "alternate whole cities week by week" in prompt
     assert "recommended_design" in prompt
+    for key in ('"title"', '"why"', '"do"', '"check"'):
+        assert key in prompt
