@@ -31,6 +31,7 @@ from experiment_flight_sim.intake import (
 )
 from experiment_flight_sim.matrix import (
     build_matrix,
+    design_label,
     failure_label,
     render_matrix_html,
     render_srm_bar,
@@ -39,6 +40,12 @@ from experiment_flight_sim.matrix import (
 from experiment_flight_sim.nexus import NexusClient
 from experiment_flight_sim.plan import plan as run_plan
 from experiment_flight_sim.recommend import DESIGN_LABELS, FAILURE_LABELS, recommend
+from experiment_flight_sim.redteam import (
+    attack_writing_timing,
+    plain_attack_status,
+    plain_summary,
+    run_red_team,
+)
 from experiment_flight_sim.sweeps import (
     FAILURE_SWEEPS,
     break_even,
@@ -149,6 +156,8 @@ def _reset_experiment() -> None:
         "plan_log",
         "recommendation",
         "recommend_log",
+        "redteam_report",
+        "redteam_log",
         "intake_context",
     ):
         st.session_state.pop(key, None)
@@ -366,6 +375,8 @@ def main() -> None:
                         "plan_notes",
                         "recommendation",
                         "recommend_log",
+                        "redteam_report",
+                        "redteam_log",
                     ):
                         st.session_state.pop(key, None)
                     st.session_state["chat"].append(
@@ -389,6 +400,8 @@ def main() -> None:
         if st.button("Edit setup", width="stretch"):
             st.session_state["stage"] = "intake"
             st.session_state.pop("recommendation", None)
+            st.session_state.pop("redteam_report", None)
+            st.session_state.pop("redteam_log", None)
             st.rerun()
         if st.button("New experiment", width="stretch"):
             _reset_experiment()
@@ -652,13 +665,174 @@ def main() -> None:
                     if block_note:
                         st.caption(block_note)
 
+        # ------------------------------------------------------------- red team
+        st.subheader("Red team")
+        st.caption(
+            "A strong model proposes ways the recommended design could fail that "
+            "the simulation hasn't covered yet. Fast models write each attack as a "
+            "small simulation module; only attacks that pass the automatic checks "
+            "and change the results are scored against each design."
+        )
+        redteam_report = st.session_state.get("redteam_report")
+        if st.button("Run red team", width="stretch"):
+            redteam_log = RoutingLog()
+            with st.spinner("Writing and testing attacks…"):
+                redteam_report = run_red_team(
+                    spec,
+                    recommendation.design,
+                    list(designs),
+                    results,
+                    nexus=nexus,
+                    log=redteam_log,
+                    plan_context={
+                        "rationale": plan_result.rationale,
+                        "notes": plan_notes,
+                    },
+                )
+            st.session_state["redteam_report"] = redteam_report
+            st.session_state["redteam_log"] = redteam_log
+        if redteam_report is not None:
+            if redteam_report.status != "ok":
+                st.info(f"Red team unavailable: {redteam_report.reason or 'no attacks'}")
+            else:
+                group_label = str(intake_context.get("group_label") or "")
+                rec_label = design_label(
+                    str(redteam_report.recommended_design or ""), group_label
+                )
+                st.markdown(f"**{plain_summary(redteam_report, rec_label)}**")
+                overview = pd.DataFrame(
+                    [
+                        {
+                            "Attack": attack.idea.title,
+                            "What it tries": attack.idea.mechanism,
+                            "Result": plain_attack_status(
+                                attack, redteam_report.recommended_design, rec_label
+                            ),
+                        }
+                        for attack in redteam_report.attacks
+                    ]
+                )
+                st.dataframe(overview, width="stretch", hide_index=True)
+                if redteam_report.skipped_designs:
+                    st.caption(
+                        "Not simulated yet, so not scored: "
+                        + ", ".join(
+                            design_label(d, group_label)
+                            for d in redteam_report.skipped_designs
+                        )
+                    )
+                if redteam_report.rejected_ideas:
+                    st.caption(
+                        "Ideas dropped because they repeat a failure already simulated: "
+                        + ", ".join(
+                            str(item["slug"] or "?")
+                            for item in redteam_report.rejected_ideas
+                        )
+                    )
+                with st.expander("Technical details", expanded=False):
+                    ranked = redteam_report.ranked()
+                    if not ranked.empty:
+                        st.markdown("**Ranked attacks (damage to the recommended design)**")
+                        st.caption(
+                            "Damage is a placeholder score: the worst excess over the pass "
+                            "band (|bias| ≥ 5%, false-positive rate > 7%, coverage < 93%)."
+                        )
+                        ranked_table = ranked[
+                            [
+                                "title",
+                                "mechanism",
+                                "design",
+                                "bias_pct",
+                                "false_positive_rate",
+                                "ci_coverage",
+                                "passes",
+                                "damage",
+                            ]
+                        ].copy()
+                        ranked_table["design"] = ranked_table["design"].map(DESIGN_LABELS)
+                        ranked_table.columns = [
+                            "Attack",
+                            "Mechanism",
+                            "Design scored",
+                            "Bias %",
+                            "False-positive rate",
+                            "Coverage",
+                            "Survives",
+                            "Damage",
+                        ]
+                        st.dataframe(ranked_table, width="stretch", hide_index=True)
+                    metrics = redteam_report.metrics()
+                    if not metrics.empty:
+                        raw = metrics[
+                            [
+                                "attack_title",
+                                "design",
+                                "bias_pct",
+                                "false_positive_rate",
+                                "power",
+                                "ci_coverage",
+                                "note",
+                            ]
+                        ].copy()
+                        raw["design"] = raw["design"].map(DESIGN_LABELS)
+                        raw.columns = [
+                            "Attack",
+                            "Design",
+                            "Bias %",
+                            "False-positive rate",
+                            "Power",
+                            "Coverage",
+                            "Note",
+                        ]
+                        st.markdown("**Raw results per attack and design**")
+                        st.dataframe(raw, width="stretch", hide_index=True)
+                    rejected = [
+                        a for a in redteam_report.attacks if a.status == "rejected"
+                    ]
+                    if rejected:
+                        st.markdown("**Rejected attacks (error detail)**")
+                        st.dataframe(
+                            pd.DataFrame(
+                                [
+                                    {
+                                        "Attack": attack.idea.title,
+                                        "Attempts": attack.attempts,
+                                        "Reason": attack.error or "validation failed",
+                                    }
+                                    for attack in rejected
+                                ]
+                            ),
+                            width="stretch",
+                            hide_index=True,
+                        )
+                    timing = attack_writing_timing(st.session_state.get("redteam_log"))
+                    if not timing.empty:
+                        st.markdown("**Attack-writing time by served model**")
+                        st.caption(
+                            "Observational only: Nexus Auto chooses the model per call, so "
+                            "this is what actually ran, not a controlled comparison."
+                        )
+                        timing_display = timing.rename(
+                            columns={
+                                "model": "Served model",
+                                "calls": "Calls",
+                                "seconds": "Seconds",
+                                "mean_seconds": "Mean seconds",
+                                "prompt_tokens": "Prompt tokens",
+                                "completion_tokens": "Completion tokens",
+                                "total_tokens": "Total tokens",
+                            }
+                        )
+                        st.dataframe(timing_display, width="stretch", hide_index=True)
+
         st.subheader("Routing log")
         with st.expander("Agent steps", expanded=False):
             intake_log = st.session_state.get("intake_log")
             recommend_log = st.session_state.get("recommend_log")
+            redteam_log = st.session_state.get("redteam_log")
             logs = [
                 log
-                for log in (intake_log, plan_log, run_log, recommend_log)
+                for log in (intake_log, plan_log, run_log, recommend_log, redteam_log)
                 if log is not None and len(log)
             ]
             frames = [log.to_dataframe() for log in logs]
