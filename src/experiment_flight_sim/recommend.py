@@ -61,6 +61,12 @@ If "preferred_design" is set and it is biased under the evaluated risks, say
 so plainly and name a design that survives.
 If "experiment_context" is present, use it to tailor the advice: the business
 type, the metric and its unit, and the randomization unit the user described.
+If "sweep_summary" is present, it shows each failure mode swept over its
+intensity range: for each (design, failure) pair, the intensities tested and
+"breaks_at", the first intensity where the design broke the pass rule
+(|bias| >= 5% of the true effect, false-positive rate > 7%, or coverage < 93%),
+or null if it never broke. Cite the break-even intensity when it supports the
+call (e.g. "user-level breaks once 20% of the lift leaks").
 
 Return ONLY a JSON object with these keys:
 - "recommended_design": one of the evaluated design names, exactly as given
@@ -104,6 +110,7 @@ def build_messages(
     results: pd.DataFrame,
     preferred_design: str | None = None,
     context: Mapping[str, Any] | None = None,
+    sweep_summary: Sequence[Mapping[str, Any]] | None = None,
 ) -> list[dict[str, str]]:
     """Messages for the Recommend call: system prompt plus a JSON payload."""
     payload = {
@@ -115,6 +122,8 @@ def build_messages(
     }
     if context:
         payload["experiment_context"] = dict(context)
+    if sweep_summary:
+        payload["sweep_summary"] = [dict(row) for row in sweep_summary]
     return [
         {"role": "system", "content": RECOMMEND_SYSTEM_PROMPT},
         {"role": "user", "content": json.dumps(payload, indent=2)},
@@ -215,6 +224,7 @@ def recommend(
     log: Any = None,
     preferred_design: str | None = None,
     context: Mapping[str, Any] | None = None,
+    sweep_summary: Sequence[Mapping[str, Any]] | None = None,
 ) -> Recommendation:
     """Model-written recommendation, with a deterministic fallback.
 
@@ -227,11 +237,19 @@ def recommend(
         try:
             response = nexus.complete(
                 build_messages(
-                    spec, designs, failures, results, preferred_design, context
+                    spec,
+                    designs,
+                    failures,
+                    results,
+                    preferred_design,
+                    context,
+                    sweep_summary,
                 ),
                 log=log,
                 step="Recommend",
-                max_tokens=1500,
+                # Roomy cap: routed reasoning models can spend 1,000+ hidden
+                # tokens before the JSON (see nexus.DEFAULT_MAX_TOKENS).
+                max_tokens=4096,
                 response_format=JSON_RESPONSE_FORMAT,
             )
             parsed = parse_recommendation(extract_json(response.text), designs)

@@ -9,8 +9,13 @@ which is which.
 
 from __future__ import annotations
 
+import logging
+import multiprocessing
+import os
 import time
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 
 import numpy as np
 import pandas as pd
@@ -20,8 +25,57 @@ from experiment_flight_sim.engine import cell_metrics
 from experiment_flight_sim.failures import carryover, peeking, spillover, srm
 from experiment_flight_sim.intake import SIMULATION_DEFAULTS
 
+_LOG = logging.getLogger(__name__)
+
+
+def _available_cpus() -> int:
+    """CPUs this process may actually use (containers may expose fewer)."""
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
+# Rough peak memory of one spawned worker (it re-imports the thin app.py
+# launcher plus the simulation libraries, but not Streamlit). Used to size the
+# pool inside a memory-capped container: Streamlit Community Cloud gives an app
+# ~1 GB, so spawning one worker per CPU got the server OOM-killed mid-run.
+WORKER_MEMORY_MB = 220
+
+
+def _memory_headroom_mb() -> int | None:
+    """Free memory in this container's cgroup v2 budget, or None if unknown."""
+    try:
+        with open("/sys/fs/cgroup/memory.max") as handle:
+            limit = handle.read().strip()
+        with open("/sys/fs/cgroup/memory.current") as handle:
+            used = int(handle.read().strip())
+    except (OSError, ValueError):
+        return None
+    if limit == "max":
+        return None
+    try:
+        limit_bytes = int(limit)
+    except ValueError:
+        return None
+    return max(0, (limit_bytes - used) // (1024 * 1024))
+
+
+def _default_jobs(n_cells: int) -> int:
+    """Worker count capped by CPU count and, in a cgroup, by free memory."""
+    jobs = min(_available_cpus(), n_cells)
+    headroom = _memory_headroom_mb()
+    if headroom is not None:
+        jobs = min(jobs, max(1, headroom // WORKER_MEMORY_MB))
+    return max(1, jobs)
+
 DESIGNS: tuple[str, ...] = ("user_level", "switchback", "geo", "cuped")
 FAILURES: tuple[str, ...] = ("none", "spillover", "srm", "peeking", "novelty", "carryover")
+
+# Failures shown in the app's results grid. ``novelty`` is cut (no plug-in);
+# ``srm`` stays a module but leaves the grid: it breaks every design the same
+# way, so the app shows it as a guardrails note instead. The app runs these
+# only; ``run_simulation`` still accepts every name in FAILURES.
+GRID_FAILURES: tuple[str, ...] = ("none", "spillover", "peeking", "carryover")
 
 RESULT_COLUMNS: tuple[str, ...] = (
     "design",
@@ -228,11 +282,45 @@ def run_simulation(
     """
     _validate_inputs(spec, designs, failures, n_runs)
 
-    rows = [
-        _real_cell_row(design, failure, spec, n_runs, seed)
-        if is_simulated(design, failure)
-        else _cell_row(design, failure, spec, n_runs, seed, design_index, failure_index)
+    cells = [
+        (design_index, failure_index, design, failure)
         for design_index, design in enumerate(designs)
         for failure_index, failure in enumerate(failures)
     ]
+    jobs = [(di, fi, d, f, dict(spec), n_runs, seed) for di, fi, d, f in cells]
+
+    # Real cells are seeded independently (see _real_cell_row), so running them
+    # in parallel gives the same numbers as the sequential loop. Cells are
+    # GIL-bound (pandas), so use processes; "spawn" is safe with NumPy's
+    # Accelerate BLAS on macOS (fork segfaults after the parent uses linalg).
+    # Spawn workers re-import the app script as __mp_main__, which is why
+    # app.py guards its UI with ``if __name__ == "__main__": main()``. If the
+    # pool breaks anyway (a worker OOM-killed, say), log and fall back to
+    # sequential so callers get correct results, only slower. EFS_JOBS=1
+    # forces sequential. Below MIN_POOL_RUNS per cell (tests, small checks)
+    # process startup would cost more than it saves, so those run inline.
+    MIN_POOL_RUNS = 100
+    n_real_cells = sum(1 for _, _, d, f in cells if is_simulated(d, f))
+    n_jobs = int(os.environ.get("EFS_JOBS", "0")) or _default_jobs(n_real_cells or 1)
+    if n_jobs > 1 and n_real_cells > 1 and n_runs >= MIN_POOL_RUNS:
+        ctx = multiprocessing.get_context("spawn")
+        try:
+            with ProcessPoolExecutor(max_workers=n_jobs, mp_context=ctx) as pool:
+                rows = list(pool.map(_run_cell, jobs))
+        except BrokenProcessPool:
+            _LOG.warning(
+                "simulation worker pool broke; rerunning cells sequentially",
+                exc_info=True,
+            )
+            rows = [_run_cell(job) for job in jobs]
+    else:
+        rows = [_run_cell(job) for job in jobs]
     return pd.DataFrame(rows, columns=list(RESULT_COLUMNS))
+
+
+def _run_cell(args: tuple) -> dict[str, object]:
+    """Top-level so a process pool can pickle it."""
+    design_index, failure_index, design, failure, spec, n_runs, seed = args
+    if is_simulated(design, failure):
+        return _real_cell_row(design, failure, spec, n_runs, seed)
+    return _cell_row(design, failure, spec, n_runs, seed, design_index, failure_index)

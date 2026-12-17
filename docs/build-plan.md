@@ -28,7 +28,7 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 
 # spec keys: n_users, n_regions, days, baseline, true_effect, split,
 #            spillover_leak, srm_loss, peek_daily, novelty_mult,
-#            novelty_half_life, carryover
+#            novelty_half_life, carryover, block_days, metric_type
 # designs:   'user_level' | 'switchback' | 'geo' | 'cuped'
 # failures:  'none' | 'spillover' | 'srm' | 'peeking' | 'novelty' | 'carryover'
 
@@ -133,7 +133,7 @@ The red team agent is the top stretch feature because it puts Nexus model routin
 4. Valid attacks run against every design and are ranked by the damage they do.
 5. Fast models re-tune design parameters, such as the switchback window or cluster size, until a design survives.
 
-**Next steps slide (not built):** chat history, an experiments log of past tests, more hand-built failure modes such as novelty and carryover (the red team covers these attacks), and automatic predicted-vs-actual recalibration.
+**Next steps slide (not built):** chat history, an experiments log of past tests, more hand-built failure modes such as novelty decay (the red team covers these attacks), and automatic predicted-vs-actual recalibration.
 
 ## Handoff routine
 
@@ -175,9 +175,9 @@ The last 10 minutes of every shift go to a written handoff, plus a 10-minute tal
 
 **Milestones**
 
-- [ ] Mon: both MVP designs pass validation
-- [ ] Tue: one question runs end to end
-- [ ] Wed: MVP live at a public URL
+- [x] Mon: both MVP designs pass validation
+- [x] Tue: one question runs end to end
+- [x] Wed: MVP live at a public URL
 - [ ] Fri: 4 designs × 3 failure modes pass tests; red team runs end to end; benchmark and baseline results in
 - [ ] Sat noon: feature freeze
 

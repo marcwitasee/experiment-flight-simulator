@@ -41,7 +41,7 @@ def test_deterministic_for_a_seed():
 
 
 def test_spillover_pulls_user_level_toward_zero():
-    result = run_simulation(SPEC, ["user_level"], ["none", "spillover"])
+    result = run_simulation(SPEC, ["user_level"], ["none", "spillover"], n_runs=50)
     by_failure = result.set_index("failure")
     assert by_failure.loc["spillover", "mean_estimate"] < by_failure.loc["none", "mean_estimate"]
 
@@ -104,3 +104,17 @@ def test_baseline_is_per_day_from_intake_to_engine():
     # grand total matches baseline * days * n_users up to sampling noise.
     expected = 0.8 / 7.0 * 21 * 10_000
     assert data["base_rate"].sum() == pytest.approx(expected, rel=0.02)
+
+
+def test_default_jobs_capped_by_memory_headroom(monkeypatch):
+    """In a memory-capped container the pool never outgrows free memory."""
+    from experiment_flight_sim import simulation
+
+    monkeypatch.setattr(simulation, "_available_cpus", lambda: 32)
+    monkeypatch.setattr(simulation, "_memory_headroom_mb", lambda: 600)
+    assert simulation._default_jobs(8) == 600 // simulation.WORKER_MEMORY_MB
+    monkeypatch.setattr(simulation, "_memory_headroom_mb", lambda: 50)
+    assert simulation._default_jobs(8) == 1  # never zero workers
+    monkeypatch.setattr(simulation, "_memory_headroom_mb", lambda: None)
+    assert simulation._default_jobs(8) == 8  # no cgroup: CPU-bound only
+    assert simulation._default_jobs(2) == 2

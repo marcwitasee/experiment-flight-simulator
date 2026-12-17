@@ -1,0 +1,111 @@
+"""Offline tests for failure-intensity sweeps (sweeps.py)."""
+
+import pandas as pd
+
+from experiment_flight_sim import run_simulation
+from experiment_flight_sim.sweeps import (
+    FAILURE_SWEEPS,
+    SWEEP_COLUMNS,
+    break_even,
+    sweep_cells,
+    sweep_failure,
+    sweep_summary,
+)
+
+SPEC = {
+    "n_users": 5_000,
+    "n_regions": 20,
+    "days": 28,
+    "baseline": 0.8 / 7.0,
+    "true_effect": 0.03,
+    "split": 0.5,
+}
+
+
+def test_sweep_config_excludes_srm_and_novelty():
+    assert set(FAILURE_SWEEPS) == {"spillover", "peeking", "carryover"}
+    assert FAILURE_SWEEPS["spillover"] == (
+        "spillover_leak",
+        (0.05, 0.1, 0.2, 0.3, 0.5),
+    )
+    assert FAILURE_SWEEPS["peeking"] == ("peek_daily", (2, 4, 7, 14, 28))
+    assert FAILURE_SWEEPS["carryover"] == ("carryover", (0.25, 0.5, 0.75))
+
+
+def test_sweep_failure_returns_one_row_per_intensity():
+    table = sweep_failure(SPEC, "user_level", "spillover", n_runs=20)
+    assert list(table.columns) == list(SWEEP_COLUMNS)
+    assert table["intensity"].tolist() == [0.05, 0.1, 0.2, 0.3, 0.5]
+    assert set(table["param"]) == {"spillover_leak"}
+    assert table["breaks"].dtype == bool
+    # Spillover pulls the user-level estimate further off as the leak grows.
+    assert table["bias_pct"].abs().iloc[-1] > table["bias_pct"].abs().iloc[0]
+
+
+def test_sweep_default_intensity_matches_grid_cell():
+    n_runs = 20
+    table = sweep_failure(SPEC, "user_level", "spillover", n_runs=n_runs)
+    grid = run_simulation(SPEC, ["user_level"], ["spillover"], n_runs=n_runs, seed=42)
+    row = table[table["intensity"] == 0.3].iloc[0]
+    assert row["bias_pct"] == grid.loc[0, "bias_pct"]
+    assert row["false_positive_rate"] == grid.loc[0, "false_positive_rate"]
+
+
+def test_break_even_picks_smallest_broken_intensity():
+    table = pd.DataFrame(
+        {
+            "intensity": [0.05, 0.1, 0.2],
+            "breaks": [False, True, True],
+            "reasons": [[], ["bias"], ["bias", "coverage"]],
+        }
+    )
+    assert break_even(table) == {"threshold": 0.1, "reasons": ["bias"]}
+
+
+def test_break_even_none_when_never_breaks():
+    table = pd.DataFrame(
+        {"intensity": [2, 4], "breaks": [False, False], "reasons": [[], []]}
+    )
+    assert break_even(table) == {"threshold": None, "reasons": []}
+
+
+def test_break_even_ignores_an_isolated_broken_row():
+    # A single noisy row at the pass-rule boundary is not a break.
+    table = pd.DataFrame(
+        {
+            "intensity": [0.1, 0.2, 0.3],
+            "breaks": [True, False, False],
+            "reasons": [["coverage"], [], []],
+        }
+    )
+    assert break_even(table) == {"threshold": None, "reasons": []}
+    # Only the top point broken (no failure at the point below) is ignored too.
+    table = pd.DataFrame(
+        {
+            "intensity": [0.25, 0.5, 0.75],
+            "breaks": [False, False, True],
+            "reasons": [[], [], ["false positives"]],
+        }
+    )
+    assert break_even(table) == {"threshold": None, "reasons": []}
+
+
+def test_sweep_cells_skips_failures_without_an_intensity():
+    table = sweep_cells(
+        SPEC, ["user_level"], ["none", "spillover", "srm", "novelty"], n_runs=20
+    )
+    assert set(table["failure"]) == {"spillover"}
+    assert len(table) == 5
+
+
+def test_sweep_summary_is_json_safe():
+    table = sweep_failure(SPEC, "user_level", "spillover", n_runs=20)
+    summary = sweep_summary(table)
+    assert len(summary) == 1
+    row = summary[0]
+    assert row["design"] == "user_level"
+    assert row["failure"] == "spillover"
+    assert row["param"] == "spillover_leak"
+    assert len(row["intensities"]) == 5
+    assert "breaks_at" in row
+    assert isinstance(row["reasons"], list)

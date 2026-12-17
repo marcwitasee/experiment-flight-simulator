@@ -25,6 +25,12 @@ from experiment_flight_sim.routing import RoutingLog, extract_usage
 
 DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1"
 AUTO_MODEL = "auto"
+# Nexus Auto may route to reasoning models whose hidden reasoning tokens count
+# against max_tokens. deepseek-v4p1-flash used 1,009-1,024 reasoning tokens on
+# an intake turn, leaving 0-51 chars of answer at a 1,024 cap
+# (finish_reason="length"). Only generated tokens are billed, so a roomy cap
+# costs nothing on calls that finish early.
+DEFAULT_MAX_TOKENS = 4096
 
 
 @dataclass(frozen=True)
@@ -36,6 +42,8 @@ class NexusResponse:
     prompt_tokens: int | None
     completion_tokens: int | None
     total_tokens: int | None
+    # "stop" when the model finished; "length" when max_tokens cut it off.
+    finish_reason: str | None = None
 
 
 def find_api_key(secrets: Mapping[str, Any] | None = None) -> str | None:
@@ -90,7 +98,7 @@ class NexusClient:
         messages: list[dict[str, str]],
         *,
         temperature: float = 0.2,
-        max_tokens: int = 1024,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
         log: RoutingLog | None = None,
         step: str = "agent",
         response_format: dict[str, Any] | None = None,
@@ -111,12 +119,14 @@ class NexusClient:
             response = self._create(messages, temperature, max_tokens, response_format)
 
         prompt, completion, total = extract_usage(getattr(response, "usage", None))
+        choice = response.choices[0]
         return NexusResponse(
-            text=response.choices[0].message.content or "",
+            text=choice.message.content or "",
             model=response.model or self.model,
             prompt_tokens=prompt,
             completion_tokens=completion,
             total_tokens=total,
+            finish_reason=getattr(choice, "finish_reason", None),
         )
 
     def _create(

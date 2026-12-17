@@ -9,13 +9,35 @@ washout note instead.
 
 from __future__ import annotations
 
+import logging
+import multiprocessing
+import os
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+
 import numpy as np
 import pandas as pd
 
 from experiment_flight_sim.designs import switchback
 from experiment_flight_sim.engine import cell_metrics
 from experiment_flight_sim.failures import carryover
-from experiment_flight_sim.validation import MAX_ABS_BIAS_PCT
+from experiment_flight_sim.intake import SIMULATION_DEFAULTS
+from experiment_flight_sim.simulation import (
+    DESIGNS,
+    FAILURES,
+    REAL_DESIGNS,
+    REAL_FAILURES,
+    _default_jobs,
+    is_simulated,
+)
+from experiment_flight_sim.validation import (
+    COVERAGE_RANGE,
+    FPR_RANGE,
+    MAX_ABS_BIAS_PCT,
+)
+
+_LOG = logging.getLogger(__name__)
 
 BLOCK_OPTIONS = (1, 2, 3, 7)
 
@@ -23,6 +45,188 @@ WASHOUT_NOTE = (
     "Some carryover remains at every block length; consider a washout "
     "(drop the first day of each block)."
 )
+
+# Failure mode -> (spec key, intensities to sweep). SRM stays out of the grid
+# (guardrails note only) and novelty is cut, so neither is swept here.
+# Spillover 0-50% matches the spec; peek_daily is the number of looks, not
+# days; carryover is the share of the lift that lingers into the next day.
+FAILURE_SWEEPS: dict[str, tuple[str, tuple[float, ...]]] = {
+    "spillover": ("spillover_leak", (0.05, 0.1, 0.2, 0.3, 0.5)),
+    "peeking": ("peek_daily", (2, 4, 7, 14, 28)),
+    "carryover": ("carryover", (0.25, 0.5, 0.75)),
+}
+
+SWEEP_COLUMNS: tuple[str, ...] = (
+    "design",
+    "failure",
+    "param",
+    "intensity",
+    "bias_pct",
+    "false_positive_rate",
+    "power",
+    "ci_coverage",
+    "breaks",
+    "reasons",
+)
+
+
+def break_reasons(row: Mapping[str, object]) -> list[str]:
+    """Why a sweep row counts as broken: the validation pass rule."""
+    reasons: list[str] = []
+    if abs(float(row["bias_pct"])) >= MAX_ABS_BIAS_PCT:
+        reasons.append("bias")
+    if float(row["false_positive_rate"]) > FPR_RANGE[1]:
+        reasons.append("false positives")
+    if float(row["ci_coverage"]) < COVERAGE_RANGE[0]:
+        reasons.append("coverage")
+    return reasons
+
+
+def _sweep_row(args: tuple) -> dict[str, object]:
+    """Top-level so a process pool can pickle it."""
+    design, failure, spec, param, value, index, n_runs, seed = args
+    full_spec = {**SIMULATION_DEFAULTS, **spec, param: value}
+    di = DESIGNS.index(design)
+    fi = FAILURES.index(failure)
+    if value == SIMULATION_DEFAULTS.get(param):
+        # Same seed as the grid cell so the default-intensity row matches it.
+        rng = np.random.default_rng([seed, di, fi])
+    else:
+        rng = np.random.default_rng([seed, di, fi, index + 1])
+    metrics = cell_metrics(
+        REAL_DESIGNS[design], REAL_FAILURES[failure], full_spec, n_runs, rng
+    )
+    reasons = break_reasons(metrics)
+    return {
+        "design": design,
+        "failure": failure,
+        "param": param,
+        "intensity": float(value),
+        "bias_pct": round(metrics["bias_pct"], 2),
+        "false_positive_rate": round(metrics["false_positive_rate"], 4),
+        "power": round(metrics["power"], 4),
+        "ci_coverage": round(metrics["ci_coverage"], 4),
+        "breaks": bool(reasons),
+        "reasons": reasons,
+    }
+
+
+def _sweep_jobs(
+    spec: Mapping[str, object],
+    designs: Sequence[str],
+    failures: Sequence[str],
+    n_runs: int,
+    seed: int,
+) -> list[tuple]:
+    jobs: list[tuple] = []
+    for failure in failures:
+        if failure not in FAILURE_SWEEPS:
+            continue
+        param, values = FAILURE_SWEEPS[failure]
+        for design in designs:
+            if not is_simulated(design, failure):
+                continue
+            for index, value in enumerate(values):
+                jobs.append(
+                    (design, failure, dict(spec), param, value, index, n_runs, seed)
+                )
+    return jobs
+
+
+def sweep_failure(
+    spec: Mapping[str, object],
+    design: str,
+    failure: str,
+    values: Sequence[float] | None = None,
+    n_runs: int = 200,
+    seed: int = 42,
+) -> pd.DataFrame:
+    """One design x failure swept across its failure intensity."""
+    if failure not in FAILURE_SWEEPS:
+        raise ValueError(
+            f"failure mode {failure!r} has no sweep; expected {sorted(FAILURE_SWEEPS)}"
+        )
+    if not is_simulated(design, failure):
+        raise ValueError(f"cell ({design!r}, {failure!r}) has no real engine plug-in")
+    param, default_values = FAILURE_SWEEPS[failure]
+    chosen = tuple(default_values if values is None else values)
+    rows = [
+        _sweep_row((design, failure, dict(spec), param, value, index, n_runs, seed))
+        for index, value in enumerate(chosen)
+    ]
+    return pd.DataFrame(rows, columns=list(SWEEP_COLUMNS))
+
+
+def sweep_cells(
+    spec: Mapping[str, object],
+    designs: Sequence[str],
+    failures: Sequence[str],
+    n_runs: int = 200,
+    seed: int = 42,
+) -> pd.DataFrame:
+    """Every real design x failure pair in the grid, swept over intensities.
+
+    Uses the same memory-capped process pool as ``run_simulation``; falls back
+    to sequential if the pool breaks. ``none``/``srm``/``novelty`` have no
+    intensity and are skipped.
+    """
+    jobs = _sweep_jobs(spec, designs, failures, n_runs, seed)
+    if not jobs:
+        return pd.DataFrame(columns=list(SWEEP_COLUMNS))
+    min_pool_runs = 100
+    n_jobs = int(os.environ.get("EFS_JOBS", "0")) or _default_jobs(len(jobs))
+    if n_jobs > 1 and len(jobs) > 1 and n_runs >= min_pool_runs:
+        ctx = multiprocessing.get_context("spawn")
+        try:
+            with ProcessPoolExecutor(max_workers=n_jobs, mp_context=ctx) as pool:
+                rows = list(pool.map(_sweep_row, jobs))
+        except BrokenProcessPool:
+            _LOG.warning(
+                "sweep worker pool broke; rerunning cells sequentially",
+                exc_info=True,
+            )
+            rows = [_sweep_row(job) for job in jobs]
+    else:
+        rows = [_sweep_row(job) for job in jobs]
+    return pd.DataFrame(rows, columns=list(SWEEP_COLUMNS))
+
+
+def break_even(table: pd.DataFrame) -> dict[str, object]:
+    """Smallest intensity at which a design breaks and stays broken.
+
+    A single broken row surrounded by passing ones is Monte Carlo noise at the
+    pass-rule boundary, not a break: the design must fail at the top intensity
+    and at the intensity below it, and the threshold is the lowest intensity
+    from which every higher intensity also fails. Returns ``threshold=None``
+    when the design never breaks (or only the top point does).
+    """
+    rows = table.sort_values("intensity").to_dict("records")
+    broken_at = [bool(row["breaks"]) for row in rows]
+    if len(rows) < 2 or not all(broken_at[-2:]):
+        return {"threshold": None, "reasons": []}
+    start = len(rows) - 2
+    while start > 0 and broken_at[start - 1]:
+        start -= 1
+    row = rows[start]
+    return {"threshold": float(row["intensity"]), "reasons": list(row["reasons"])}
+
+
+def sweep_summary(table: pd.DataFrame) -> list[dict[str, object]]:
+    """Compact JSON-safe break-even summary for the Recommend step."""
+    summary: list[dict[str, object]] = []
+    for (failure, design), group in table.groupby(["failure", "design"], sort=False):
+        result = break_even(group)
+        summary.append(
+            {
+                "design": design,
+                "failure": failure,
+                "param": str(group["param"].iloc[0]),
+                "intensities": [float(v) for v in group["intensity"]],
+                "breaks_at": result["threshold"],
+                "reasons": result["reasons"],
+            }
+        )
+    return summary
 
 
 def sweep_block_days(

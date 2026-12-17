@@ -210,3 +210,24 @@ def test_fallback_reports_remaining_risks_for_chosen_design():
     assert rec.design == "switchback"
     assert rec.remaining_risks == ["spillover"]
     assert "Spillover" in rec.text
+
+
+def test_build_messages_includes_sweep_summary():
+    messages = build_messages(
+        SPEC,
+        ["user_level", "switchback"],
+        ["spillover"],
+        _results(),
+        sweep_summary=[
+            {
+                "design": "user_level",
+                "failure": "spillover",
+                "param": "spillover_leak",
+                "intensities": [0.1, 0.3],
+                "breaks_at": 0.1,
+                "reasons": ["bias"],
+            }
+        ],
+    )
+    payload = json.loads(messages[1]["content"])
+    assert payload["sweep_summary"][0]["breaks_at"] == 0.1
