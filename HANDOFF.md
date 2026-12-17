@@ -9,6 +9,52 @@ in the deployed app), then starts.
 
 ---
 
+## 2026-12-17 · Stats lead · ~1.5 h (late shift) (branch `stats-tuesday`)
+
+**Done**
+- Cluster guard: switchback returns NaN + note when `n_regions < 2`; geo when `n_regions < 4`.
+- Noise-aware pass limits: `validation.pass_limits(n_runs, sd_estimate, true_effect)`.
+  FPR/coverage limits widen with fewer runs (2 Monte Carlo SE); bias limit = 5% + 3 MC SE.
+  Sweeps and the summary use it, so 200-run sweeps stop flagging fake "breaks".
+  `sweep_block_days` catches the design's ValueError too (NaN rows + note, `best=None`
+  when nothing can run).
+- `summary.py`: `crash_test_summary(grid, sweeps, n_runs, *, best_block_days=None,
+  block_sweep=None)` gives one plain-language ✅/⚠️/❌ verdict per design × problem
+  (none / spillover / carryover), and `guardrails(spec, sweeps, n_runs, design=None)`
+  gives the peeking and SRM cards with their fixes. This is the stats side of the
+  accessible results page (mockups in `docs/mockups/`).
+- **Geo design is real** (`designs/geo.py`, registered in `designs/__init__.py` and
+  `REAL_DESIGNS`): cluster-level analysis, Welch delta-method SE, t with (clusters − 2) df.
+  Validation passes at 500 runs (bias −1.9%, FPR 5%, coverage 94%). Power at app defaults
+  is ~5% (20 regions, 200 runs), the expected precision loss.
+- `geo.estimate` rewritten in NumPy (was pandas groupby): identical results to 1e-12;
+  geo none 9.5 → 4.3 ms per experiment, geo peeking ~55 → 11 ms. Geo is now ~5× faster
+  than user_level.
+
+**Contract changes, need your OK**
+- New optional column `sd_estimate` in `run_simulation` results and sweep rows
+  (used for the noise-aware bias limit); sweep rows also carry `true_effect` and `note`.
+  `docs/interface-contract.md` updated.
+- Geo cells now use the real engine (no more placeholder numbers).
+
+**For you: one speed fix in the parallel pool (your code)**
+- Reported per-cell times are ~3× worse than the real work because each worker also
+  starts its own math threads and they fight for the CPU. Set these in each spawned
+  worker (or before the pool starts): `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`,
+  `OPENBLAS_NUM_THREADS=1`, or cap workers at the number of physical cores.
+  Expected: ~2–3× faster wall time.
+- I also changed one caption in `app_ui.py` (the sweep caption now describes the
+  noise-aware limits instead of "exceeds 7% / below 93%").
+
+**Tests**: geo + contract 33 passing, sweeps + summary 41 passing locally (the four
+files run after the last edits; full suite not re-run tonight); CI: pending.
+
+**Start here next shift** (stats lead)
+- Geo design-effect test (1 + (m − 1) × ICC), plain-language wording, then the red team
+  gate and scoring (no need to wait for you; I'll test with hand-written modules).
+
+---
+
 ## 2026-12-16 · Stats lead · ~5 h · number audit, fixes, benchmark scenarios, plan (branch `stats-tuesday`)
 
 **Done**

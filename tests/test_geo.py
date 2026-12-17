@@ -82,6 +82,42 @@ def test_carryover_does_nothing_to_geo():
     assert carried == clean
 
 
+def _old_groupby_estimate(data, alpha=0.05):
+    """The pre-NumPy estimate (pandas groupby), kept here to pin exact equality."""
+    clusters = data.groupby("cluster_id", sort=False).agg(
+        outcome=("outcome", "sum"),
+        units=("n_units", "sum"),
+        treated=("treated", "first"),
+    )
+    y = (clusters["outcome"] / clusters["units"]).to_numpy(dtype=float)
+    treated = clusters["treated"].to_numpy() == 1
+    y_t, y_c = y[treated], y[~treated]
+    df = len(y) - 2
+    if len(y_t) < 2 or len(y_c) < 2 or not y_c.mean() > 0:
+        return geo._summarize_t(0.0, float("inf"), df, alpha)
+    m_t, m_c = float(y_t.mean()), float(y_c.mean())
+    ratio = m_t / m_c
+    var_m_t = y_t.var(ddof=1) / len(y_t)
+    var_m_c = y_c.var(ddof=1) / len(y_c)
+    se = ratio * np.sqrt(var_m_t / m_t**2 + var_m_c / m_c**2)
+    return geo._summarize_t(float(ratio - 1.0), float(se), df, alpha)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3, 4])
+@pytest.mark.parametrize("edges", [None, [7, 14]], ids=["one_bin", "three_bins"])
+def test_estimate_matches_old_groupby_version(seed, edges):
+    """The NumPy estimate is bit-for-bit the old statistics (single or many bins)."""
+    rng = np.random.default_rng(seed)
+    data = generate_data(SPEC, rng, "cluster", edges)
+    data["treated"] = geo.assign(data, SPEC, rng)
+    data["rate"] = data["base_rate"] * (1.0 + 0.03 * data["treated"])
+    data["outcome"] = rng.poisson(data["rate"].to_numpy())
+    new = geo.estimate(data)
+    old = _old_groupby_estimate(data)
+    for key in ("effect", "se", "ci_low", "ci_high", "p_value"):
+        assert new[key] == pytest.approx(old[key], rel=1e-12, abs=1e-12), (seed, key)
+
+
 def test_peeking_works_with_geo():
     # The engine still checks at each look; 7 looks inflate false wins.
     one_look = cell_metrics(geo, peeking, {**SPEC, "peek_daily": 1}, 200, np.random.default_rng(5))

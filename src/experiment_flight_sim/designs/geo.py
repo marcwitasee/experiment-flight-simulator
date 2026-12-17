@@ -65,17 +65,35 @@ def _summarize_t(effect: float, se: float, df: int, alpha: float) -> dict:
 
 
 def estimate(data: pd.DataFrame, alpha: float = 0.05) -> dict:
-    """Keys: effect, se, ci_low, ci_high, p_value (effect is relative lift)."""
-    clusters = data.groupby("cluster_id", sort=False).agg(
-        outcome=("outcome", "sum"),
-        units=("n_units", "sum"),
-        treated=("treated", "first"),
+    """Keys: effect, se, ci_low, ci_high, p_value (effect is relative lift).
+
+    Plain NumPy — no groupby, whose fixed overhead dominated the cell at ~20
+    rows. Rows may be several per cluster (time bins); ``np.bincount`` sums
+    them per cluster. The statistics are unchanged: per-cluster outcome per
+    unit, Welch delta-method SE, t with n_clusters - 2 df.
+    """
+    if len(data) == 0:
+        return _summarize_t(0.0, float("inf"), -2, alpha)
+    cluster = data["cluster_id"].to_numpy()
+    n_clusters = int(cluster.max()) + 1
+    counts = np.bincount(cluster, minlength=n_clusters)
+    present = counts > 0
+    outcome = np.bincount(
+        cluster, weights=data["outcome"].to_numpy(dtype=float), minlength=n_clusters
     )
+    units = np.bincount(
+        cluster, weights=data["n_units"].to_numpy(dtype=float), minlength=n_clusters
+    )
+    # Assignment is constant within a cluster; read each cluster's arm from its
+    # first row (np.unique returns first-occurrence indices).
+    unique_ids, first_row = np.unique(cluster, return_index=True)
+    arm = np.zeros(n_clusters, dtype=bool)
+    arm[unique_ids] = data["treated"].to_numpy()[first_row] == 1
+
     # Mean outcome per unit in each cluster (relative lift is scale-free, so no
     # per-day division is needed — same convention as user_level).
-    y = (clusters["outcome"] / clusters["units"]).to_numpy(dtype=float)
-    treated = clusters["treated"].to_numpy() == 1
-    y_t, y_c = y[treated], y[~treated]
+    y = outcome[present] / units[present]
+    y_t, y_c = y[arm[present]], y[~arm[present]]
     df = len(y) - 2
     if len(y_t) < 2 or len(y_c) < 2 or not y_c.mean() > 0:
         return _summarize_t(0.0, float("inf"), df, alpha)
