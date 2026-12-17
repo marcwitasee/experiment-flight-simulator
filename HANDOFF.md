@@ -10,7 +10,7 @@ in the deployed app), then starts.
 ---
 ## 2026-12-17 · Eng lead · facts intake, Plan agent, new results page
 
-**Done** (merged to `main`, pushed at `789b1ff`; CI green; 163 passing locally, ruff clean)
+**Done** (merged to `main`; CI green; 223 passing locally after the red team merge, ruff clean)
 - **Intake redesigned** (merge `5de5253`). Facts-only interview:
   `interference`, `target_level`, `n_users`, `n_groups`, `group_label`,
   `group_size` replace `experiment_unit` and the `n_units` / `n_clusters` /
@@ -41,21 +41,34 @@ in the deployed app), then starts.
 - **Docs**: `docs/spec.md`, `README.md`, `docs/interface-contract.md` updated;
   ADR 0004 added. `docs/benchmark-scenarios.md` untouched (partner sign-off
   pending).
-- **Red team** (worktree `../efs-red-team`, branch `red-team`, based on
-  `5de5253`, uncommitted): core loop built (propose -> parallel write ->
-  gate/retry -> score/rank), Level 2 containment (AST allowlist + isolated
-  subprocess, 60 s timeout), button-triggered, 5 attacks, 100 runs. Live
-  testing in progress.
+- **Red team agent** (merged from `red-team`, commit `d10a741`): a strong
+  model proposes ways the recommended design could fail outside the simulated
+  failure modes; fast models write each as a plug-in in parallel; code gates
+  it (validation + must move results at default intensity), retries with the
+  error, scores it against every design and ranks by damage. Level 2
+  containment (AST allowlist + isolated subprocess, 60 s timeout). Button-
+  triggered on the results page, 5 attacks, 100 runs, no time budget. Plain-
+  language summary and Attack / What it tries / Result table; technical
+  details collapsed. Live: 49/50 attacks scored across 5 setups x 2 runs
+  (10/10 runs ok); S1 UI run 5/5, 78 s, 40k tokens.
+- **Deployed-app check** (`docs/deployed-check-2026-12-17.md`): app up, no
+  OOM/timeouts. S1 on Cloud recommends switchback 7-day blocks + washout,
+  matrix matches local; S2 user_level only; S5 "No runnable design" + geo
+  note. Cloud S1 ~185 s total (Plan 47 s, Simulate 31 s, Sweep 87 s, block
+  sweep 9 s, Recommend 8 s); S2 ~52 s.
+  **After every push to `main`, reboot the app from Manage app** — the hot
+  update reruns the thin `app.py` but keeps the old package modules loaded.
 
 **In progress**
-- Red team agent: finishing live harness (5 setups x 2 runs) and a UI pass;
-  then rebase onto `789b1ff`, review and merge. Not on `main` yet.
-- Deployed-app check on the new `main`: running; results in
-  `docs/deployed-check-2026-12-17.md`.
+- Nothing mid-flight. Open small fixes from the deployed check (not done, low
+  priority): Recommend says "your preferred" for the default design; easy
+  cases read alarming because Plan adds srm/peeking by default; the no-design
+  page has no next step and no routing log; Plan latency depends on the
+  served model (47 s vs 5.5 s).
 
-**Tests**: CI green on `789b1ff`; 163 passing locally. Golden S1 in the
-deployed app: the last recorded run (old code, `c92ef5b`) was PARTIAL (wrong
-design from 1-day blocks); re-run on the new deploy is in progress.
+**Tests**: CI green; 223 passing locally. Deployed app on the new `main`:
+golden S1 ✓ (switchback, 7-day blocks + washout), S2 ✓ (user_level only),
+S5 ✓ (no runnable design + geo note); S3 and S4 not yet run on Cloud.
 
 **Decisions made** (and why)
 - Plan is an LLM agent (Marc's call), with code validating feasibility only and
@@ -83,15 +96,17 @@ design from 1-day blocks); re-run on the new deploy is in progress.
   moves-results gate (both stats-lead territory).
 - Open for Marc: per-transaction baseline period (basket size $38 per
   transaction still defaults to "per week"); hard cap on `n_users` (nothing
-  stops a 1M-user run); cloud runtime of the sweeps (being measured).
+  stops a 1M-user run); whether to keep the live red team harness
+  (`scripts/live_redteam_harness.py` in the worktree) as evaluation evidence.
 - Real geo and CUPED (stats lead); geo turns on automatically once
   `is_simulated("geo", "none")` is True.
 
 **Start here next shift**
-- Read `docs/deployed-check-2026-12-17.md`; run golden S2-S5 in the deployed
-  app and record pass/fail.
-- Review and merge `red-team` once rebased and tested; move the red team
-  section when the results page is next reworked.
+- Reboot the app after any push, then run golden S3-S5 in the deployed app and
+  record pass/fail (`docs/golden-run-2026-12-16.md` has S1; the deployed check
+  has S1/S2/S5 on the new code).
+- Read `docs/deployed-check-2026-12-17.md`; the red team section on the results
+  page moves when the page is next reworked.
 - Stats lead: geo design; look at the four rule conflicts above.
 
 ---
