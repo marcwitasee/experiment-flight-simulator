@@ -104,6 +104,71 @@ def fake_nexus(monkeypatch):
     return _use_fake_nexus(monkeypatch, _FakeNexus())
 
 
+def _fake_redteam_report():
+    """A RedTeamReport with one valid and one rejected attack, no model calls."""
+    from experiment_flight_sim.redteam import AttackIdea, AttackResult, RedTeamReport
+
+    valid_idea = AttackIdea(
+        slug="courier_backlog",
+        title="Courier backlog",
+        mechanism="Backlogs slow couriers, so treated orders fall.",
+        intensity_key="backlog_days",
+        default_intensity=0.3,
+        brief="Scale down treated rate during the backlog.",
+    )
+    rejected_idea = AttackIdea(
+        slug="regional_outage",
+        title="Regional outage",
+        mechanism="A region's logging pipeline goes dark.",
+        intensity_key="outage",
+        default_intensity=0.2,
+        brief="Drop a region's rows.",
+    )
+    rows = [
+        {
+            "design": design,
+            "n_runs": 100,
+            "true_effect": 0.03,
+            "mean_estimate": 0.021,
+            "bias_pct": -30.0,
+            "false_positive_rate": 0.05,
+            "power": 0.4,
+            "ci_coverage": 0.7,
+            "runtime_s": 1.0,
+            "note": "",
+        }
+        for design in ("user_level", "switchback")
+    ]
+    return RedTeamReport(
+        status="ok",
+        recommended_design="switchback",
+        designs=["user_level", "switchback"],
+        ideas=[valid_idea, rejected_idea],
+        attacks=[
+            AttackResult(valid_idea, "valid", attempts=1, checks={"runs": True}, rows=rows),
+            AttackResult(
+                rejected_idea,
+                "rejected",
+                attempts=3,
+                error="moves_results: the attack does not change bias at its default intensity",
+            ),
+        ],
+        n_runs=100,
+    )
+
+
+def _fake_redteam_log():
+    from experiment_flight_sim import RoutingLog
+
+    log = RoutingLog()
+    usage = {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}
+    log.record("Red team: propose", "strong-model", 3.0, usage=usage)
+    log.record("Red team: write courier_backlog", "fast-a", 2.0, usage=usage)
+    log.record("Red team: write regional_outage", "fast-b", 1.0, usage=usage)
+    log.record("Red team: retry regional_outage", "fast-b", 1.2, usage=usage)
+    return log
+
+
 def _run_intake_to_results(at: AppTest) -> AppTest:
     """Drive the chat through extraction and submit the confirm card."""
     at.chat_input[0].set_value("Test a new checkout button on purchase rate.").run()
@@ -146,13 +211,15 @@ def test_confirm_moves_to_results_with_read_only_transcript(fake_nexus):
     assert len(at.chat_input) == 0  # transcript is read-only
     labels = [b.label for b in at.button]
     assert "Edit setup" in labels and "New experiment" in labels
+    assert "Run red team" in labels
     assert len(at.metric) == 4
     subheaders = [s.value for s in at.subheader]
-    # Main column order: Recommendation -> matrix -> See the math -> routing log.
+    # Main column order: Recommendation -> matrix -> See the math -> red team -> routing log.
     assert subheaders == [
         "Experiment intake",
         "Recommendation",
         "How each design holds up",
+        "Red team",
         "Routing log",
     ]
     assert len(at.success) == 1
@@ -209,6 +276,8 @@ def test_confirm_moves_to_results_with_read_only_transcript(fake_nexus):
     assert any("7.1%" in c.value for c in at.caption)
     steps = [step for step, _ in fake_nexus.calls]
     assert "Parse" in steps and "Plan" in steps and "Recommend" in steps
+    # The red team is button-triggered: no model call on page load.
+    assert not any(step.startswith("Red team") for step in steps)
     recommend_messages = [m for s, m in fake_nexus.calls if s == "Recommend"][0]
     assert "experiment_context" in recommend_messages[1]["content"]
     assert "sweep_summary" in recommend_messages[1]["content"]
@@ -364,6 +433,8 @@ def test_edit_setup_returns_to_intake_with_chat_intact(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     _run_intake_to_results(at)
+    at.session_state["redteam_report"] = _fake_redteam_report()
+    at.session_state["redteam_log"] = _fake_redteam_log()
     chat_before = list(at.session_state["chat"])
 
     edit = [b for b in at.button if b.label == "Edit setup"][0]
@@ -373,6 +444,8 @@ def test_edit_setup_returns_to_intake_with_chat_intact(fake_nexus):
     assert at.session_state["stage"] == "intake"
     assert len(at.chat_input) == 1
     assert at.session_state["chat"] == chat_before
+    assert "redteam_report" not in at.session_state
+    assert "redteam_log" not in at.session_state
     assert any(b.label == "Run simulation" for b in at.button)
 
 
@@ -380,6 +453,8 @@ def test_new_experiment_resets_chat_and_results(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     _run_intake_to_results(at)
+    at.session_state["redteam_report"] = _fake_redteam_report()
+    at.session_state["redteam_log"] = _fake_redteam_log()
 
     new = [b for b in at.button if b.label == "New experiment"][0]
     new.click().run()
@@ -391,6 +466,8 @@ def test_new_experiment_resets_chat_and_results(fake_nexus):
     assert at.session_state["intake"].extracted == {}
     assert "spec" not in at.session_state
     assert "recommendation" not in at.session_state
+    assert "redteam_report" not in at.session_state
+    assert "redteam_log" not in at.session_state
     assert "intake_context" not in at.session_state
 
 
@@ -494,6 +571,60 @@ def test_nan_results_render_couldnt_simulate(monkeypatch):
     matrix_html = "\n".join(m.value for m in at.markdown)
     assert "Couldn't simulate" in matrix_html
     assert "matrix-cell grey" in matrix_html
+
+
+def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+    calls_before = len(fake_nexus.calls)
+    at.session_state["redteam_report"] = _fake_redteam_report()
+    at.session_state["redteam_log"] = _fake_redteam_log()
+    at.run()
+
+    assert not at.exception
+    # Rendering a cached report never calls the model.
+    assert len(fake_nexus.calls) == calls_before
+    assert "Red team" in [s.value for s in at.subheader]
+    assert "Run red team" in [b.label for b in at.button]
+    # Lead sentence and plain-language overview table in the main view.
+    assert any(
+        "1 of 2 attacks broke the recommended design" in m.value for m in at.markdown
+    )
+    frames = list(at.dataframe)
+    overview = [df.value for df in frames if "Result" in df.value.columns]
+    assert len(overview) == 1
+    assert list(overview[0]["Attack"]) == ["Courier backlog", "Regional outage"]
+    assert overview[0]["Result"].iloc[0].startswith("Broke the design:")
+    assert "reads ~30% low" in overview[0]["Result"].iloc[0]
+    assert overview[0]["Result"].iloc[1] == "Attack didn't change anything"
+    main_text = " ".join(overview[0]["Result"]).lower()
+    for jargon in ("bias", "fpr", "coverage", "gate"):
+        assert jargon not in main_text
+    # Technical details (ranked table, raw metrics, rejected errors, timing) are
+    # tucked into a collapsed expander.
+    details = [e for e in at.expander if e.label == "Technical details"][0]
+    assert details.proto.expanded is False
+    ranked = [df.value for df in details.dataframe if "Damage" in df.value.columns]
+    assert len(ranked) == 1
+    assert ranked[0]["Survives"].iloc[0] == False  # noqa: E712 - pandas bool column
+    rejected = [df.value for df in details.dataframe if "Attempts" in df.value.columns]
+    assert len(rejected) == 1
+    assert "moves_results" in rejected[0]["Reason"].iloc[0]
+    timing = [df.value for df in details.dataframe if "Served model" in df.value.columns]
+    assert len(timing) == 1
+    assert set(timing[0]["Served model"]) == {"fast-a", "fast-b"}
+    assert timing[0]["Calls"].sum() == 3
+    captions = [c.value for c in details.caption]
+    assert any("Observational only" in c for c in captions)
+    assert any("placeholder score" in c for c in captions)
+    # The red team log is merged into the routing log panel.
+    agent_steps = [e for e in at.expander if e.label == "Agent steps"][0]
+    log_table = agent_steps.dataframe[0].value
+    steps = list(log_table["Step"])
+    assert "Red team: propose" in steps
+    assert "Red team: write courier_backlog" in steps
+    assert "Red team: retry regional_outage" in steps
 
 
 def test_break_text_noisy_point_matches_matrix_wording():
