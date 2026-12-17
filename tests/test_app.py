@@ -47,7 +47,14 @@ FULL_TURN = {
 
 RECOMMENDATION = {
     "recommended_design": "switchback",
-    "recommendation": "Run a switchback for 28 days.",
+    "title": "Take turns by region, switching every 7 days",
+    "why": "Splitting people 50/50 would show only about 70% of the real effect, "
+    "while taking turns keeps the answer close.",
+    "do": [
+        "fix the end date in advance and don't stop early",
+        "skip the first day after each switch",
+    ],
+    "check": "the split of regions is close to 50/50",
     "remaining_risks": [],
 }
 
@@ -201,61 +208,117 @@ def test_missing_key_shows_error_and_no_chat(monkeypatch):
     assert any("FIREWORKS_API_KEY" in e.value for e in at.error)
 
 
-def test_confirm_moves_to_results_with_read_only_transcript(fake_nexus):
+def test_confirm_moves_to_results_page(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     _run_intake_to_results(at)
 
     assert not at.exception
     assert at.session_state["stage"] == "results"
-    assert len(at.chat_input) == 0  # transcript is read-only
+    assert len(at.chat_input) == 0  # the transcript is no longer shown
     labels = [b.label for b in at.button]
     assert "Edit setup" in labels and "New experiment" in labels
     assert "Run red team" in labels
     assert len(at.metric) == 4
     subheaders = [s.value for s in at.subheader]
-    # Main column order: Recommendation -> matrix -> See the math -> red team -> routing log.
+    # Main column order: Our recommendation -> Red team (crash test and Show the
+    # math are collapsed expanders between them / below).
     assert subheaders == [
-        "Experiment intake",
-        "Recommendation",
-        "How each design holds up",
-        "Red team",
-        "Routing log",
+        "Our recommendation",
+        "Red team: we tried to break this recommendation",
     ]
-    assert len(at.success) == 1
-    # Rationale and sweep tables live inside the collapsed "See the math" expander.
-    math = [e for e in at.expander if e.label == "See the math"][0]
-    assert math.proto.expanded is False
-    assert any("Why these simulations" in m.value for m in math.markdown)
-    assert any("Failure intensity sweeps" in m.value for m in math.markdown)
-    assert len(math.dataframe) >= 1
-    # Sweep headings use plain labels, never raw spec keys.
-    math_markdown = "\n".join(m.value for m in math.markdown)
+    markdown_html = "\n".join(m.value for m in at.markdown)
+
+    # Compact question summary line and the 5-step bar.
+    assert "settings confirmed" in markdown_html
+    assert "Test a new checkout button on purchase rate." in markdown_html
+    for step in ("1 · Understand", "2 · Plan", "3 · Simulate", "4 · Recommend"):
+        assert step in markdown_html
+    assert "5 · Red team" in markdown_html
+    assert 'efs-step todo' in markdown_html  # red team not run yet
+
+    # Our recommendation card: structured, plain language (plain-language.md §6).
+    assert 'class="rec-card"' in markdown_html
+    assert "✅ Take turns by region, switching every 7 days" in markdown_html
+    assert "(switchback, " in markdown_html and "-day turns)" in markdown_html
+    assert "show only about 70% of the real effect" in markdown_html
+    # Catch-rate sentence from the crash test (10 runs/cell is underpowered here).
     assert (
-        "**Customers affect each other** — share of the lift leaking: "
-        "5%, 10%, 20%, 30%, 50%" in math_markdown
+        "catches a real effect of your size" in markdown_html
+        or "too small to reliably catch an effect of your size" in markdown_html
     )
+    assert "<b>Do:</b> fix the end date in advance" in markdown_html
     assert (
-        "**Effect lingers** — share of the effect lingering: 25%, 50%, 75%"
-        in math_markdown
+        "<b>Check before trusting results:</b> the split of regions is close to 50/50."
+        in markdown_html
     )
-    assert any("Carryover is approximated" in i.value for i in math.info)
-    # Design x failure matrix: plain labels and colour classes in the HTML.
-    matrix_html = "\n".join(m.value for m in at.markdown)
-    assert 'class="matrix-cell' in matrix_html
-    assert "Split customers 50/50" in matrix_html
-    assert "Alternate regions over time" in matrix_html
-    assert "No problems" in matrix_html
-    assert "Customers affect each other" in matrix_html
-    assert any(
-        f"matrix-cell {status}" in matrix_html for status in ("red", "amber", "green")
-    )
-    # srm is not in this plan: no SRM bar, and the guardrail note is shown instead.
-    assert "Affects every design" not in matrix_html
-    rendered = matrix_html + math_markdown + "\n".join(c.value for c in at.caption)
+    assert "Remaining risks" not in markdown_html
+    card = markdown_html[markdown_html.index('class="rec-card"') :]
+    card = card[: card.index("</div>") + 400]
+    for jargon in ("bias", "fpr", "coverage", "p-value", "user_level"):
+        assert jargon not in card.lower()
+
+    # Crash test (collapsed): break-even grid, guardrail cards, legend.
+    crash = [
+        e for e in at.expander
+        if e.label.startswith("Crash test — ✅/⚠️/❌ grid")
+    ][0]
+    assert crash.proto.expanded is False
+    crash_html = "\n".join(m.value for m in crash.markdown)
+    assert "How much can go wrong before each design breaks?" in crash_html
+    assert "10 pretend experiments per step" in " ".join(c.value for c in crash.caption)
+    assert 'class="crash-test"' in crash_html
+    assert "Split people" in crash_html and "standard A/B test" in crash_html
+    assert "Take turns by region" in crash_html
+    assert "If everything goes to plan" in crash_html
+    assert "People influence each other" in crash_html
+    assert "Effect lingers after switching" in crash_html
+    # No risk ratings in this fake intake turn -> the conservative default.
+    assert "likely LOW for you" in crash_html
+    # (red cells need a design that breaks; covered in test_results_view.py)
+    for status in ("green", "amber"):
+        assert f"crash-cell {status}" in crash_html
+    # Peeking and SRM are guardrail cards, not columns.
+    assert 'class="guardrail-card peeking"' in crash_html
+    assert 'class="guardrail-card srm"' in crash_html
+    assert "Checking results early — affects every design the same way" in crash_html
+    assert "Some people never get the change — affects every design the same way" in crash_html
+    assert "Sample ratio mismatch" in crash_html
+    assert "How to read each box" in crash_html
+    assert "Never breaks / Works" in crash_html
+    # No raw spec keys anywhere on the page.
+    rendered = markdown_html + "\n".join(c.value for c in at.caption)
     assert "spillover_leak" not in rendered
     assert "peek_daily" not in rendered
     assert "`carryover`" not in rendered
+
+    # Show the math (collapsed): rationale, raw results, sweeps, settings, log.
+    math = [
+        e for e in at.expander if e.label.startswith("Show the math")
+    ][0]
+    assert math.proto.expanded is False
+    math_markdown = "\n".join(m.value for m in math.markdown)
+    assert any("Why these simulations" in m.value for m in math.markdown)
+    assert "Raw results at the default strengths" in math_markdown
+    assert "Failure intensity sweeps" in math_markdown
+    assert "Routing log" in math_markdown
+    assert len(math.dataframe) >= 1
+    assert (
+        "**People influence each other** — share of the lift leaking: "
+        "5%, 10%, 20%, 30%, 50%" in math_markdown
+    )
+    assert (
+        "**Effect lingers after switching** — share of the effect lingering: "
+        "25%, 50%, 75%" in math_markdown
+    )
+    assert any("Carryover is approximated" in i.value for i in math.info)
+
+    # Pre-registration download is offered.
+    assert any("Download pre-registration" in b.label for b in at.button) or any(
+        "Download pre-registration" in str(el.proto.label)
+        for el in at.get("download_button")
+    )
+
     # The Plan step chose the designs, failures and sweeps (validated by code).
     plan_result = at.session_state["plan"]
     assert plan_result.source == "model"
@@ -265,7 +328,6 @@ def test_confirm_moves_to_results_with_read_only_transcript(fake_nexus):
     assert plan_result.sweeps == ["spillover", "carryover"]
     assert plan_result.preferred_design == "user_level"
     assert plan_result.rationale["designs"].startswith("Shared supply")
-    assert any("sample ratio mismatch" in i.value.lower() for i in at.info)
     # Intake metadata flows into the simulation spec and the Recommend call.
     assert at.session_state["spec"]["metric_type"] == "binary"
     assert at.session_state["spec"]["baseline"] == pytest.approx(
@@ -321,8 +383,8 @@ def test_block_sweep_skipped_without_switchback(monkeypatch):
     assert not at.exception
     assert at.session_state["plan"].designs == ["user_level"]
     assert at.session_state["plan"].failures == ["none"]
-    # Rationale exists, so "See the math" appears even with no sweep tables.
-    math = [e for e in at.expander if e.label == "See the math"]
+    # Rationale exists, so "Show the math" appears even with no sweep tables.
+    math = [e for e in at.expander if e.label.startswith("Show the math")]
     assert math
     assert not any("Failure intensity sweeps" in m.value for m in math[0].markdown)
     assert not any("Switchback block length" in m.value for m in math[0].markdown)
@@ -513,7 +575,7 @@ def test_everyone_with_one_group_shows_no_runnable_design(monkeypatch):
     assert any("Global-only rollouts" in w.value for w in at.warning)
 
 
-def test_plan_with_srm_hides_the_srm_guardrail_note(monkeypatch):
+def test_srm_is_a_guardrail_card_not_a_crash_test_column(monkeypatch):
     fake = _FakeNexus()
     fake.plan_text = json.dumps({
         **PLAN,
@@ -527,16 +589,16 @@ def test_plan_with_srm_hides_the_srm_guardrail_note(monkeypatch):
 
     assert not at.exception
     assert at.session_state["plan"].failures == ["none", "srm"]
-    assert not any("sample ratio mismatch" in i.value.lower() for i in at.info)
-    matrix_html = "\n".join(m.value for m in at.markdown)
-    # srm is not a matrix column; it is one red full-width bar under the matrix.
-    assert "Some users never get the change" not in matrix_html
-    assert 'class="srm-bar srm-bar-red"' in matrix_html
-    assert "Affects every design" in matrix_html
-    assert "too high here" in matrix_html
+    crash = [e for e in at.expander if e.label.startswith("Crash test")][0]
+    crash_html = "\n".join(m.value for m in crash.markdown)
+    # srm is not a grid column: it is a red guardrail card under the grid.
+    header = crash_html[crash_html.index("<thead>") : crash_html.index("</thead>")]
+    assert "Some people never get the change" not in header
+    assert 'class="guardrail-card srm"' in crash_html
+    assert "Some people never get the change — affects every design the same way" in crash_html
 
 
-def test_nan_results_render_couldnt_simulate(monkeypatch):
+def test_nan_results_render_cant_run(monkeypatch):
     import pandas as pd
 
     import experiment_flight_sim.app_ui as app_ui
@@ -553,6 +615,7 @@ def test_nan_results_render_couldnt_simulate(monkeypatch):
                 "false_positive_rate": float("nan"),
                 "power": float("nan"),
                 "ci_coverage": float("nan"),
+                "sd_estimate": float("nan"),
                 "runtime_s": 0.0,
                 "note": "could not simulate",
             }
@@ -568,9 +631,10 @@ def test_nan_results_render_couldnt_simulate(monkeypatch):
     _run_intake_to_results(at)
 
     assert not at.exception
-    matrix_html = "\n".join(m.value for m in at.markdown)
-    assert "Couldn't simulate" in matrix_html
-    assert "matrix-cell grey" in matrix_html
+    crash = [e for e in at.expander if e.label.startswith("Crash test")][0]
+    crash_html = "\n".join(m.value for m in crash.markdown)
+    assert "Can't run with your setup" in crash_html
+    assert "crash-cell red" in crash_html
 
 
 def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
@@ -585,24 +649,39 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     assert not at.exception
     # Rendering a cached report never calls the model.
     assert len(fake_nexus.calls) == calls_before
-    assert "Red team" in [s.value for s in at.subheader]
+    assert "Red team: we tried to break this recommendation" in [
+        s.value for s in at.subheader
+    ]
     assert "Run red team" in [b.label for b in at.button]
-    # Lead sentence and plain-language overview table in the main view.
-    assert any(
-        "1 of 2 attacks broke the recommended design" in m.value for m in at.markdown
+    markdown_html = "\n".join(m.value for m in at.markdown)
+    # Step 5 is now done.
+    assert "efs-step done" in markdown_html
+    # Headline and plain-language attack table.
+    assert (
+        "2 attacks invented · 1 passed our validity check · "
+        "1 broke the recommended design" in markdown_html
     )
-    frames = list(at.dataframe)
-    overview = [df.value for df in frames if "Result" in df.value.columns]
-    assert len(overview) == 1
-    assert list(overview[0]["Attack"]) == ["Courier backlog", "Regional outage"]
-    assert overview[0]["Result"].iloc[0].startswith("Broke the design:")
-    assert "reads ~30% low" in overview[0]["Result"].iloc[0]
-    assert overview[0]["Result"].iloc[1] == "Attack didn't change anything"
-    main_text = " ".join(overview[0]["Result"]).lower()
+    assert 'class="redteam-table"' in markdown_html
+    assert "Courier backlog" in markdown_html
+    assert "shows ~70% of the real effect" in markdown_html
+    assert "no fix suggested yet" in markdown_html
+    # Rejected attack is greyed out with a plain reason.
+    assert 'class="attack-rejected"' in markdown_html
+    assert "“Regional outage”" in markdown_html
+    assert "rejected: didn't change the result" in markdown_html
+    table_html = markdown_html[markdown_html.index('class="redteam-table"') :]
+    table_html = table_html[: table_html.index("</table>")]
     for jargon in ("bias", "fpr", "coverage", "gate"):
-        assert jargon not in main_text
-    # Technical details (ranked table, raw metrics, rejected errors, timing) are
-    # tucked into a collapsed expander.
+        assert jargon not in table_html.lower()
+    # Nexus timing side box from the routing log.
+    assert "How the AI did this (Fireworks Nexus routing)" in markdown_html
+    assert "Invent attacks · strong model" in markdown_html
+    assert "3.0 s" in markdown_html
+    assert "Write 2 simulations · fast models, in parallel" in markdown_html
+    assert "4.2 s" in markdown_html
+    assert "7.2 s" in markdown_html
+    # Technical details (ranked table, raw metrics, rejected errors, timing by
+    # served model) stay tucked into a collapsed expander.
     details = [e for e in at.expander if e.label == "Technical details"][0]
     assert details.proto.expanded is False
     ranked = [df.value for df in details.dataframe if "Damage" in df.value.columns]
@@ -618,16 +697,17 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     captions = [c.value for c in details.caption]
     assert any("Observational only" in c for c in captions)
     assert any("placeholder score" in c for c in captions)
-    # The red team log is merged into the routing log panel.
-    agent_steps = [e for e in at.expander if e.label == "Agent steps"][0]
-    log_table = agent_steps.dataframe[0].value
-    steps = list(log_table["Step"])
+    # The red team log is merged into the routing log inside "Show the math".
+    math = [e for e in at.expander if e.label.startswith("Show the math")][0]
+    log_tables = [df.value for df in math.dataframe if "Step" in df.value.columns]
+    assert len(log_tables) == 1
+    steps = list(log_tables[0]["Step"])
     assert "Red team: propose" in steps
     assert "Red team: write courier_backlog" in steps
     assert "Red team: retry regional_outage" in steps
 
 
-def test_break_text_noisy_point_matches_matrix_wording():
+def test_break_text_noisy_point_wording():
     from experiment_flight_sim.app_ui import _break_text
 
     assert (
@@ -659,7 +739,7 @@ def test_peeking_sweep_heading_uses_plain_words(monkeypatch):
     _run_intake_to_results(at)
 
     assert not at.exception
-    math = [e for e in at.expander if e.label == "See the math"][0]
+    math = [e for e in at.expander if e.label.startswith("Show the math")][0]
     math_markdown = "\n".join(m.value for m in math.markdown)
     assert (
         "**Checking results early** — number of looks over the test: 2, 4, 7, 14, 28"

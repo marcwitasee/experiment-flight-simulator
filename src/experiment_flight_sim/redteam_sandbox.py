@@ -30,13 +30,17 @@ import builtins
 import math
 import multiprocessing
 import os
-import resource
 import shutil
 import sys
 import tempfile
 import time
 import types
 from collections.abc import Mapping, Sequence
+
+try:  # POSIX only; Windows has no ``resource`` module (limits are skipped there)
+    import resource
+except ImportError:  # pragma: no cover - exercised on Windows
+    resource = None  # type: ignore[assignment]
 
 import numpy as np
 
@@ -390,6 +394,7 @@ def _run_module_work(
     attack_seed: int,
 ) -> dict:
     """Load the module, run the validation gate, then score it per design."""
+    check_start = time.perf_counter()
     try:
         module = load_module(source, name)
     except SandboxViolation as exc:
@@ -442,6 +447,8 @@ def _run_module_work(
             ),
         }
 
+    check_seconds = round(time.perf_counter() - check_start, 3)
+    score_start = time.perf_counter()
     full_spec = {**SIMULATION_DEFAULTS, **spec}
     rows: list[dict[str, object]] = []
     for design in real:
@@ -475,11 +482,21 @@ def _run_module_work(
             }
         row["runtime_s"] = round(time.perf_counter() - start, 2)
         rows.append(row)
-    return {"status": "ok", "checks": checks, "rows": rows}
+    return {
+        "status": "ok",
+        "checks": checks,
+        "rows": rows,
+        "timings": {
+            "check": check_seconds,
+            "score": round(time.perf_counter() - score_start, 3),
+        },
+    }
 
 
 def _apply_limits(timeout_s: float, memory_mb: int) -> None:
     """Best-effort CPU and address-space limits for the child process."""
+    if resource is None:
+        return
     try:
         cpu = int(timeout_s) + 5
         resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))

@@ -998,7 +998,6 @@ def to_simulation_spec(values: Mapping[str, Any]) -> dict[str, Any]:
 # Plain code picks candidate designs from the intake facts. The intake model
 # never recommends a design; this step is logged as a local "Plan" step.
 
-GEO_GATED_NOTE = "A geo/cluster design also fits this setup; it isn't simulated yet."
 SOCIAL_NOTE = (
     "Friend-network spillover is only approximated: the spillover model leaks "
     "within regions."
@@ -1076,12 +1075,8 @@ def plan_designs(values: Mapping[str, Any]) -> Plan:
         notes.append(SOCIAL_NOTE)
 
     def add_geo(designs: list[str], fits: bool) -> None:
-        if not fits:
-            return
-        if geo_available:
+        if fits and geo_available:
             designs.append("geo")
-        elif GEO_GATED_NOTE not in notes:
-            notes.append(GEO_GATED_NOTE)
 
     if target == "everyone":
         if not has_groups:
