@@ -162,6 +162,16 @@ def test_confirm_moves_to_results_with_read_only_transcript(fake_nexus):
     assert any("Why these simulations" in m.value for m in math.markdown)
     assert any("Failure intensity sweeps" in m.value for m in math.markdown)
     assert len(math.dataframe) >= 1
+    # Sweep headings use plain labels, never raw spec keys.
+    math_markdown = "\n".join(m.value for m in math.markdown)
+    assert (
+        "**Customers affect each other** — share of the lift leaking: "
+        "5%, 10%, 20%, 30%, 50%" in math_markdown
+    )
+    assert (
+        "**Effect lingers** — share of the effect lingering: 25%, 50%, 75%"
+        in math_markdown
+    )
     assert any("Carryover is approximated" in i.value for i in math.info)
     # Design x failure matrix: plain labels and colour classes in the HTML.
     matrix_html = "\n".join(m.value for m in at.markdown)
@@ -175,6 +185,10 @@ def test_confirm_moves_to_results_with_read_only_transcript(fake_nexus):
     )
     # srm is not in this plan: no SRM bar, and the guardrail note is shown instead.
     assert "Affects every design" not in matrix_html
+    rendered = matrix_html + math_markdown + "\n".join(c.value for c in at.caption)
+    assert "spillover_leak" not in rendered
+    assert "peek_daily" not in rendered
+    assert "`carryover`" not in rendered
     # The Plan step chose the designs, failures and sweeps (validated by code).
     plan_result = at.session_state["plan"]
     assert plan_result.source == "model"
@@ -499,3 +513,25 @@ def test_break_text_noisy_point_matches_matrix_wording():
         )
         == "breaks at 20% (bias)"
     )
+
+
+def test_peeking_sweep_heading_uses_plain_words(monkeypatch):
+    fake = _FakeNexus()
+    fake.plan_text = json.dumps({
+        **PLAN,
+        "designs": ["user_level"],
+        "failures": ["none", "peeking"],
+    })
+    _use_fake_nexus(monkeypatch, fake)
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+
+    assert not at.exception
+    math = [e for e in at.expander if e.label == "See the math"][0]
+    math_markdown = "\n".join(m.value for m in math.markdown)
+    assert (
+        "**Checking results early** — number of looks over the test: 2, 4, 7, 14, 28"
+        in math_markdown
+    )
+    assert "peek_daily" not in math_markdown

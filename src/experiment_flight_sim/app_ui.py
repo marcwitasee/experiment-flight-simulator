@@ -31,6 +31,7 @@ from experiment_flight_sim.intake import (
 )
 from experiment_flight_sim.matrix import (
     build_matrix,
+    failure_label,
     render_matrix_html,
     render_srm_bar,
     srm_bar_text,
@@ -66,6 +67,12 @@ TARGET_LEVEL_LABELS = {
     "location": "Each store or region",
     "everyone": "Everyone at once",
 }
+# Plain descriptions for the sweep headings in "See the math" (no raw keys).
+SWEEP_PARAM_LABELS = {
+    "spillover_leak": "share of the lift leaking",
+    "peek_daily": "number of looks over the test",
+    "carryover": "share of the effect lingering",
+}
 
 INTRO = (
     "Hi! Tell me about the experiment you're thinking of running — what change "
@@ -82,8 +89,21 @@ def _run(spec: dict, designs: tuple[str, ...], failures: tuple[str, ...],
 
 @st.cache_data(show_spinner=False)
 def _run_sweeps(spec: dict, designs: tuple[str, ...], failures: tuple[str, ...],
-                n_runs: int, seed: int) -> pd.DataFrame:
-    return sweep_cells(spec, list(designs), list(failures), n_runs=n_runs, seed=seed)
+                n_runs: int, seed: int, grid_results: pd.DataFrame) -> pd.DataFrame:
+    return sweep_cells(
+        spec,
+        list(designs),
+        list(failures),
+        n_runs=n_runs,
+        seed=seed,
+        grid_results=grid_results,
+    )
+
+
+@st.cache_data(show_spinner=False)
+def _run_block_sweep(spec: dict, n_runs: int, seed: int,
+                     grid_results: pd.DataFrame) -> tuple[pd.DataFrame, int | None, str | None]:
+    return sweep_block_days(spec, n_runs=n_runs, seed=seed, grid_results=grid_results)
 
 
 def _intensity_label(failure: str, value: float) -> str:
@@ -408,7 +428,12 @@ def main() -> None:
             if plan_result.sweeps:
                 with run_log.step("Sweep", model="local Python"):
                     sweeps = _run_sweeps(
-                        spec, designs, tuple(plan_result.sweeps), DEFAULT_RUNS, DEFAULT_SEED
+                        spec,
+                        designs,
+                        tuple(plan_result.sweeps),
+                        DEFAULT_RUNS,
+                        DEFAULT_SEED,
+                        results,
                     )
             else:
                 sweeps = pd.DataFrame()
@@ -417,8 +442,8 @@ def main() -> None:
             block_note = None
             if "switchback" in designs:
                 with run_log.step("Block sweep", model="local Python"):
-                    block_table, best_block, block_note = sweep_block_days(
-                        spec, n_runs=DEFAULT_RUNS, seed=DEFAULT_SEED
+                    block_table, best_block, block_note = _run_block_sweep(
+                        spec, DEFAULT_RUNS, DEFAULT_SEED, results
                     )
 
         block_sweep_context = (
@@ -559,12 +584,13 @@ def main() -> None:
                         group = sweeps[sweeps["failure"] == failure]
                         if group.empty:
                             continue
-                        labels = ", ".join(
-                            _intensity_label(failure, float(v)) for v in values
-                        )
+                        if failure == "peeking":
+                            values_text = ", ".join(str(int(v)) for v in values)
+                        else:
+                            values_text = ", ".join(f"{float(v) * 100:g}%" for v in values)
+                        param_label = SWEEP_PARAM_LABELS.get(param, param)
                         st.markdown(
-                            f"**{FAILURE_LABELS.get(failure, failure)}** — "
-                            f"`{param}`: {labels}"
+                            f"**{failure_label(failure)}** — {param_label}: {values_text}"
                         )
                         for design in designs:
                             part = group[group["design"] == design]
