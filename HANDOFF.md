@@ -8,7 +8,7 @@ The next person reads this note, runs the end-to-end check (golden question 1
 in the deployed app), then starts.
 
 ---
-## 2026-12-16 · Stats lead · ~5 h · number audit, fixes, benchmark scenarios (branch `stats-tuesday`)
+## 2026-12-16 · Stats lead · ~5 h · number audit, fixes, benchmark scenarios, plan (branch `stats-tuesday`)
 
 **Done**
 - Audited the engine's numbers: `scripts/audit_numbers.py`, full report in
@@ -47,6 +47,14 @@ in the deployed app), then starts.
   it compares endpoints (1-day most biased, 7-day least, < 10pp) because at
   150 runs the 2d/3d pair is within Monte Carlo noise; the 500-run audit
   enforces the full trend and passes.
+- Ran golden S2 in the deployed app and graded it: right design (user_level)
+  for the wrong reasons. It picked it because switchback showed garbage with
+  1 cluster (+111% bias), called spillover the main risk (expected: none), and
+  never quoted power (84%). Fixes are in the plan.
+- Plan through Sunday, split by person: `docs/todo-eng-lead.md` (yours).
+- Accessible results page: mockups in `docs/mockups/`, wording and ✅/⚠️/❌
+  rules in `docs/plain-language.md`.
+- Red team one-page spec: `docs/red-team-spec.md`.
 
 **In progress**
 - Nothing mid-flight.
@@ -63,6 +71,15 @@ the previous commit). Pre-existing, not from today's fixes.
 - Intake also captures `shared_resource` and `cluster_type` (rule I3); like the
   other intake fields, they're agent-only (Intake → Plan → Recommend), not
   contract keys.
+- Results must be readable by non-experts (even I got lost in the heatmap):
+  answer first, plain-language ✅/⚠️/❌ grid, technical tables under
+  "Show the math".
+- Main crash-test view = break-even ("how much can go wrong before each design
+  breaks?") instead of results at assumed strengths. The 30% leak / 7 looks /
+  0.5 carryover defaults were illustrative, not data-based.
+- Peeking and SRM leave the grid and become guardrail cards with their fixes:
+  they affect every design the same way, so they don't help choose one.
+- Every ⚠️ must show its fix (e.g. "switch every 7 days, skip day 1 → ✅").
 
 **Questions for you / blocked on**
 - OK with the new `note` column in `run_simulation` results? The UI should show
@@ -70,10 +87,21 @@ the previous commit). Pre-existing, not from today's fixes.
 - App-test timeout: fewer runs (`EFS_APP_RUNS`), a higher AppTest timeout, or
   drop `srm`/`novelty` from the app grid? I'd drop SRM (we agreed it's a
   guardrails note, not a grid cell).
+- OK with the red team handshake in `docs/red-team-spec.md`?
+  `gate(module_source)` → ok/error and `score(module, spec, designs)` → damage
+  rows (both mine). If we agree tonight, we both build Friday in parallel.
+- Does the plan in `docs/todo-eng-lead.md` fit your hours? Push back on
+  anything that doesn't; the results-page redesign is the biggest new item.
+
+**Start here next shift** (eng lead)
+- Merge `stats-tuesday`, then the Streamlit resource fixes, then paste the
+  prompt rules. Full order in `docs/todo-eng-lead.md`.
 
 **Start here next shift** (stats lead)
-- Thu: geo/cluster design with small-sample correction + design-effect test
-  (1 + (m − 1) × ICC). Enables the SaaS seats demo (cluster = account).
+- Two quick engine fixes (switchback/geo need ≥ 2 clusters; sweep limits scale
+  with the number of runs), break-even summary, then geo/cluster design with
+  small-sample correction + design-effect test (1 + (m − 1) × ICC).
+
 
 ---
 
