@@ -198,31 +198,79 @@ def break_even(table: pd.DataFrame) -> dict[str, object]:
     pass-rule boundary, not a break: the design must fail at the top intensity
     and at the intensity below it, and the threshold is the lowest intensity
     from which every higher intensity also fails. Returns ``threshold=None``
-    when the design never breaks (or only the top point does).
+    when the design never breaks (or only the top point does); in the noisy
+    case ``noisy_at`` names the first (and only) failing intensity, and is
+    ``None`` when nothing broke at all.
     """
     rows = table.sort_values("intensity").to_dict("records")
     broken_at = [bool(row["breaks"]) for row in rows]
     if len(rows) < 2 or not all(broken_at[-2:]):
-        return {"threshold": None, "reasons": []}
+        noisy_at = (
+            float(rows[broken_at.index(True)]["intensity"]) if any(broken_at) else None
+        )
+        return {"threshold": None, "reasons": [], "noisy_at": noisy_at}
     start = len(rows) - 2
     while start > 0 and broken_at[start - 1]:
         start -= 1
     row = rows[start]
-    return {"threshold": float(row["intensity"]), "reasons": list(row["reasons"])}
+    return {
+        "threshold": float(row["intensity"]),
+        "reasons": list(row["reasons"]),
+        "noisy_at": None,
+    }
+
+
+_PARAM_DESCRIPTIONS: dict[str, str] = {
+    "spillover_leak": "share of the lift leaking to control units",
+    "peek_daily": "number of looks over the whole test (not per day)",
+    "carryover": "share of the lift lingering into the next day",
+}
+_PARAM_LABELS = {
+    "spillover_leak": lambda v: f"{float(v) * 100:g}% leak",
+    "peek_daily": lambda v: f"{int(v)} looks",
+    "carryover": lambda v: f"{float(v) * 100:g}% carryover",
+}
+
+
+def _intensity_label(param: str, value: float) -> str:
+    label = _PARAM_LABELS.get(param)
+    return label(value) if label else f"{value:g}"
 
 
 def sweep_summary(table: pd.DataFrame) -> list[dict[str, object]]:
-    """Compact JSON-safe break-even summary for the Recommend step."""
+    """Compact JSON-safe break-even summary for the Recommend step.
+
+    Intensities carry human labels and a plain description so the model does
+    not misread a knob name (e.g. peek_daily is looks over the whole test, not
+    looks per day).
+    """
     summary: list[dict[str, object]] = []
     for (failure, design), group in table.groupby(["failure", "design"], sort=False):
         result = break_even(group)
+        param = str(group["param"].iloc[0])
+        values = [float(v) for v in group["intensity"]]
+        threshold = result["threshold"]
+        noisy_at = result.get("noisy_at")
         summary.append(
             {
                 "design": design,
                 "failure": failure,
-                "param": str(group["param"].iloc[0]),
-                "intensities": [float(v) for v in group["intensity"]],
-                "breaks_at": result["threshold"],
+                "param": param,
+                "param_description": _PARAM_DESCRIPTIONS.get(param, param),
+                "intensities": values,
+                "intensity_labels": [_intensity_label(param, v) for v in values],
+                "breaks_at": threshold,
+                "breaks_at_label": (
+                    _intensity_label(param, float(threshold))
+                    if threshold is not None
+                    else None
+                ),
+                "noisy_at": noisy_at,
+                "noisy_at_label": (
+                    _intensity_label(param, float(noisy_at))
+                    if noisy_at is not None
+                    else None
+                ),
                 "reasons": result["reasons"],
             }
         )
@@ -234,16 +282,24 @@ def sweep_block_days(
     block_options: tuple[int, ...] = BLOCK_OPTIONS,
     n_runs: int = 200,
     seed: int = 42,
-) -> tuple[pd.DataFrame, int, str | None]:
+) -> tuple[pd.DataFrame, int | None, str | None]:
     """Switchback x carryover for each block length.
 
+    Only block lengths that fit the test are simulated (days >= 2 x block).
     Returns one row per block length (block_days, bias_pct, power, ci_coverage,
     false_positive_rate), the recommended block length — the shortest unbiased
     one, or the least-biased one when every option is biased — and ``None`` or
     a washout note for that fallback case.
     """
+    days = int(spec.get("days") or 28)
+    feasible = tuple(b for b in block_options if days >= 2 * b)
+    if not feasible:
+        empty = pd.DataFrame(
+            columns=["block_days", "bias_pct", "power", "ci_coverage", "false_positive_rate"]
+        )
+        return empty, None, "switchback needs at least 2 days"
     rows = []
-    for block in block_options:
+    for block in feasible:
         rng = np.random.default_rng([seed, block])
         m = cell_metrics(switchback, carryover, {**spec, "block_days": block}, n_runs, rng)
         rows.append(

@@ -91,10 +91,10 @@ def test_baseline_is_per_day_from_intake_to_engine():
         "baseline": 0.8,
         "baseline_period": "week",
         "duration_days": 21,
-        "n_units": 10_000,
+        "n_users": 10_000,
         "minimum_effect_pct": 3.0,
         "metric_type": "count",
-        "experiment_unit": "user",
+        "target_level": "user",
     }
     spec = to_simulation_spec(values)
     assert spec["baseline"] == pytest.approx(0.8 / 7.0)  # per unit per day
