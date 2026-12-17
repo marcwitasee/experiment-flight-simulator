@@ -176,9 +176,11 @@ def main() -> None:
                     if result["ready"]:
                         reply += f" One more thing: {fallback_question(intake.pending()[0])}"
             except ValueError:
+                # Usually the model's reply came back empty or cut off, not a
+                # problem with the user's wording, so don't ask them to rephrase.
                 reply = (
-                    "I couldn't turn that into settings — could you rephrase, with "
-                    "the numbers spelled out?"
+                    "Sorry — I didn't get a usable answer from the model that time. "
+                    "Please send your last message again."
                 )
             except Exception as exc:  # noqa: BLE001 - show the user, don't crash the app
                 reply = f"The model call failed ({exc}). Try again."

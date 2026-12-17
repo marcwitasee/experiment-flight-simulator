@@ -68,7 +68,13 @@ engine's count-only caveat.
   a linear one would show 5.6% from 8×21/30, close, so also check the
   caption explicitly names binary conversion).
 - experiment_unit region → designs geo (preferred) + switchback; n_regions
-  24, days 21, true effect 0.01.
+  24, n_units 30,000, days 21.
+- **Ambiguity check:** "1 percentage point" on an 8% baseline is a 12.5%
+  *relative* lift, and `minimum_effect_pct` is relative. Correct: 12.5 (true
+  effect 0.125). Wrong: 1 (a 1% relative lift, ~0.08 points). Check which
+  number the confirm card shows. Models have produced both.
+- Also check n_units: one model run extracted 24 (the region count) instead
+  of 30,000.
 - Caption notes the engine models count metrics; binary is approximate.
 - geo cells are placeholder numbers (no plug-in yet) — instant, not marked in
   the UI yet (known gap). switchback cells are real: none ≈ 0% bias,
