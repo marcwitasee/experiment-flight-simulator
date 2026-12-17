@@ -30,6 +30,24 @@ in the deployed app), then starts.
 - `geo.estimate` rewritten in NumPy (was pandas groupby): identical results to 1e-12;
   geo none 9.5 → 4.3 ms per experiment, geo peeking ~55 → 11 ms. Geo is now ~5× faster
   than user_level.
+- Merged `main` into `stats-tuesday` (Thu 1 PM) to clear PR #6's conflicts.
+  sweeps.py: kept all your changes (grid-row reuse, skip_keys, pooled block
+  sweep, noisy_at labels) and plugged my noise-aware break rule (pass_limits +
+  sd_estimate) and the ValueError -> note handling into them, including the
+  pooled `_block_row` worker.
+- app_ui.py: took your new page as-is and re-applied my sweep caption. One fix:
+  the block-length table now selects its 5 display columns before renaming
+  (sweep_block_days returns 8 columns now, which crashed the rename).
+- Geo is now real, so I updated 9 of your test assertions that expected geo to
+  be gated out (test_plan.py x2, test_intake.py x6, test_app.py x1). Only the
+  geo expectations changed; no source files. Plan now offers geo wherever there
+  are clusters (shared accounts, shared supply, schools, locations), not for
+  friend groups. Please check you agree.
+- Geo refuses with fewer than 4 regions (returns a note), so small-cluster
+  cases that Plan offers geo for will show that note instead of numbers.
+- `GEO_GATED_NOTE` in intake.py is now unused; delete it whenever you like.
+- FYI: redteam_sandbox.py imports `resource`, which doesn't exist on Windows,
+  so the red-team tests can't run on my machine (fine on Linux/CI).
 
 **Contract changes, need your OK**
 - New optional column `sd_estimate` in `run_simulation` results and sweep rows
@@ -43,15 +61,117 @@ in the deployed app), then starts.
   worker (or before the pool starts): `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`,
   `OPENBLAS_NUM_THREADS=1`, or cap workers at the number of physical cores.
   Expected: ~2–3× faster wall time.
-- I also changed one caption in `app_ui.py` (the sweep caption now describes the
-  noise-aware limits instead of "exceeds 7% / below 93%").
 
-**Tests**: geo + contract 33 passing, sweeps + summary 41 passing locally (the four
-files run after the last edits; full suite not re-run tonight); CI: pending.
+
+**Tests**: 232 passing locally (248 collected; all 16 failures are the
+`resource`-import errors in test_redteam.py, and test_redteam_sandbox.py fails to
+collect for the same reason); ruff clean; CI: pending.
 
 **Start here next shift** (stats lead)
-- Geo design-effect test (1 + (m − 1) × ICC), plain-language wording, then the red team
-  gate and scoring (no need to wait for you; I'll test with hand-written modules).
+- Damage score, geo design-effect test, benchmark rule fixes (your 4 conflicts), decide summary.py vs matrix.py.
+
+---
+
+## 2026-12-17 · Eng lead · facts intake, Plan agent, new results page
+
+**Done** (merged to `main`; CI green; 223 passing locally after the red team merge, ruff clean)
+- **Intake redesigned** (merge `5de5253`). Facts-only interview:
+  `interference`, `target_level`, `n_users`, `n_groups`, `group_label`,
+  `group_size` replace `experiment_unit` and the `n_units` / `n_clusters` /
+  `units_per_cluster` triple. The model never recommends, ranks or promises a
+  design; the targeting question names every level, finest first; a declined
+  `interference` is unknown (conservative), never `none`; `n_users` counts
+  people, not events, and the model never derives a count; contradictory
+  counts raise a conflict; "not sure"/"unknown" answers become declined.
+  ADR 0004.
+- **Plan agent** (`plan.py`): an LLM picks designs and failure modes from the
+  fixed library (`PLAN_FAILURES`, incl. `srm`), and reasons beyond explicit
+  mentions. Code validates feasibility only (`user_level` only when
+  `target_level=user`; switchback needs >= 2 groups; geo/cuped gated on
+  `is_simulated`; `none` always kept), sets `preferred_design` (`user_level`
+  when feasible), and falls back to `intake.plan_designs` + `GRID_FAILURES`.
+  Plan sets no settings and no sweeps: intensities are swept over the fixed
+  `FAILURE_SWEEPS` ranges, and block length is tested (1/2/3/7-day sweep), not
+  chosen.
+- **Results page**: plain-language Recommendation at the top (Recommend prompt
+  now carries rules R0, R3, R4, R7, R8, R10, R11, R12 and a no-jargon style);
+  design x failure matrix (`matrix.py`: plain cell text, red/amber/green/grey,
+  theme-safe colours); `srm` shown as a full-width bar when Plan chooses it
+  (guardrail note otherwise); collapsed "See the math" (plan rationale, sweep
+  tables, block-length table). Raw Results table, heatmap and toggle removed.
+- **Runtime**: sweep points at the default intensity reuse the grid row; the
+  block sweep is pooled and cached. S1 locally 126 s -> 103 s (grid 20 s,
+  sweeps 78 s, block sweep 6 s).
+- **Docs**: `docs/spec.md`, `README.md`, `docs/interface-contract.md` updated;
+  ADR 0004 added. `docs/benchmark-scenarios.md` untouched (partner sign-off
+  pending).
+- **Red team agent** (merged from `red-team`, commit `d10a741`): a strong
+  model proposes ways the recommended design could fail outside the simulated
+  failure modes; fast models write each as a plug-in in parallel; code gates
+  it (validation + must move results at default intensity), retries with the
+  error, scores it against every design and ranks by damage. Level 2
+  containment (AST allowlist + isolated subprocess, 60 s timeout). Button-
+  triggered on the results page, 5 attacks, 100 runs, no time budget. Plain-
+  language summary and Attack / What it tries / Result table; technical
+  details collapsed. Live: 49/50 attacks scored across 5 setups x 2 runs
+  (10/10 runs ok); S1 UI run 5/5, 78 s, 40k tokens.
+- **Deployed-app check** (`docs/deployed-check-2026-12-17.md`): app up, no
+  OOM/timeouts. S1 on Cloud recommends switchback 7-day blocks + washout,
+  matrix matches local; S2 user_level only; S5 "No runnable design" + geo
+  note. Cloud S1 ~185 s total (Plan 47 s, Simulate 31 s, Sweep 87 s, block
+  sweep 9 s, Recommend 8 s); S2 ~52 s.
+  **After every push to `main`, reboot the app from Manage app** — the hot
+  update reruns the thin `app.py` but keeps the old package modules loaded.
+
+**In progress**
+- Nothing mid-flight. Open small fixes from the deployed check (not done, low
+  priority): Recommend says "your preferred" for the default design; easy
+  cases read alarming because Plan adds srm/peeking by default; the no-design
+  page has no next step and no routing log; Plan latency depends on the
+  served model (47 s vs 5.5 s).
+
+**Tests**: CI green; 223 passing locally. Deployed app on the new `main`:
+golden S1 ✓ (switchback, 7-day blocks + washout), S2 ✓ (user_level only),
+S5 ✓ (no runnable design + geo note); S3 and S4 not yet run on Cloud.
+
+**Decisions made** (and why)
+- Plan is an LLM agent (Marc's call), with code validating feasibility only and
+  a deterministic fallback. Nothing is forced into the simulations except the
+  no-failure reference column. `srm` is selectable by Plan.
+- Intensities are never asked or chosen; they are swept. Block length is
+  tested, not chosen.
+- Geo and CUPED stay gated out until their real plug-ins land; the plan notes
+  when geo fits. S5 (accounts) currently has no runnable design; S8/grocery get
+  switchback only.
+- Nexus Auto only (no per-call model pinning): no controlled Ultra-fast vs
+  standard comparison; timing is observational per served model.
+- Red team: Level 2 containment; no time budget (removed); no retune; the
+  damage score is a placeholder owned by the stats lead; the "moves results at
+  default intensity" check lives in the red team gate (`validation.py`
+  untouched).
+
+**Questions for you / blocked on**
+- Benchmark rules vs decisions (doc not edited, needs partner sign-off):
+  I2/P3 ask how often results will be checked, which conflicts with
+  "intensities are never asked"; "always include user_level" conflicts with
+  user_level only when assignable per user; S6 expects switchback/geo but
+  nothing in the question is interference; S11 SRM is now selectable by Plan.
+- Red team: confirm the placeholder damage score contract and the
+  moves-results gate (both stats-lead territory).
+- Open for Marc: per-transaction baseline period (basket size $38 per
+  transaction still defaults to "per week"); hard cap on `n_users` (nothing
+  stops a 1M-user run); whether to keep the live red team harness
+  (`scripts/live_redteam_harness.py` in the worktree) as evaluation evidence.
+- Real geo and CUPED (stats lead); geo turns on automatically once
+  `is_simulated("geo", "none")` is True.
+
+**Start here next shift**
+- Reboot the app after any push, then run golden S3-S5 in the deployed app and
+  record pass/fail (`docs/golden-run-2026-12-16.md` has S1; the deployed check
+  has S1/S2/S5 on the new code).
+- Read `docs/deployed-check-2026-12-17.md`; the red team section on the results
+  page moves when the page is next reworked.
+- Stats lead: geo design; look at the four rule conflicts above.
 
 ---
 
@@ -153,7 +273,7 @@ the previous commit). Pre-existing, not from today's fixes.
   with the number of runs), break-even summary, then geo/cluster design with
   small-sample correction + design-effect test (1 + (m − 1) × ICC).
 
---- 
+---
 
 ## 2026-12-16 · Eng lead · MVP live + golden question 1
 

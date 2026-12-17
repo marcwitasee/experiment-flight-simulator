@@ -231,3 +231,28 @@ def test_build_messages_includes_sweep_summary():
     )
     payload = json.loads(messages[1]["content"])
     assert payload["sweep_summary"][0]["breaks_at"] == 0.1
+
+
+def test_recommend_prompt_explains_sweep_labels():
+    messages = build_messages(
+        SPEC, ["user_level"], ["peeking"], _results(), sweep_summary=None
+    )
+    prompt = " ".join(messages[0]["content"].split())
+    assert "number of looks" not in prompt  # sanity
+    assert "2 looks" in prompt
+    assert "never \"2 peeks per day\"" in prompt
+    assert "block_days is the length of one block in days" in prompt
+
+
+def test_recommend_prompt_has_rules_and_plain_language_style():
+    prompt = " ".join(
+        build_messages(SPEC, ["user_level"], ["peeking"], _results())[0]["content"].split()
+    )
+    for rule in ("R0.", "R3.", "R4.", "R7.", "R8.", "R10.", "R11.", "R12."):
+        assert rule in prompt
+    assert "R6." not in prompt and "R9." not in prompt
+    assert 'Do NOT use the words "bias", "coverage", "false-positive rate"' in prompt
+    assert "underestimate the lift by about a quarter" in prompt
+    assert "you'd see a fake win about 1 time in 7" in prompt
+    assert "alternate whole cities week by week" in prompt
+    assert "recommended_design" in prompt

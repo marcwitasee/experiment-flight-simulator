@@ -29,10 +29,11 @@ FULL_FIELDS = {
     "baseline": 0.10,
     "baseline_period": "month",
     "minimum_effect_pct": 3,
-    "experiment_unit": "user",
-    "n_units": 50_000,
-    "n_clusters": 20,
-    "units_per_cluster": 2_500,
+    "interference": ["shared_supply"],
+    "target_level": "user",
+    "n_users": 50_000,
+    "n_groups": 20,
+    "group_label": "region",
     "duration_days": 21,
 }
 
@@ -50,6 +51,20 @@ RECOMMENDATION = {
     "remaining_risks": [],
 }
 
+PLAN = {
+    "designs": ["user_level", "switchback"],
+    "failures": ["none", "spillover", "carryover"],
+    "rationale": {
+        "designs": "Shared supply makes spillover likely.",
+        "failures_included": {
+            "spillover": "Couriers are shared within a city.",
+            "carryover": "A fee change can keep affecting ordering habits.",
+        },
+        "failures_left_out": {"peeking": "Results are read only at the end."},
+    },
+    "notes": ["Carryover is approximated."],
+}
+
 
 class _FakeNexus:
     """Stands in for NexusClient; dispatches on the agent step."""
@@ -61,6 +76,7 @@ class _FakeNexus:
     ) -> None:
         self.parse_turns = list(parse_turns or [FULL_TURN])
         self.parse_error = parse_error
+        self.plan_text = json.dumps(PLAN)
         self.recommend_text = json.dumps(RECOMMENDATION)
         self.calls: list[tuple[str, list]] = []
 
@@ -73,6 +89,8 @@ class _FakeNexus:
                 raise self.parse_error
             turn = self.parse_turns.pop(0) if len(self.parse_turns) > 1 else self.parse_turns[0]
             return SimpleNamespace(text=json.dumps(turn))
+        if step == "Plan":
+            return SimpleNamespace(text=self.plan_text)
         return SimpleNamespace(text=self.recommend_text)
 
 
@@ -84,6 +102,71 @@ def _use_fake_nexus(monkeypatch, fake: _FakeNexus) -> _FakeNexus:
 @pytest.fixture
 def fake_nexus(monkeypatch):
     return _use_fake_nexus(monkeypatch, _FakeNexus())
+
+
+def _fake_redteam_report():
+    """A RedTeamReport with one valid and one rejected attack, no model calls."""
+    from experiment_flight_sim.redteam import AttackIdea, AttackResult, RedTeamReport
+
+    valid_idea = AttackIdea(
+        slug="courier_backlog",
+        title="Courier backlog",
+        mechanism="Backlogs slow couriers, so treated orders fall.",
+        intensity_key="backlog_days",
+        default_intensity=0.3,
+        brief="Scale down treated rate during the backlog.",
+    )
+    rejected_idea = AttackIdea(
+        slug="regional_outage",
+        title="Regional outage",
+        mechanism="A region's logging pipeline goes dark.",
+        intensity_key="outage",
+        default_intensity=0.2,
+        brief="Drop a region's rows.",
+    )
+    rows = [
+        {
+            "design": design,
+            "n_runs": 100,
+            "true_effect": 0.03,
+            "mean_estimate": 0.021,
+            "bias_pct": -30.0,
+            "false_positive_rate": 0.05,
+            "power": 0.4,
+            "ci_coverage": 0.7,
+            "runtime_s": 1.0,
+            "note": "",
+        }
+        for design in ("user_level", "switchback")
+    ]
+    return RedTeamReport(
+        status="ok",
+        recommended_design="switchback",
+        designs=["user_level", "switchback"],
+        ideas=[valid_idea, rejected_idea],
+        attacks=[
+            AttackResult(valid_idea, "valid", attempts=1, checks={"runs": True}, rows=rows),
+            AttackResult(
+                rejected_idea,
+                "rejected",
+                attempts=3,
+                error="moves_results: the attack does not change bias at its default intensity",
+            ),
+        ],
+        n_runs=100,
+    )
+
+
+def _fake_redteam_log():
+    from experiment_flight_sim import RoutingLog
+
+    log = RoutingLog()
+    usage = {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}
+    log.record("Red team: propose", "strong-model", 3.0, usage=usage)
+    log.record("Red team: write courier_backlog", "fast-a", 2.0, usage=usage)
+    log.record("Red team: write regional_outage", "fast-b", 1.0, usage=usage)
+    log.record("Red team: retry regional_outage", "fast-b", 1.2, usage=usage)
+    return log
 
 
 def _run_intake_to_results(at: AppTest) -> AppTest:
@@ -128,18 +211,60 @@ def test_confirm_moves_to_results_with_read_only_transcript(fake_nexus):
     assert len(at.chat_input) == 0  # transcript is read-only
     labels = [b.label for b in at.button]
     assert "Edit setup" in labels and "New experiment" in labels
+    assert "Run red team" in labels
     assert len(at.metric) == 4
     subheaders = [s.value for s in at.subheader]
-    assert "Crash-test heatmap" in subheaders
-    assert "Robustness sweeps" in subheaders
-    assert "Results" in subheaders
-    assert "Recommendation" in subheaders
-    assert "Routing log" in subheaders
+    # Main column order: Recommendation -> matrix -> See the math -> red team -> routing log.
+    assert subheaders == [
+        "Experiment intake",
+        "Recommendation",
+        "How each design holds up",
+        "Red team",
+        "Routing log",
+    ]
     assert len(at.success) == 1
-    # Every grid failure mode runs for every experiment (novelty is cut;
-    # SRM is a guardrails note, not a grid column).
-    assert at.session_state["failures"] == tuple(GRID_FAILURES)
-    assert "srm" not in at.session_state["failures"]
+    # Rationale and sweep tables live inside the collapsed "See the math" expander.
+    math = [e for e in at.expander if e.label == "See the math"][0]
+    assert math.proto.expanded is False
+    assert any("Why these simulations" in m.value for m in math.markdown)
+    assert any("Failure intensity sweeps" in m.value for m in math.markdown)
+    assert len(math.dataframe) >= 1
+    # Sweep headings use plain labels, never raw spec keys.
+    math_markdown = "\n".join(m.value for m in math.markdown)
+    assert (
+        "**Customers affect each other** — share of the lift leaking: "
+        "5%, 10%, 20%, 30%, 50%" in math_markdown
+    )
+    assert (
+        "**Effect lingers** — share of the effect lingering: 25%, 50%, 75%"
+        in math_markdown
+    )
+    assert any("Carryover is approximated" in i.value for i in math.info)
+    # Design x failure matrix: plain labels and colour classes in the HTML.
+    matrix_html = "\n".join(m.value for m in at.markdown)
+    assert 'class="matrix-cell' in matrix_html
+    assert "Split customers 50/50" in matrix_html
+    assert "Alternate regions over time" in matrix_html
+    assert "No problems" in matrix_html
+    assert "Customers affect each other" in matrix_html
+    assert any(
+        f"matrix-cell {status}" in matrix_html for status in ("red", "amber", "green")
+    )
+    # srm is not in this plan: no SRM bar, and the guardrail note is shown instead.
+    assert "Affects every design" not in matrix_html
+    rendered = matrix_html + math_markdown + "\n".join(c.value for c in at.caption)
+    assert "spillover_leak" not in rendered
+    assert "peek_daily" not in rendered
+    assert "`carryover`" not in rendered
+    # The Plan step chose the designs, failures and sweeps (validated by code).
+    plan_result = at.session_state["plan"]
+    assert plan_result.source == "model"
+    assert plan_result.designs == ["user_level", "switchback"]
+    assert plan_result.failures == ["none", "spillover", "carryover"]
+    assert "srm" not in plan_result.failures
+    assert plan_result.sweeps == ["spillover", "carryover"]
+    assert plan_result.preferred_design == "user_level"
+    assert plan_result.rationale["designs"].startswith("Shared supply")
     assert any("sample ratio mismatch" in i.value.lower() for i in at.info)
     # Intake metadata flows into the simulation spec and the Recommend call.
     assert at.session_state["spec"]["metric_type"] == "binary"
@@ -150,10 +275,57 @@ def test_confirm_moves_to_results_with_read_only_transcript(fake_nexus):
     assert at.session_state["intake_context"]["baseline_period"] == "month"
     assert any("7.1%" in c.value for c in at.caption)
     steps = [step for step, _ in fake_nexus.calls]
-    assert "Parse" in steps and "Recommend" in steps
+    assert "Parse" in steps and "Plan" in steps and "Recommend" in steps
+    # The red team is button-triggered: no model call on page load.
+    assert not any(step.startswith("Red team") for step in steps)
     recommend_messages = [m for s, m in fake_nexus.calls if s == "Recommend"][0]
     assert "experiment_context" in recommend_messages[1]["content"]
     assert "sweep_summary" in recommend_messages[1]["content"]
+
+
+def test_fallback_plan_shows_reason_caption(monkeypatch):
+    fake = _FakeNexus()
+    fake.plan_text = "not json"
+    _use_fake_nexus(monkeypatch, fake)
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+
+    assert not at.exception
+    plan_result = at.session_state["plan"]
+    assert plan_result.source == "fallback"
+    assert "ValueError" in plan_result.fallback_reason
+    assert plan_result.designs == ["user_level", "switchback", "geo"]  # plan_designs rules
+    assert plan_result.failures == list(GRID_FAILURES)
+    captions = [c.value for c in at.caption]
+    assert any("Deterministic fallback plan" in c for c in captions)
+
+
+def test_block_sweep_skipped_without_switchback(monkeypatch):
+    fake = _FakeNexus()
+    fake.plan_text = json.dumps({
+        **PLAN,
+        "designs": ["user_level"],
+        "failures": ["none"],
+    })
+    _use_fake_nexus(monkeypatch, fake)
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    at.chat_input[0].set_value("Test a new checkout button on purchase rate.").run()
+    # interference is shared_supply in FULL_FIELDS, so use a plain user-level
+    # turn by editing the plan path: the model plan with only user_level is
+    # still feasible for user targeting.
+    run_button = [b for b in at.button if b.label == "Run simulation"][0]
+    run_button.click().run()
+
+    assert not at.exception
+    assert at.session_state["plan"].designs == ["user_level"]
+    assert at.session_state["plan"].failures == ["none"]
+    # Rationale exists, so "See the math" appears even with no sweep tables.
+    math = [e for e in at.expander if e.label == "See the math"]
+    assert math
+    assert not any("Failure intensity sweeps" in m.value for m in math[0].markdown)
+    assert not any("Switchback block length" in m.value for m in math[0].markdown)
 
 
 def test_fallback_recommendation_shows_reason_caption(monkeypatch):
@@ -237,9 +409,9 @@ def test_unresolved_conflict_hides_confirm_card(monkeypatch):
 
 
 def test_ready_with_missing_field_keeps_asking(monkeypatch):
-    # The model claims completion but forgot to store experiment_unit.
+    # The model claims completion but forgot to store n_users.
     _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=[{
-        "fields": {k: v for k, v in FULL_FIELDS.items() if k != "experiment_unit"},
+        "fields": {k: v for k, v in FULL_FIELDS.items() if k != "n_users"},
         "declined": [],
         "conflicts": [],
         "reply": "That covers everything required.",
@@ -252,8 +424,8 @@ def test_ready_with_missing_field_keeps_asking(monkeypatch):
     assert not at.exception
     reply = at.session_state["chat"][-1]["content"]
     assert "One more thing" in reply
-    assert "What gets randomized" in reply
-    assert at.session_state["intake"].pending() == ["experiment_unit"]
+    assert "how many customers or users" in reply
+    assert at.session_state["intake"].pending() == ["n_users"]
     assert not any(b.label == "Run simulation" for b in at.button)
 
 
@@ -261,6 +433,8 @@ def test_edit_setup_returns_to_intake_with_chat_intact(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     _run_intake_to_results(at)
+    at.session_state["redteam_report"] = _fake_redteam_report()
+    at.session_state["redteam_log"] = _fake_redteam_log()
     chat_before = list(at.session_state["chat"])
 
     edit = [b for b in at.button if b.label == "Edit setup"][0]
@@ -270,6 +444,8 @@ def test_edit_setup_returns_to_intake_with_chat_intact(fake_nexus):
     assert at.session_state["stage"] == "intake"
     assert len(at.chat_input) == 1
     assert at.session_state["chat"] == chat_before
+    assert "redteam_report" not in at.session_state
+    assert "redteam_log" not in at.session_state
     assert any(b.label == "Run simulation" for b in at.button)
 
 
@@ -277,6 +453,8 @@ def test_new_experiment_resets_chat_and_results(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     _run_intake_to_results(at)
+    at.session_state["redteam_report"] = _fake_redteam_report()
+    at.session_state["redteam_log"] = _fake_redteam_log()
 
     new = [b for b in at.button if b.label == "New experiment"][0]
     new.click().run()
@@ -288,6 +466,8 @@ def test_new_experiment_resets_chat_and_results(fake_nexus):
     assert at.session_state["intake"].extracted == {}
     assert "spec" not in at.session_state
     assert "recommendation" not in at.session_state
+    assert "redteam_report" not in at.session_state
+    assert "redteam_log" not in at.session_state
     assert "intake_context" not in at.session_state
 
 
@@ -302,3 +482,187 @@ def test_model_error_shows_reply_without_crashing(monkeypatch):
     assert "The model call failed" in reply
     assert "nexus down" in reply
     assert len(at.chat_input) == 1  # stays on intake
+
+
+def test_everyone_with_one_group_shows_no_runnable_design(monkeypatch):
+    fields = {
+        **FULL_FIELDS,
+        "interference": ["none"],
+        "target_level": "everyone",
+        "n_groups": 1,
+    }
+    _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=[{
+        "fields": fields,
+        "declined": [],
+        "conflicts": [],
+        "reply": "Got it.",
+        "ready": True,
+    }]))
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    at.chat_input[0].set_value("Global-only rollout.").run()
+    assert at.session_state["intake"].complete()
+    run_button = [b for b in at.button if b.label == "Run simulation"][0]
+    run_button.click().run()
+
+    assert not at.exception
+    assert at.session_state["plan"].designs == []
+    subheaders = [s.value for s in at.subheader]
+    assert "No runnable design" in subheaders
+    assert "Crash-test heatmap" not in subheaders
+    assert any("Global-only rollouts" in w.value for w in at.warning)
+
+
+def test_plan_with_srm_hides_the_srm_guardrail_note(monkeypatch):
+    fake = _FakeNexus()
+    fake.plan_text = json.dumps({
+        **PLAN,
+        "designs": ["user_level"],
+        "failures": ["none", "srm"],
+    })
+    _use_fake_nexus(monkeypatch, fake)
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+
+    assert not at.exception
+    assert at.session_state["plan"].failures == ["none", "srm"]
+    assert not any("sample ratio mismatch" in i.value.lower() for i in at.info)
+    matrix_html = "\n".join(m.value for m in at.markdown)
+    # srm is not a matrix column; it is one red full-width bar under the matrix.
+    assert "Some users never get the change" not in matrix_html
+    assert 'class="srm-bar srm-bar-red"' in matrix_html
+    assert "Affects every design" in matrix_html
+    assert "too high here" in matrix_html
+
+
+def test_nan_results_render_couldnt_simulate(monkeypatch):
+    import pandas as pd
+
+    import experiment_flight_sim.app_ui as app_ui
+
+    def _nan_run(spec, designs, failures, n_runs, seed):
+        rows = [
+            {
+                "design": design,
+                "failure": failure,
+                "n_runs": n_runs,
+                "true_effect": 0.03,
+                "mean_estimate": float("nan"),
+                "bias_pct": float("nan"),
+                "false_positive_rate": float("nan"),
+                "power": float("nan"),
+                "ci_coverage": float("nan"),
+                "runtime_s": 0.0,
+                "note": "could not simulate",
+            }
+            for design in designs
+            for failure in failures
+        ]
+        return pd.DataFrame(rows)
+
+    monkeypatch.setattr(app_ui, "_run", _nan_run)
+    _use_fake_nexus(monkeypatch, _FakeNexus())
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+
+    assert not at.exception
+    matrix_html = "\n".join(m.value for m in at.markdown)
+    assert "Couldn't simulate" in matrix_html
+    assert "matrix-cell grey" in matrix_html
+
+
+def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+    calls_before = len(fake_nexus.calls)
+    at.session_state["redteam_report"] = _fake_redteam_report()
+    at.session_state["redteam_log"] = _fake_redteam_log()
+    at.run()
+
+    assert not at.exception
+    # Rendering a cached report never calls the model.
+    assert len(fake_nexus.calls) == calls_before
+    assert "Red team" in [s.value for s in at.subheader]
+    assert "Run red team" in [b.label for b in at.button]
+    # Lead sentence and plain-language overview table in the main view.
+    assert any(
+        "1 of 2 attacks broke the recommended design" in m.value for m in at.markdown
+    )
+    frames = list(at.dataframe)
+    overview = [df.value for df in frames if "Result" in df.value.columns]
+    assert len(overview) == 1
+    assert list(overview[0]["Attack"]) == ["Courier backlog", "Regional outage"]
+    assert overview[0]["Result"].iloc[0].startswith("Broke the design:")
+    assert "reads ~30% low" in overview[0]["Result"].iloc[0]
+    assert overview[0]["Result"].iloc[1] == "Attack didn't change anything"
+    main_text = " ".join(overview[0]["Result"]).lower()
+    for jargon in ("bias", "fpr", "coverage", "gate"):
+        assert jargon not in main_text
+    # Technical details (ranked table, raw metrics, rejected errors, timing) are
+    # tucked into a collapsed expander.
+    details = [e for e in at.expander if e.label == "Technical details"][0]
+    assert details.proto.expanded is False
+    ranked = [df.value for df in details.dataframe if "Damage" in df.value.columns]
+    assert len(ranked) == 1
+    assert ranked[0]["Survives"].iloc[0] == False  # noqa: E712 - pandas bool column
+    rejected = [df.value for df in details.dataframe if "Attempts" in df.value.columns]
+    assert len(rejected) == 1
+    assert "moves_results" in rejected[0]["Reason"].iloc[0]
+    timing = [df.value for df in details.dataframe if "Served model" in df.value.columns]
+    assert len(timing) == 1
+    assert set(timing[0]["Served model"]) == {"fast-a", "fast-b"}
+    assert timing[0]["Calls"].sum() == 3
+    captions = [c.value for c in details.caption]
+    assert any("Observational only" in c for c in captions)
+    assert any("placeholder score" in c for c in captions)
+    # The red team log is merged into the routing log panel.
+    agent_steps = [e for e in at.expander if e.label == "Agent steps"][0]
+    log_table = agent_steps.dataframe[0].value
+    steps = list(log_table["Step"])
+    assert "Red team: propose" in steps
+    assert "Red team: write courier_backlog" in steps
+    assert "Red team: retry regional_outage" in steps
+
+
+def test_break_text_noisy_point_matches_matrix_wording():
+    from experiment_flight_sim.app_ui import _break_text
+
+    assert (
+        _break_text("spillover", {"threshold": None, "reasons": [], "noisy_at": 0.1})
+        == "does not break consistently (one noisy point at 10%)"
+    )
+    assert (
+        _break_text("spillover", {"threshold": None, "reasons": [], "noisy_at": None})
+        == "does not break across the swept range"
+    )
+    assert (
+        _break_text(
+            "spillover", {"threshold": 0.2, "reasons": ["bias"], "noisy_at": None}
+        )
+        == "breaks at 20% (bias)"
+    )
+
+
+def test_peeking_sweep_heading_uses_plain_words(monkeypatch):
+    fake = _FakeNexus()
+    fake.plan_text = json.dumps({
+        **PLAN,
+        "designs": ["user_level"],
+        "failures": ["none", "peeking"],
+    })
+    _use_fake_nexus(monkeypatch, fake)
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+
+    assert not at.exception
+    math = [e for e in at.expander if e.label == "See the math"][0]
+    math_markdown = "\n".join(m.value for m in math.markdown)
+    assert (
+        "**Checking results early** — number of looks over the test: 2, 4, 7, 14, 28"
+        in math_markdown
+    )
+    assert "peek_daily" not in math_markdown

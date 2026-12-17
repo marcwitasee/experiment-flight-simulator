@@ -9,6 +9,7 @@ from experiment_flight_sim import run_simulation
 from experiment_flight_sim.sweeps import (
     FAILURE_SWEEPS,
     SWEEP_COLUMNS,
+    _sweep_jobs,
     break_even,
     break_reasons,
     sweep_block_days,
@@ -169,14 +170,14 @@ def test_break_even_picks_smallest_broken_intensity():
             "reasons": [[], ["bias"], ["bias", "coverage"]],
         }
     )
-    assert break_even(table) == {"threshold": 0.1, "reasons": ["bias"]}
+    assert break_even(table) == {"threshold": 0.1, "reasons": ["bias"], "noisy_at": None}
 
 
 def test_break_even_none_when_never_breaks():
     table = pd.DataFrame(
         {"intensity": [2, 4], "breaks": [False, False], "reasons": [[], []]}
     )
-    assert break_even(table) == {"threshold": None, "reasons": []}
+    assert break_even(table) == {"threshold": None, "reasons": [], "noisy_at": None}
 
 
 def test_break_even_ignores_an_isolated_broken_row():
@@ -188,7 +189,7 @@ def test_break_even_ignores_an_isolated_broken_row():
             "reasons": [["coverage"], [], []],
         }
     )
-    assert break_even(table) == {"threshold": None, "reasons": []}
+    assert break_even(table) == {"threshold": None, "reasons": [], "noisy_at": 0.1}
     # Only the top point broken (no failure at the point below) is ignored too.
     table = pd.DataFrame(
         {
@@ -197,7 +198,7 @@ def test_break_even_ignores_an_isolated_broken_row():
             "reasons": [[], [], ["false positives"]],
         }
     )
-    assert break_even(table) == {"threshold": None, "reasons": []}
+    assert break_even(table) == {"threshold": None, "reasons": [], "noisy_at": 0.75}
 
 
 def test_sweep_cells_skips_failures_without_an_intensity():
@@ -219,3 +220,169 @@ def test_sweep_summary_is_json_safe():
     assert len(row["intensities"]) == 5
     assert "breaks_at" in row
     assert isinstance(row["reasons"], list)
+
+
+def test_sweep_block_days_skips_blocks_longer_than_half_the_test():
+    from experiment_flight_sim.sweeps import sweep_block_days
+
+    table, best, note = sweep_block_days(
+        {**SPEC, "days": 10, "carryover": 0.5}, n_runs=20
+    )
+    assert table["block_days"].tolist() == [1, 2, 3]
+    assert best in (1, 2, 3)
+    empty, none_best, empty_note = sweep_block_days(
+        {**SPEC, "days": 1, "carryover": 0.5}, n_runs=20
+    )
+    assert empty.empty and none_best is None and "at least 2 days" in empty_note
+
+
+def test_sweep_summary_labels_peeking_as_looks_over_the_whole_test():
+    table = sweep_failure(SPEC, "user_level", "peeking", n_runs=10)
+    row = sweep_summary(table)[0]
+    assert row["param_description"] == "number of looks over the whole test (not per day)"
+    assert row["intensity_labels"] == [
+        "2 looks", "4 looks", "7 looks", "14 looks", "28 looks"
+    ]
+    assert row["breaks_at_label"] in row["intensity_labels"] or row["breaks_at"] is None
+
+    spill = sweep_summary(sweep_failure(SPEC, "user_level", "spillover", n_runs=10))[0]
+    assert spill["intensity_labels"][0] == "5% leak"
+    assert "leaking to control" in spill["param_description"]
+
+
+def test_sweep_summary_reports_a_noisy_point_separately_from_no_break():
+    noisy = pd.DataFrame(
+        {
+            "design": ["switchback"] * 3,
+            "failure": ["spillover"] * 3,
+            "param": ["spillover_leak"] * 3,
+            "intensity": [0.1, 0.2, 0.3],
+            "breaks": [True, False, False],
+            "reasons": [["coverage"], [], []],
+        }
+    )
+    row = sweep_summary(noisy)[0]
+    assert row["breaks_at"] is None
+    assert row["noisy_at"] == 0.1
+    assert row["noisy_at_label"] == "10% leak"
+    clean = pd.DataFrame(
+        {
+            "design": ["switchback"] * 2,
+            "failure": ["spillover"] * 2,
+            "param": ["spillover_leak"] * 2,
+            "intensity": [0.1, 0.2],
+            "breaks": [False, False],
+            "reasons": [[], []],
+        }
+    )
+    clean_row = sweep_summary(clean)[0]
+    assert clean_row["noisy_at"] is None and clean_row["noisy_at_label"] is None
+
+
+def test_sweep_cells_reuses_grid_rows_for_default_intensity(monkeypatch):
+    import experiment_flight_sim.sweeps as sweeps_mod
+
+    spec = {**SPEC, "n_users": 5_000}
+    grid = run_simulation(
+        spec, ["user_level"], ["none", "spillover", "carryover"], n_runs=20, seed=42
+    )
+    plain = sweep_cells(spec, ["user_level"], ["spillover", "carryover"], n_runs=20, seed=42)
+    calls = []
+    real = sweeps_mod._sweep_row
+
+    def counting(args):
+        calls.append(args)
+        return real(args)
+
+    monkeypatch.setattr(sweeps_mod, "_sweep_row", counting)
+    reused = sweep_cells(
+        spec,
+        ["user_level"],
+        ["spillover", "carryover"],
+        n_runs=20,
+        seed=42,
+        grid_results=grid,
+    )
+    # 5 spillover + 3 carryover points; the defaults (0.3, 0.5) come from the grid.
+    assert len(calls) == 6
+    defaults = {"spillover_leak": 0.30, "peek_daily": 7.0, "carryover": 0.50}
+    assert all(args[4] != defaults[args[3]] for args in calls)
+    pd.testing.assert_frame_equal(reused.reset_index(drop=True), plain.reset_index(drop=True))
+
+
+def test_sweep_reuses_the_spec_default_not_a_hard_coded_one(monkeypatch):
+    import experiment_flight_sim.sweeps as sweeps_mod
+
+    spec = {**SPEC, "n_users": 5_000, "carryover": 0.75}
+    grid = run_simulation(spec, ["user_level"], ["none", "carryover"], n_runs=20, seed=42)
+    calls = []
+    real = sweeps_mod._sweep_row
+    monkeypatch.setattr(
+        sweeps_mod, "_sweep_row", lambda args: (calls.append(args), real(args))[1]
+    )
+    reused = sweep_cells(
+        spec, ["user_level"], ["carryover"], n_runs=20, seed=42, grid_results=grid
+    )
+    assert len(calls) == 2  # 0.25 and 0.5 simulated; the spec's 0.75 is reused
+    row = reused[reused["intensity"] == 0.75].iloc[0]
+    grid_row = grid[grid["failure"] == "carryover"].iloc[0]
+    assert row["bias_pct"] == pytest.approx(grid_row["bias_pct"])
+    assert row["ci_coverage"] == pytest.approx(grid_row["ci_coverage"])
+
+
+def test_no_sweep_job_duplicates_a_grid_cell_on_the_s1_spec():
+    s1 = {
+        **SPEC,
+        "n_users": 50_000,
+        "n_regions": 20,
+        "days": 28,
+        "baseline": 0.8 / 7.0,
+        "true_effect": 0.03,
+    }
+    designs = ["user_level", "switchback"]
+    failures = ["none", "spillover", "peeking", "carryover"]
+    plain = _sweep_jobs(s1, designs, failures, 200, 42)
+    assert len(plain) == 26
+    skip = {(d, f) for d in designs for f in ("spillover", "peeking", "carryover")}
+    reuse = _sweep_jobs(s1, designs, failures, 200, 42, skip_keys=skip)
+    assert len(reuse) == 20
+    defaults = {"spillover_leak": 0.30, "peek_daily": 7.0, "carryover": 0.50}
+    assert all(args[4] != defaults[args[3]] for args in reuse)
+    skipped = [args for args in plain if args not in reuse]
+    assert len(skipped) == 6
+    assert all(args[4] == defaults[args[3]] for args in skipped)
+
+
+def test_reuse_keeps_the_same_break_even():
+    spec = {**SPEC, "n_users": 5_000}
+    designs = ["user_level", "switchback"]
+    failures = ["none", "spillover", "carryover"]
+    grid = run_simulation(spec, designs, failures, n_runs=20, seed=42)
+    plain = sweep_cells(spec, designs, failures, n_runs=20, seed=42)
+    reused = sweep_cells(spec, designs, failures, n_runs=20, seed=42, grid_results=grid)
+    for (failure, design), group in plain.groupby(["failure", "design"]):
+        group_reused = reused[
+            (reused["failure"] == failure) & (reused["design"] == design)
+        ]
+        assert break_even(group) == break_even(group_reused)
+    pd.testing.assert_frame_equal(reused.reset_index(drop=True), plain.reset_index(drop=True))
+
+
+def test_sweep_block_days_reuses_grid_row_for_default_block(monkeypatch):
+    import experiment_flight_sim.sweeps as sweeps_mod
+
+    spec = {**SPEC, "n_users": 5_000, "carryover": 0.5}
+    grid = run_simulation(spec, ["switchback"], ["carryover"], n_runs=20, seed=42)
+    calls = []
+    real = sweeps_mod._block_row
+    monkeypatch.setattr(
+        sweeps_mod, "_block_row", lambda args: (calls.append(args), real(args))[1]
+    )
+    table, best, _note = sweep_block_days(spec, n_runs=20, seed=42, grid_results=grid)
+    assert len(calls) == 3  # blocks 2, 3, 7 simulated; block 1 reused from the grid
+    assert table["block_days"].tolist() == [1, 2, 3, 7]
+    row1 = table[table["block_days"] == 1].iloc[0]
+    grid_row = grid.iloc[0]
+    assert row1["bias_pct"] == pytest.approx(grid_row["bias_pct"])
+    assert row1["ci_coverage"] == pytest.approx(grid_row["ci_coverage"])
+    assert best in (1, 2, 3, 7)

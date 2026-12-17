@@ -148,22 +148,79 @@ def _sweep_row(args: tuple) -> dict[str, object]:
     }
 
 
+def _default_intensity(spec: Mapping[str, object], param: str) -> float:
+    """The spec's value for a failure knob (the grid cell's intensity)."""
+    value = spec.get(param, SIMULATION_DEFAULTS.get(param))
+    return float(value)
+
+
+def _grid_lookup(
+    grid_results: pd.DataFrame | None,
+) -> dict[tuple[str, str], dict[str, object]]:
+    """Grid rows keyed by (design, failure); NaN rows are not reusable."""
+    if grid_results is None or grid_results.empty:
+        return {}
+    lookup: dict[tuple[str, str], dict[str, object]] = {}
+    for record in grid_results.to_dict("records"):
+        if pd.isna(record.get("bias_pct")):
+            continue
+        lookup[(str(record["design"]), str(record["failure"]))] = record
+    return lookup
+
+
+def _sweep_row_from_grid(
+    record: Mapping[str, object],
+    design: str,
+    failure: str,
+    param: str,
+    value: float,
+    n_runs: int,
+) -> dict[str, object]:
+    """A sweep row built from the grid's default-intensity row (no re-simulation)."""
+    reasons = break_reasons(record, n_runs)
+    return {
+        "design": design,
+        "failure": failure,
+        "param": param,
+        "intensity": float(value),
+        "bias_pct": round(float(record["bias_pct"]), 2),
+        "false_positive_rate": round(float(record["false_positive_rate"]), 4),
+        "power": round(float(record["power"]), 4),
+        "ci_coverage": round(float(record["ci_coverage"]), 4),
+        "sd_estimate": round(float(record.get("sd_estimate", float("nan"))), 6),
+        "true_effect": float(record.get("true_effect", float("nan"))),
+        "breaks": bool(reasons),
+        "reasons": reasons,
+        "note": "",
+    }
+
+
 def _sweep_jobs(
     spec: Mapping[str, object],
     designs: Sequence[str],
     failures: Sequence[str],
     n_runs: int,
     seed: int,
+    skip_keys: set[tuple[str, str]] | None = None,
 ) -> list[tuple]:
+    """Sweep points to simulate; (design, failure) in skip_keys skips the
+    point that equals the spec's default intensity (the grid already ran it)."""
     jobs: list[tuple] = []
     for failure in failures:
         if failure not in FAILURE_SWEEPS:
             continue
         param, values = FAILURE_SWEEPS[failure]
+        default = _default_intensity(spec, param)
         for design in designs:
             if not is_simulated(design, failure):
                 continue
             for index, value in enumerate(values):
+                if (
+                    skip_keys
+                    and (design, failure) in skip_keys
+                    and float(value) == default
+                ):
+                    continue
                 jobs.append(
                     (design, failure, dict(spec), param, value, index, n_runs, seed)
                 )
@@ -200,15 +257,37 @@ def sweep_cells(
     failures: Sequence[str],
     n_runs: int = 200,
     seed: int = 42,
+    grid_results: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Every real design x failure pair in the grid, swept over intensities.
 
-    Uses the same memory-capped process pool as ``run_simulation``; falls back
-    to sequential if the pool breaks. ``none``/``srm``/``novelty`` have no
-    intensity and are skipped.
+    Sweep points equal to the spec's default intensity reuse the grid row in
+    ``grid_results`` instead of simulating the same cell again. Uses the same
+    memory-capped process pool as ``run_simulation``; falls back to sequential
+    if the pool breaks. ``none``/``srm``/``novelty`` have no intensity and are
+    skipped.
     """
-    jobs = _sweep_jobs(spec, designs, failures, n_runs, seed)
-    if not jobs:
+    lookup = _grid_lookup(grid_results)
+    reused: dict[tuple[str, str, float], dict[str, object]] = {}
+    for failure in failures:
+        if failure not in FAILURE_SWEEPS:
+            continue
+        param, values = FAILURE_SWEEPS[failure]
+        default = _default_intensity(spec, param)
+        for design in designs:
+            if not is_simulated(design, failure):
+                continue
+            record = lookup.get((design, failure))
+            if record is None:
+                continue
+            for value in values:
+                if float(value) == default:
+                    reused[(design, failure, float(value))] = _sweep_row_from_grid(
+                        record, design, failure, param, value, n_runs
+                    )
+    skip_keys = {(design, failure) for design, failure, _ in reused}
+    jobs = _sweep_jobs(spec, designs, failures, n_runs, seed, skip_keys=skip_keys)
+    if not jobs and not reused:
         return pd.DataFrame(columns=list(SWEEP_COLUMNS))
     min_pool_runs = 100
     n_jobs = int(os.environ.get("EFS_JOBS", "0")) or _default_jobs(len(jobs))
@@ -216,15 +295,31 @@ def sweep_cells(
         ctx = multiprocessing.get_context("spawn")
         try:
             with ProcessPoolExecutor(max_workers=n_jobs, mp_context=ctx) as pool:
-                rows = list(pool.map(_sweep_row, jobs))
+                computed = list(pool.map(_sweep_row, jobs))
         except BrokenProcessPool:
             _LOG.warning(
                 "sweep worker pool broke; rerunning cells sequentially",
                 exc_info=True,
             )
-            rows = [_sweep_row(job) for job in jobs]
+            computed = [_sweep_row(job) for job in jobs]
     else:
-        rows = [_sweep_row(job) for job in jobs]
+        computed = [_sweep_row(job) for job in jobs]
+    # Assemble rows in the original failure -> design -> intensity order.
+    computed_iter = iter(computed)
+    rows: list[dict[str, object]] = []
+    for failure in failures:
+        if failure not in FAILURE_SWEEPS:
+            continue
+        _, values = FAILURE_SWEEPS[failure]
+        for design in designs:
+            if not is_simulated(design, failure):
+                continue
+            for value in values:
+                key = (design, failure, float(value))
+                if key in reused:
+                    rows.append(reused[key])
+                else:
+                    rows.append(next(computed_iter))
     return pd.DataFrame(rows, columns=list(SWEEP_COLUMNS))
 
 
@@ -235,35 +330,116 @@ def break_even(table: pd.DataFrame) -> dict[str, object]:
     pass-rule boundary, not a break: the design must fail at the top intensity
     and at the intensity below it, and the threshold is the lowest intensity
     from which every higher intensity also fails. Returns ``threshold=None``
-    when the design never breaks (or only the top point does).
+    when the design never breaks (or only the top point does); in the noisy
+    case ``noisy_at`` names the first (and only) failing intensity, and is
+    ``None`` when nothing broke at all.
     """
     rows = table.sort_values("intensity").to_dict("records")
     broken_at = [bool(row["breaks"]) for row in rows]
     if len(rows) < 2 or not all(broken_at[-2:]):
-        return {"threshold": None, "reasons": []}
+        noisy_at = (
+            float(rows[broken_at.index(True)]["intensity"]) if any(broken_at) else None
+        )
+        return {"threshold": None, "reasons": [], "noisy_at": noisy_at}
     start = len(rows) - 2
     while start > 0 and broken_at[start - 1]:
         start -= 1
     row = rows[start]
-    return {"threshold": float(row["intensity"]), "reasons": list(row["reasons"])}
+    return {
+        "threshold": float(row["intensity"]),
+        "reasons": list(row["reasons"]),
+        "noisy_at": None,
+    }
+
+
+_PARAM_DESCRIPTIONS: dict[str, str] = {
+    "spillover_leak": "share of the lift leaking to control units",
+    "peek_daily": "number of looks over the whole test (not per day)",
+    "carryover": "share of the lift lingering into the next day",
+}
+_PARAM_LABELS = {
+    "spillover_leak": lambda v: f"{float(v) * 100:g}% leak",
+    "peek_daily": lambda v: f"{int(v)} looks",
+    "carryover": lambda v: f"{float(v) * 100:g}% carryover",
+}
+
+
+def _intensity_label(param: str, value: float) -> str:
+    label = _PARAM_LABELS.get(param)
+    return label(value) if label else f"{value:g}"
 
 
 def sweep_summary(table: pd.DataFrame) -> list[dict[str, object]]:
-    """Compact JSON-safe break-even summary for the Recommend step."""
+    """Compact JSON-safe break-even summary for the Recommend step.
+
+    Intensities carry human labels and a plain description so the model does
+    not misread a knob name (e.g. peek_daily is looks over the whole test, not
+    looks per day).
+    """
     summary: list[dict[str, object]] = []
     for (failure, design), group in table.groupby(["failure", "design"], sort=False):
         result = break_even(group)
+        param = str(group["param"].iloc[0])
+        values = [float(v) for v in group["intensity"]]
+        threshold = result["threshold"]
+        noisy_at = result.get("noisy_at")
         summary.append(
             {
                 "design": design,
                 "failure": failure,
-                "param": str(group["param"].iloc[0]),
-                "intensities": [float(v) for v in group["intensity"]],
-                "breaks_at": result["threshold"],
+                "param": param,
+                "param_description": _PARAM_DESCRIPTIONS.get(param, param),
+                "intensities": values,
+                "intensity_labels": [_intensity_label(param, v) for v in values],
+                "breaks_at": threshold,
+                "breaks_at_label": (
+                    _intensity_label(param, float(threshold))
+                    if threshold is not None
+                    else None
+                ),
+                "noisy_at": noisy_at,
+                "noisy_at_label": (
+                    _intensity_label(param, float(noisy_at))
+                    if noisy_at is not None
+                    else None
+                ),
                 "reasons": result["reasons"],
             }
         )
     return summary
+
+
+def _block_row(args: tuple) -> dict[str, object]:
+    """Top-level so a process pool can pickle it."""
+    spec, block, n_runs, seed = args
+    rng = np.random.default_rng([seed, block])
+    try:
+        m = cell_metrics(
+            switchback, carryover, {**spec, "block_days": block}, n_runs, rng
+        )
+    except ValueError as exc:
+        # The design refused the spec (e.g. fewer than 2 regions): record the
+        # reason on the row instead of raising, like _sweep_row.
+        return {
+            "block_days": block,
+            "bias_pct": float("nan"),
+            "power": float("nan"),
+            "ci_coverage": float("nan"),
+            "false_positive_rate": float("nan"),
+            "sd_estimate": float("nan"),
+            "true_effect": float(spec.get("true_effect", float("nan"))),
+            "note": str(exc),
+        }
+    return {
+        "block_days": block,
+        "bias_pct": m["bias_pct"],
+        "power": m["power"],
+        "ci_coverage": m["ci_coverage"],
+        "false_positive_rate": m["false_positive_rate"],
+        "sd_estimate": m["sd_estimate"],
+        "true_effect": m["true_effect"],
+        "note": "",
+    }
 
 
 def sweep_block_days(
@@ -271,9 +447,16 @@ def sweep_block_days(
     block_options: tuple[int, ...] = BLOCK_OPTIONS,
     n_runs: int = 200,
     seed: int = 42,
+    grid_results: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, int | None, str | None]:
     """Switchback x carryover for each block length.
 
+    Only block lengths that fit the test are simulated (days >= 2 x block).
+    When ``grid_results`` contains the switchback x carryover row and the grid
+    ran at the default block length (1 day), that row is reused for block 1
+    instead of simulating it again. Remaining block lengths run in the same
+    memory-capped process pool as the grid (sequential below 100 runs or when
+    only one worker is available).
     Returns one row per block length (block_days, bias_pct, power, ci_coverage,
     false_positive_rate, sd_estimate, true_effect, note), the recommended
     block length — the shortest unbiased one, or the least-biased one when
@@ -283,41 +466,63 @@ def sweep_block_days(
     judged against ``pass_limits`` widened by each row's own Monte Carlo noise
     (``sd_estimate``).
     """
-    rows = []
-    for block in block_options:
-        rng = np.random.default_rng([seed, block])
-        try:
-            m = cell_metrics(
-                switchback, carryover, {**spec, "block_days": block}, n_runs, rng
-            )
-        except ValueError as exc:
-            # The design refused the spec (e.g. fewer than 2 regions): record
-            # the reason on the row instead of raising, like _sweep_row.
-            rows.append(
-                {
-                    "block_days": block,
-                    "bias_pct": float("nan"),
-                    "power": float("nan"),
-                    "ci_coverage": float("nan"),
-                    "false_positive_rate": float("nan"),
-                    "sd_estimate": float("nan"),
-                    "true_effect": float(spec.get("true_effect", float("nan"))),
-                    "note": str(exc),
-                }
-            )
-            continue
-        rows.append(
-            {
-                "block_days": block,
-                "bias_pct": m["bias_pct"],
-                "power": m["power"],
-                "ci_coverage": m["ci_coverage"],
-                "false_positive_rate": m["false_positive_rate"],
-                "sd_estimate": m["sd_estimate"],
-                "true_effect": m["true_effect"],
-                "note": "",
-            }
+    days = int(spec.get("days") or 28)
+    feasible = tuple(b for b in block_options if days >= 2 * b)
+    if not feasible:
+        empty = pd.DataFrame(
+            columns=[
+                "block_days",
+                "bias_pct",
+                "power",
+                "ci_coverage",
+                "false_positive_rate",
+                "sd_estimate",
+                "true_effect",
+                "note",
+            ]
         )
+        return empty, None, "switchback needs at least 2 days"
+
+    default_block = int(spec.get("block_days", switchback.BLOCK_DAYS))
+    reused: dict[int, dict[str, object]] = {}
+    record = _grid_lookup(grid_results).get(("switchback", "carryover"))
+    if record is not None and default_block in feasible:
+        reused[default_block] = {
+            "block_days": default_block,
+            "bias_pct": float(record["bias_pct"]),
+            "power": float(record["power"]),
+            "ci_coverage": float(record["ci_coverage"]),
+            "false_positive_rate": float(record["false_positive_rate"]),
+            "sd_estimate": float(record.get("sd_estimate", float("nan"))),
+            "true_effect": float(record.get("true_effect", float("nan"))),
+            "note": "",
+        }
+
+    jobs = [
+        (dict(spec), block, n_runs, seed)
+        for block in feasible
+        if block not in reused
+    ]
+    min_pool_runs = 100
+    n_jobs = int(os.environ.get("EFS_JOBS", "0")) or _default_jobs(len(jobs))
+    if n_jobs > 1 and len(jobs) > 1 and n_runs >= min_pool_runs:
+        ctx = multiprocessing.get_context("spawn")
+        try:
+            with ProcessPoolExecutor(max_workers=n_jobs, mp_context=ctx) as pool:
+                computed = list(pool.map(_block_row, jobs))
+        except BrokenProcessPool:
+            _LOG.warning(
+                "block-sweep worker pool broke; rerunning cells sequentially",
+                exc_info=True,
+            )
+            computed = [_block_row(job) for job in jobs]
+    else:
+        computed = [_block_row(job) for job in jobs]
+    computed_iter = iter(computed)
+    rows = [
+        reused[block] if block in reused else next(computed_iter)
+        for block in feasible
+    ]
     table = pd.DataFrame(rows)
     within = [
         abs(float(bias))
