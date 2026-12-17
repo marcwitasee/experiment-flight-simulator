@@ -35,11 +35,11 @@ def _available_cpus() -> int:
     return os.cpu_count() or 1
 
 
-# Rough peak memory of one spawned worker (it re-imports the app script, which
-# imports Streamlit). Used to size the pool inside a memory-capped container:
-# Streamlit Community Cloud gives an app ~1 GB, so spawning one worker per CPU
-# got the server OOM-killed mid-run.
-WORKER_MEMORY_MB = 200
+# Rough peak memory of one spawned worker (it re-imports the thin app.py
+# launcher plus the simulation libraries, but not Streamlit). Used to size the
+# pool inside a memory-capped container: Streamlit Community Cloud gives an app
+# ~1 GB, so spawning one worker per CPU got the server OOM-killed mid-run.
+WORKER_MEMORY_MB = 220
 
 
 def _memory_headroom_mb() -> int | None:
