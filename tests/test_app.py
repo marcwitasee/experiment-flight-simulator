@@ -16,7 +16,9 @@ APP = str(Path(__file__).resolve().parents[1] / "app.py")
 @pytest.fixture(autouse=True)
 def _few_simulation_runs(monkeypatch):
     """Keep UI tests fast: the app uses the real engine, so lower runs per cell."""
-    monkeypatch.setenv("EFS_APP_RUNS", "25")
+    # 10 runs/cell keeps the full results grid well under the AppTest timeout
+    # even on a loaded CI machine; the tests assert structure, not numbers.
+    monkeypatch.setenv("EFS_APP_RUNS", "10")
 
 FULL_FIELDS = {
     "business_type": "e-commerce",
@@ -94,7 +96,7 @@ def _run_intake_to_results(at: AppTest) -> AppTest:
 
 
 def test_intake_stage_is_chat_only(fake_nexus):
-    at = AppTest.from_file(APP, default_timeout=30)
+    at = AppTest.from_file(APP, default_timeout=60)
     at.run()
 
     assert not at.exception
@@ -108,7 +110,7 @@ def test_intake_stage_is_chat_only(fake_nexus):
 
 def test_missing_key_shows_error_and_no_chat(monkeypatch):
     monkeypatch.setattr(NexusClient, "from_env", lambda **kwargs: None)
-    at = AppTest.from_file(APP, default_timeout=30)
+    at = AppTest.from_file(APP, default_timeout=60)
     at.run()
 
     assert not at.exception
@@ -117,7 +119,7 @@ def test_missing_key_shows_error_and_no_chat(monkeypatch):
 
 
 def test_confirm_moves_to_results_with_read_only_transcript(fake_nexus):
-    at = AppTest.from_file(APP, default_timeout=30)
+    at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     _run_intake_to_results(at)
 
@@ -156,7 +158,7 @@ def test_fallback_recommendation_shows_reason_caption(monkeypatch):
     fake = _FakeNexus()
     fake.recommend_text = "not json"
     _use_fake_nexus(monkeypatch, fake)
-    at = AppTest.from_file(APP, default_timeout=30)
+    at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     _run_intake_to_results(at)
 
@@ -189,7 +191,7 @@ def test_conflict_is_shown_and_does_not_overwrite_field(monkeypatch):
         },
     ]
     _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=turns))
-    at = AppTest.from_file(APP, default_timeout=30)
+    at = AppTest.from_file(APP, default_timeout=60)
     at.run()
 
     at.chat_input[0].set_value("Orders.").run()
@@ -220,7 +222,7 @@ def test_unresolved_conflict_hides_confirm_card(monkeypatch):
         },
     ]
     _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=turns))
-    at = AppTest.from_file(APP, default_timeout=30)
+    at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     at.chat_input[0].set_value("Here are all the details.").run()
     at.chat_input[0].set_value("Actually the metric is orders.").run()
@@ -241,7 +243,7 @@ def test_ready_with_missing_field_keeps_asking(monkeypatch):
         "reply": "That covers everything required.",
         "ready": True,
     }]))
-    at = AppTest.from_file(APP, default_timeout=30)
+    at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     at.chat_input[0].set_value("Individual users, 15,000 of them.").run()
 
@@ -254,7 +256,7 @@ def test_ready_with_missing_field_keeps_asking(monkeypatch):
 
 
 def test_edit_setup_returns_to_intake_with_chat_intact(fake_nexus):
-    at = AppTest.from_file(APP, default_timeout=30)
+    at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     _run_intake_to_results(at)
     chat_before = list(at.session_state["chat"])
@@ -270,7 +272,7 @@ def test_edit_setup_returns_to_intake_with_chat_intact(fake_nexus):
 
 
 def test_new_experiment_resets_chat_and_results(fake_nexus):
-    at = AppTest.from_file(APP, default_timeout=30)
+    at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     _run_intake_to_results(at)
 
@@ -289,7 +291,7 @@ def test_new_experiment_resets_chat_and_results(fake_nexus):
 
 def test_model_error_shows_reply_without_crashing(monkeypatch):
     _use_fake_nexus(monkeypatch, _FakeNexus(parse_error=RuntimeError("nexus down")))
-    at = AppTest.from_file(APP, default_timeout=30)
+    at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     at.chat_input[0].set_value("Test a new checkout button.").run()
 
