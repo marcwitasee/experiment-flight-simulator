@@ -8,6 +8,54 @@ The next person reads this note, runs the end-to-end check (golden question 1
 in the deployed app), then starts.
 
 ---
+## 2026-12-16 · Eng lead · MVP live + golden question 1
+
+**Done** (merged to `main`, PR #3 + follow-up `c92ef5b`)
+- Merged `stats-tuesday` (audit, three engine fixes, benchmark scenarios) into
+  `wed-audit-benchmarks`; contract change approved: `note` column on
+  `run_simulation` results. Merged the branch to `main` after CI green.
+- App UI test timeout fixed: `EFS_APP_RUNS=10` in `tests/test_app.py` and
+  AppTest timeout 60 s (the results-grid test was at ~30 s with 25 runs and
+  flipped with load; now ~3 s). Suite: 101 passing, ruff clean.
+- **Deployed** on Streamlit Community Cloud:
+  https://experiment-flight-simulator-5thoacuuva7xghccgczbz3.streamlit.app/
+  Repo `marcwitasee/experiment-flight-simulator`, branch `main`, file `app.py`,
+  Python 3.11 (dashboard default was 3.14), `FIREWORKS_API_KEY` in app secrets.
+- First deployed run crashed with "Oh no. Error running app" and no traceback:
+  the simulation pool spawned one worker per CPU (8 cells), each re-imports
+  app.py + Streamlit (~140 MB), and the ~1 GB app container OOM-killed the
+  server. Fix `c92ef5b`: worker count is now capped by free cgroup memory
+  (`WORKER_MEMORY_MB = 200`); 3 workers on the cloud box. Rebooted the app.
+- Ran golden question 1 (S1) in the deployed app. Result and numbers:
+  `docs/golden-run-2026-12-16.md`. Summary: heatmap renders, simulation 50.1 s,
+  6-step routing log 61.85 s end to end; numbers match the expected values.
+  Two findings: (1) intake put the 80 time windows into `n_units` instead of
+  50,000 customers (fields were corrected on the confirm card before running);
+  (2) Recommend picked user_level over the expected switchback because the app
+  runs switchback with 1-day blocks and carryover bias is −34.6%.
+- Tick-off: Mon, Tue, Wed milestones in `docs/build-plan.md`.
+
+**Tests**: CI green on `main` (`c92ef5b`); 101 passing locally. Golden question
+1 in the deployed app: ran, heatmap rendered, ~62 s end to end (slightly over
+the 60 s target).
+
+**Questions for you / blocked on**
+- S1 intake extraction: the model recorded the number of time windows as
+  `n_units`. Should the intake prompt clamp `n_units` to the customer count
+  when the unit is `window`/`region` (like TC2's region-count bug)?
+- S1 recommendation: with `block_days = 1` the app's switchback cell has
+  −34.6% carryover bias, so Recommend pushes back on switchback. Wire
+  `sweeps.sweep_block_days` (7-day blocks) into the app grid, or keep the
+  pushback and relabel S1's expected design?
+- Cloud runtime: simulation is 50 s on 3 memory-capped workers. Options:
+  lower the deployed default runs (e.g. 150), or accept ~62 s for now.
+
+**Start here next shift**
+- Run golden S2–S5 in the deployed app and record pass/fail in
+  `docs/golden-run-2026-12-16.md`; then start the Thu stats-lead items
+  (geo design) and eng-lead items (Plan step, benchmark scorer, red team).
+
+---
 ## 2026-12-16 · Stats lead · number audit + three fixes (branch `stats-tuesday`)
 
 **Done**

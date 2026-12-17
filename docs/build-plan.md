@@ -175,9 +175,9 @@ The last 10 minutes of every shift go to a written handoff, plus a 10-minute tal
 
 **Milestones**
 
-- [ ] Mon: both MVP designs pass validation
-- [ ] Tue: one question runs end to end
-- [ ] Wed: MVP live at a public URL
+- [x] Mon: both MVP designs pass validation
+- [x] Tue: one question runs end to end
+- [x] Wed: MVP live at a public URL
 - [ ] Fri: 4 designs × 3 failure modes pass tests; red team runs end to end; benchmark and baseline results in
 - [ ] Sat noon: feature freeze
 
