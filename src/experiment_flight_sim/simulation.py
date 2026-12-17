@@ -20,7 +20,7 @@ from concurrent.futures.process import BrokenProcessPool
 import numpy as np
 import pandas as pd
 
-from experiment_flight_sim.designs import switchback, user_level
+from experiment_flight_sim.designs import geo, switchback, user_level
 from experiment_flight_sim.engine import cell_metrics
 from experiment_flight_sim.failures import carryover, peeking, spillover, srm
 from experiment_flight_sim.intake import SIMULATION_DEFAULTS
@@ -87,6 +87,7 @@ RESULT_COLUMNS: tuple[str, ...] = (
     "false_positive_rate",
     "power",
     "ci_coverage",
+    "sd_estimate",
     "runtime_s",
     "note",
 )
@@ -130,8 +131,9 @@ def _cell_row(
     true_effect = float(spec.get("true_effect", 0.03))
     n_regions = int(spec.get("n_regions", SIMULATION_DEFAULTS["n_regions"]))
     if design == "geo" and n_regions < 2:
-        # No geo plug-in yet, but placeholder numbers for an impossible setup
-        # (one region: no cluster comparison is possible) would mislead.
+        # Only reachable for placeholder failures (novelty): geo is real for
+        # the engine failures, but placeholder numbers for an impossible setup
+        # (one region: no cluster comparison is possible) would still mislead.
         return {
             "design": design,
             "failure": failure,
@@ -197,6 +199,7 @@ def _cell_row(
         "false_positive_rate": round(float(np.clip(fpr + rng.normal(0.0, 0.005), 0.0, 1.0)), 4),
         "power": round(float(np.clip(power + rng.normal(0.0, 0.01), 0.0, 1.0)), 4),
         "ci_coverage": round(float(np.clip(coverage + rng.normal(0.0, 0.005), 0.0, 1.0)), 4),
+        "sd_estimate": float("nan"),
         "runtime_s": round(float(n_runs * rng.uniform(0.002, 0.008)), 2),
         "note": "",
     }
@@ -204,7 +207,7 @@ def _cell_row(
 
 # Cells the real engine can simulate. Everything else still returns the stub's
 # placeholder numbers until its plug-in lands; see ``is_simulated``.
-REAL_DESIGNS = {"user_level": user_level, "switchback": switchback}
+REAL_DESIGNS = {"user_level": user_level, "switchback": switchback, "geo": geo}
 REAL_FAILURES: dict[str, object] = {
     "none": None,
     "spillover": spillover,
@@ -244,6 +247,7 @@ def _real_cell_row(
             "false_positive_rate": float("nan"),
             "power": float("nan"),
             "ci_coverage": float("nan"),
+            "sd_estimate": float("nan"),
             "runtime_s": round(time.perf_counter() - start, 2),
             "note": str(exc),
         }
@@ -257,6 +261,7 @@ def _real_cell_row(
         "false_positive_rate": round(metrics["false_positive_rate"], 4),
         "power": round(metrics["power"], 4),
         "ci_coverage": round(metrics["ci_coverage"], 4),
+        "sd_estimate": round(metrics["sd_estimate"], 6),
         "runtime_s": round(time.perf_counter() - start, 2),
         "note": "",
     }
@@ -293,9 +298,11 @@ def run_simulation(
     pandas.DataFrame
         Columns: ``design``, ``failure``, ``n_runs``, ``true_effect``,
         ``mean_estimate``, ``bias_pct``, ``false_positive_rate``, ``power``,
-        ``ci_coverage``, ``runtime_s``, ``note``. ``note`` is empty for normal
-        cells; when a design refuses an impossible spec, the cell's metrics are
-        NaN and ``note`` carries the reason.
+        ``ci_coverage``, ``sd_estimate``, ``runtime_s``, ``note``.
+        ``sd_estimate`` is the spread of the per-run estimates (NaN for stub
+        cells); ``note`` is empty for normal cells, and when a design refuses
+        an impossible spec the cell's metrics are NaN and ``note`` carries the
+        reason.
     """
     _validate_inputs(spec, designs, failures, n_runs)
 

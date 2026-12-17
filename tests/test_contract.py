@@ -31,6 +31,15 @@ def test_one_row_per_cell():
     assert set(result["failure"]) == {"none", "spillover"}
 
 
+def test_sd_estimate_column_on_grid_rows():
+    """sd_estimate is the per-run spread: finite for real cells, NaN for stubs."""
+    result = run_simulation(SPEC, ["user_level", "cuped"], ["none"], n_runs=10)
+    assert "sd_estimate" in result.columns
+    by_design = result.set_index("design")["sd_estimate"]
+    assert by_design.loc["user_level"] > 0
+    assert np.isnan(by_design.loc["cuped"])
+
+
 def test_deterministic_for_a_seed():
     first = run_simulation(SPEC, list(DESIGNS), list(FAILURES), n_runs=10, seed=7)
     second = run_simulation(SPEC, list(DESIGNS), list(FAILURES), n_runs=10, seed=7)
@@ -67,8 +76,9 @@ def test_null_effect_with_stub_designs_does_not_crash():
         {**SPEC, "true_effect": 0.0}, ["user_level", "geo", "cuped"], ["none"], n_runs=5
     )
     assert len(result) == 3
-    stub_bias = result.set_index("design").loc[["geo", "cuped"], "bias_pct"]
-    assert stub_bias.isna().all()
+    by_design = result.set_index("design")["bias_pct"]
+    assert np.isnan(by_design.loc["cuped"])  # still a placeholder cell
+    assert by_design.loc["geo"] == 0.0  # geo is real now: bias is defined as 0
 
 
 def test_switchback_with_one_day_returns_note_instead_of_crashing():
@@ -100,7 +110,7 @@ def test_geo_with_one_region_returns_note_instead_of_placeholders():
     result = run_simulation({**SPEC, "n_regions": 1}, ["geo"], ["none"], n_runs=5)
     row = result.iloc[0]
     assert np.isnan(row["bias_pct"])
-    assert row["note"] == "geo needs at least 2 regions or groups"
+    assert row["note"] == "geo needs at least 4 regions or groups (2 per side)"
 
 
 def test_switchback_with_two_regions_still_runs():

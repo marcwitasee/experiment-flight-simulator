@@ -33,22 +33,40 @@ COVERAGE_RANGE = (0.93, 0.97)
 FPR_RANGE = (0.03, 0.07)
 
 
-def pass_limits(n_runs: int) -> dict[str, float]:
+def pass_limits(
+    n_runs: int,
+    sd_estimate: float | None = None,
+    true_effect: float | None = None,
+) -> dict[str, float]:
     """Pass limits for a cell with ``n_runs`` Monte Carlo runs.
 
     The hard-coded bands above assume 500 runs. At other run counts the
     binomial noise on a 5% rate changes, so these limits widen or shrink to
     5% / 95% ± 2 standard errors: ~0.069 / 0.931 at 500 runs, ~0.081 / 0.919
-    at 200. Bias stays at 5% of the true effect — cell metrics do not report
-    the SD of the estimates, so no Monte Carlo term is added to it.
+    at 200.
+
+    The bias limit is 5% of the true effect, plus 3 Monte Carlo standard
+    errors of the mean estimate when ``sd_estimate`` (spread of the per-run
+    estimates) and ``true_effect`` are both given and finite:
+    ``5 + 300 * sd_estimate / (sqrt(n_runs) * |true_effect|)``. A low-power
+    design (e.g. geo with 20 regions) has a large sd, so its noisy bias is not
+    flagged as a break; without the inputs the limit stays at 5%. Bias gets 3
+    standard errors rather than the 2 used for rates because many cells are
+    checked per run, and 2 SE still let noise through as false alarms.
     """
     if n_runs <= 0:
         raise ValueError("n_runs must be positive")
     half_width = 2.0 * float(np.sqrt(0.05 * 0.95 / n_runs))
+    bias_max = MAX_ABS_BIAS_PCT
+    if sd_estimate is not None and true_effect is not None:
+        sd = float(sd_estimate)
+        effect = float(true_effect)
+        if np.isfinite(sd) and np.isfinite(effect) and effect != 0:
+            bias_max = MAX_ABS_BIAS_PCT + 300.0 * sd / (np.sqrt(n_runs) * abs(effect))
     return {
         "fpr_max": 0.05 + half_width,
         "coverage_min": 0.95 - half_width,
-        "bias_max_pct": MAX_ABS_BIAS_PCT,
+        "bias_max_pct": float(bias_max),
     }
 
 

@@ -224,22 +224,35 @@ def _sweep_cell(
     return _cell(design, problem, verdict, at, headline, detail, fix)
 
 
+def _bias_within_limit(row: Mapping[str, object], n_runs: int) -> bool:
+    """|bias_pct| under the bias limit, widened by the row's own MC noise."""
+    bias = float(row.get("bias_pct", float("nan")))
+    if not np.isfinite(bias):
+        return False
+    limit = pass_limits(
+        n_runs,
+        sd_estimate=row.get("sd_estimate"),
+        true_effect=row.get("true_effect"),
+    )["bias_max_pct"]
+    return abs(bias) < limit
+
+
 def _recommended_block(block_sweep: pd.DataFrame, n_runs: int) -> int | None:
     """Shortest block length within the bias limit, else the least-biased one.
 
-    Mirrors ``sweeps.sweep_block_days``'s recommendation rule.
+    Mirrors ``sweeps.sweep_block_days``'s recommendation rule, including the
+    Monte Carlo widening of the bias limit.
     """
     if block_sweep is None or block_sweep.empty:
         return None
-    limit = pass_limits(n_runs)["bias_max_pct"]
-    biases = block_sweep["bias_pct"].astype(float).abs()
-    ok = block_sweep[biases < limit]
-    if len(ok):
-        return int(ok["block_days"].min())
-    finite = block_sweep[biases.notna()]
-    if finite.empty:
+    records = block_sweep.to_dict("records")
+    ok = [r for r in records if _bias_within_limit(r, n_runs)]
+    if ok:
+        return int(min(int(r["block_days"]) for r in ok))
+    finite = [r for r in records if np.isfinite(float(r.get("bias_pct", float("nan"))))]
+    if not finite:
         return None
-    least = finite.loc[finite["bias_pct"].astype(float).abs().idxmin()]
+    least = min(finite, key=lambda r: abs(float(r["bias_pct"])))
     return int(least["block_days"])
 
 
@@ -264,7 +277,7 @@ def _block_sweep_cell(
             design, "carryover", "cant_run", None, CANT_RUN_HEADLINE,
             "this design can't run with your setup", "",
         )
-    if abs(bias) < pass_limits(n_runs)["bias_max_pct"]:
+    if _bias_within_limit(row, n_runs):
         return _cell(
             design, "carryover", "works", None,
             f"Works with {best}-day turns",

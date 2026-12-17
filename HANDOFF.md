@@ -34,7 +34,11 @@ in the deployed app), then starts.
 - **Contract change, needs your OK:** `run_simulation` results gained a
   `note` column ("" normally; the refusal reason for impossible specs).
   `docs/interface-contract.md` updated. The sweep's 3-tuple return is a
-  separate-layer change, not a `run_simulation` contract change.
+  separate-layer change, not a `run_simulation` contract change. (Added
+  2026-12-17, also pending OK: `sd_estimate` — SD of the per-run estimates —
+  on grid and sweep rows; `pass_limits(n_runs, sd_estimate, true_effect)`
+  widens the bias limit by 3 Monte Carlo standard errors so a noisy low-power
+  design like geo is not flagged as a break.)
 - Benchmark: `docs/benchmark-scenarios.md`, 17 scenarios (S1–S5 golden), each
   with expected spec, design and main risk. Includes traps: user asks for the
   wrong design, wrong metric, unit mismatch, hidden carryover, missing info.
@@ -151,74 +155,6 @@ the 60 s target).
 - Run golden S2–S5 in the deployed app and record pass/fail in
   `docs/golden-run-2026-12-16.md`; then start the Thu stats-lead items
   (geo design) and eng-lead items (Plan step, benchmark scorer, red team).
-
----
-## 2026-12-16 · Stats lead · number audit + three fixes (branch `stats-tuesday`)
-
-**Done**
-- Audited the engine's numbers: `scripts/audit_numbers.py`, full report in
-  `docs/audit-2026-12-16.md`. 17 PASS / 0 FAIL after fixes (2 remaining rows
-  are geo/cuped placeholders, marked STUB). Headlines: simulated power matches
-  the analytic formula (0.2pp at 50k users, 2.3pp at 20k); spillover leaves
-  user-level at 71% of the effect and switchback untouched; peeking FPR 11%;
-  null FPR 4–5%.
-- Fix 1: stub cells no longer divide by zero under `true_effect=0`; bias is
-  NaN, mirroring the real engine's guard.
-- Fix 2: `sweep_block_days` now returns `(table, best, note)`. When no block
-  length is unbiased (the norm: carryover decays geometrically, so 7-day
-  blocks still carry ≈ −6pp bias), it recommends the least-biased block plus
-  "consider a washout (drop the first day of each block)". The audit rule for
-  7-day blocks is |bias| < 10%; the old < 5% expectation was wrong, not the
-  engine.
-- Fix 3: switchback `assign` raises ValueError when `days < 2 * block_days`
-  (fewer than 2 full time blocks → unreliable or degenerate fit; e.g. 1 day,
-  or 10 days with 7-day blocks). The check uses the spec, not the data, because
-  `validate_failure` passes coarsely binned data (all rows day=0).
-  `run_simulation` catches it and returns NaN metrics + the message.
-- **Contract change, needs your OK:** `run_simulation` results gained a
-  `note` column ("" normally; the refusal reason for impossible specs).
-  `docs/interface-contract.md` updated. The sweep's 3-tuple return is a
-  separate-layer change, not a `run_simulation` contract change.
-- Benchmark: `docs/benchmark-scenarios.md`, 17 scenarios (S1–S5 golden), each
-  with expected spec, design and main risk. Includes traps: user asks for the
-  wrong design, wrong metric, unit mismatch, hidden carryover, missing info.
-- **Prompt rules per step** at the bottom of that file: Intake (I1–I3),
-  Plan (P1–P5), Recommend (R0–R12). Please paste each block into its prompt.
-  P1–P4 matter: they make Plan add spillover/carryover/peeking/SRM to the grid,
-  otherwise Recommend has no numbers to explain. R0 = base the design on the
-  simulation numbers; when a rule disagrees, say which assumption flips it.
-- Tests: +4 (null-effect stubs don't crash; days=1 returns the note; assign
-  guard raises; days=10 / block_days=7 is refused). Block-sweep test updated:
-  it compares endpoints (1-day most biased, 7-day least, < 10pp) because at
-  150 runs the 2d/3d pair is within Monte Carlo noise; the 500-run audit
-  enforces the full trend and passes.
-
-**In progress**
-- Nothing mid-flight.
-
-**Tests**: full suite 97 passing locally (4:21) + the new days=10 guard test.
-CI on `stats-tuesday`: <green / check>. Flaky:
-`test_confirm_moves_to_results_with_read_only_transcript` sits at the 30 s
-AppTest timeout and flips with machine load (also fails on a clean checkout of
-the previous commit). Pre-existing, not from today's fixes.
-
-**Decisions made** (and why)
-- Keep the gradually-fading carryover model: more realistic, and "longer blocks
-  help but don't fully fix it → washout" is a good demo story.
-- Intake also captures `shared_resource` and `cluster_type` (rule I3); like the
-  other intake fields, they're agent-only (Intake → Plan → Recommend), not
-  contract keys.
-
-**Questions for you / blocked on**
-- OK with the new `note` column in `run_simulation` results? The UI should show
-  it when a cell's metrics are NaN.
-- App-test timeout: fewer runs (`EFS_APP_RUNS`), a higher AppTest timeout, or
-  drop `srm`/`novelty` from the app grid? I'd drop SRM (we agreed it's a
-  guardrails note, not a grid cell).
-
-**Start here next shift** (stats lead)
-- Thu: geo/cluster design with small-sample correction + design-effect test
-  (1 + (m − 1) × ICC). Enables the SaaS seats demo (cluster = account).
 
 ---
 

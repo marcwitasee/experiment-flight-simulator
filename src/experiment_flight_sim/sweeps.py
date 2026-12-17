@@ -61,6 +61,8 @@ SWEEP_COLUMNS: tuple[str, ...] = (
     "false_positive_rate",
     "power",
     "ci_coverage",
+    "sd_estimate",
+    "true_effect",
     "breaks",
     "reasons",
     "note",
@@ -72,10 +74,16 @@ def break_reasons(row: Mapping[str, object], n_runs: int) -> list[str]:
 
     The false-positive and coverage limits come from ``pass_limits(n_runs)``
     (5% / 95% ± 2 Monte Carlo standard errors) instead of the 500-run
-    validation bands, so a 200-run sweep does not flag noise as a break.
-    Rows with NaN metrics (a design that cannot run this spec) never break.
+    validation bands. The bias limit also widens by the row's own Monte Carlo
+    noise when ``sd_estimate`` and ``true_effect`` are present (a low-power
+    design like geo is noisy, not broken). Rows with NaN metrics (a design
+    that cannot run this spec) never break.
     """
-    limits = pass_limits(n_runs)
+    limits = pass_limits(
+        n_runs,
+        sd_estimate=row.get("sd_estimate"),
+        true_effect=row.get("true_effect"),
+    )
     bias = float(row["bias_pct"])
     fpr = float(row["false_positive_rate"])
     coverage = float(row["ci_coverage"])
@@ -119,6 +127,8 @@ def _sweep_row(args: tuple) -> dict[str, object]:
             "false_positive_rate": float("nan"),
             "power": float("nan"),
             "ci_coverage": float("nan"),
+            "sd_estimate": float("nan"),
+            "true_effect": float(full_spec["true_effect"]),
             "breaks": False,
             "reasons": [],
             "note": str(exc),
@@ -130,6 +140,8 @@ def _sweep_row(args: tuple) -> dict[str, object]:
         "false_positive_rate": round(metrics["false_positive_rate"], 4),
         "power": round(metrics["power"], 4),
         "ci_coverage": round(metrics["ci_coverage"], 4),
+        "sd_estimate": round(metrics["sd_estimate"], 6),
+        "true_effect": metrics["true_effect"],
         "breaks": bool(reasons),
         "reasons": reasons,
         "note": "",
@@ -259,18 +271,41 @@ def sweep_block_days(
     block_options: tuple[int, ...] = BLOCK_OPTIONS,
     n_runs: int = 200,
     seed: int = 42,
-) -> tuple[pd.DataFrame, int, str | None]:
+) -> tuple[pd.DataFrame, int | None, str | None]:
     """Switchback x carryover for each block length.
 
     Returns one row per block length (block_days, bias_pct, power, ci_coverage,
-    false_positive_rate), the recommended block length — the shortest unbiased
-    one, or the least-biased one when every option is biased — and ``None`` or
-    a washout note for that fallback case.
+    false_positive_rate, sd_estimate, true_effect, note), the recommended
+    block length — the shortest unbiased one, or the least-biased one when
+    every option is biased — and ``None`` or a note. The note is a washout
+    suggestion in the biased fallback case, or the design's own refusal message
+    when it cannot run the spec at all (then ``best`` is None). "Unbiased" is
+    judged against ``pass_limits`` widened by each row's own Monte Carlo noise
+    (``sd_estimate``).
     """
     rows = []
     for block in block_options:
         rng = np.random.default_rng([seed, block])
-        m = cell_metrics(switchback, carryover, {**spec, "block_days": block}, n_runs, rng)
+        try:
+            m = cell_metrics(
+                switchback, carryover, {**spec, "block_days": block}, n_runs, rng
+            )
+        except ValueError as exc:
+            # The design refused the spec (e.g. fewer than 2 regions): record
+            # the reason on the row instead of raising, like _sweep_row.
+            rows.append(
+                {
+                    "block_days": block,
+                    "bias_pct": float("nan"),
+                    "power": float("nan"),
+                    "ci_coverage": float("nan"),
+                    "false_positive_rate": float("nan"),
+                    "sd_estimate": float("nan"),
+                    "true_effect": float(spec.get("true_effect", float("nan"))),
+                    "note": str(exc),
+                }
+            )
+            continue
         rows.append(
             {
                 "block_days": block,
@@ -278,11 +313,25 @@ def sweep_block_days(
                 "power": m["power"],
                 "ci_coverage": m["ci_coverage"],
                 "false_positive_rate": m["false_positive_rate"],
+                "sd_estimate": m["sd_estimate"],
+                "true_effect": m["true_effect"],
+                "note": "",
             }
         )
     table = pd.DataFrame(rows)
-    ok = table[table["bias_pct"].abs() < pass_limits(n_runs)["bias_max_pct"]]
+    within = [
+        abs(float(bias))
+        < pass_limits(n_runs, sd, true_effect)["bias_max_pct"]
+        for bias, sd, true_effect in zip(
+            table["bias_pct"], table["sd_estimate"], table["true_effect"], strict=True
+        )
+    ]
+    ok = table[within]
     if len(ok):
         return table, int(ok["block_days"].min()), None
-    least_biased = table.loc[table["bias_pct"].abs().idxmin()]
+    finite = table[table["bias_pct"].notna()]
+    if finite.empty:
+        message = next((str(n) for n in table["note"] if str(n)), "can't run with this setup")
+        return table, None, message
+    least_biased = finite.loc[finite["bias_pct"].abs().idxmin()]
     return table, int(least_biased["block_days"]), WASHOUT_NOTE

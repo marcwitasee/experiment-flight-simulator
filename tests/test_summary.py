@@ -285,6 +285,21 @@ def test_break_rule_follows_pass_limits_n_runs():
     ] == "breaks_at_smallest"
 
 
+def test_noisy_low_power_bias_is_not_flagged_in_summary():
+    """geo-like row: +17% bias with a large sd at 200 runs is noise, not a break."""
+    sweeps = make_sweeps(
+        {
+            "design": "geo", "failure": "spillover", "param": "spillover_leak",
+            "intensity": 0.3, "bias_pct": 17.0, "false_positive_rate": 0.055,
+            "power": 0.05, "ci_coverage": 0.945, "sd_estimate": 0.07,
+            "true_effect": 0.03, "breaks": False, "reasons": [], "note": "",
+        }
+    )
+    table = crash_test_summary(make_grid(("geo", "none", 0.05)), sweeps, N_RUNS)
+    assert cell_of(table, "geo", "spillover")["verdict"] == "never_breaks"
+    assert cell_of(table, "geo", "none")["verdict"] == "underpowered"
+
+
 # ------------------------------------------------------------------ wording
 
 def test_no_jargon_in_headline_or_detail():
