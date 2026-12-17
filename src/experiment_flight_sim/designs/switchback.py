@@ -30,8 +30,21 @@ def _block(data: pd.DataFrame, spec: dict | None = None) -> np.ndarray:
 
 
 def assign(data: pd.DataFrame, spec: dict, rng: np.random.Generator) -> np.ndarray:
-    """0/1 treatment per row, drawn independently for each (cluster, block)."""
+    """0/1 treatment per row, drawn independently for each (cluster, block).
+
+    Raises ValueError when the spec allows fewer than 2 full time blocks
+    (days < 2 x block_days): there is nothing to switch back between and the
+    estimator would be degenerate (more parameters than cluster x day cells).
+    The count comes from the spec, not the data — callers may pass data
+    coarsely binned (e.g. one row for the whole test).
+    """
     split = float(spec.get("split", 0.5))
+    days = int(spec["days"])
+    block_days = int(spec.get("block_days", BLOCK_DAYS))
+    if days < 2 * block_days:
+        raise ValueError(
+            "switchback needs at least 2 time blocks (days >= 2 x block_days)"
+        )
     cluster = data["cluster_id"].to_numpy()
     block = _block(data, spec)
     n_clusters = int(cluster.max()) + 1

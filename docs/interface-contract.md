@@ -50,7 +50,12 @@ still accepts every name in `FAILURES`.
 ### Returned columns
 
 `design`, `failure`, `n_runs`, `true_effect`, `mean_estimate`, `bias_pct`,
-`false_positive_rate`, `power`, `ci_coverage`, `runtime_s`
+`false_positive_rate`, `power`, `ci_coverage`, `runtime_s`, `note`
+
+- `note` — empty string for normal cells. When a design refuses an impossible
+  spec (e.g. switchback with fewer than 2 time blocks), the cell's metrics are
+  NaN and `note` carries the reason for the UI. Added 2026-12-16; see
+  `HANDOFF.md`.
 
 ## Change rule
 

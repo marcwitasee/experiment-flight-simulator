@@ -8,6 +8,53 @@ The next person reads this note, runs the end-to-end check (golden question 1
 in the deployed app), then starts.
 
 ---
+## 2026-12-16 · Stats lead · number audit + three fixes (branch `stats-tuesday`)
+
+**Done**
+- Audited the engine's numbers: `scripts/audit_numbers.py`, full report in
+  `docs/audit-2026-12-16.md`. 17 PASS / 0 FAIL after fixes (2 remaining rows
+  are geo/cuped placeholders, marked STUB). Headlines: simulated power matches
+  the analytic formula (0.2pp at 50k users, 2.3pp at 20k); spillover leaves
+  user-level at 71% of the effect and switchback untouched; peeking FPR 11%;
+  null FPR 4–5%.
+- Fix 1: stub cells no longer divide by zero under `true_effect=0` — bias is
+  NaN, mirroring the real engine's guard.
+- Fix 2: `sweep_block_days` now returns `(table, best, note)`. When no block
+  length is unbiased (the norm: carryover decays geometrically, so 7-day
+  blocks still carry ≈ −6pp bias), it recommends the least-biased block plus
+  "consider a washout (drop the first day of each block)". The audit rule for
+  7-day blocks is |bias| < 10% — the old <5% expectation was wrong, not the
+  engine.
+- Fix 3: switchback `assign` raises ValueError when `days < 2 * block_days`
+  (fewer than 2 full time blocks → degenerate OLS with NaN SEs; that was the
+  1-day edge case). `run_simulation` catches it and returns NaN metrics + the
+  message.
+- **Contract change, needs your OK:** `run_simulation` results gained a
+  `note` column ("" normally; the refusal reason for impossible specs).
+  `docs/interface-contract.md` updated. The sweep's 3-tuple return is a
+  separate-layer change, not a `run_simulation` contract change.
+- Tests: +3 (null-effect stubs don't crash; days=1 returns the note; assign
+  guard raises) and the block-sweep test updated to the new rule.
+
+**In progress**
+- Nothing mid-flight. Not committed yet — review first.
+
+**Tests**: full suite 97 passing locally (4:21). One flaky note:
+`test_confirm_moves_to_results_with_read_only_transcript` sits at the 30 s
+AppTest timeout and flips with machine load (failed in the morning run and on
+a clean checkout of the last commit; passed when idle). Pre-existing, not from
+today's fixes.
+
+**Questions for you / blocked on**
+- OK with the `note` column (contract change above)?
+- The app-test timeout: fewer runs (`EFS_APP_RUNS`), a higher AppTest timeout,
+  or drop `srm`/`novelty` from the app grid per your Dec 15 note?
+
+**Start here next shift** (stats lead)
+- Benchmark scenarios: 15–20 with hand-labeled expected spec and design
+  (5 golden) — still to write (`docs/benchmark-scenarios.md`).
+
+---
 ## 2026-12-15 · Stats lead · ~4 h
 
 **Done** (branch `stats-tuesday`)

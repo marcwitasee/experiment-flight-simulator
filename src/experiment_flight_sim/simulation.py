@@ -54,6 +54,7 @@ RESULT_COLUMNS: tuple[str, ...] = (
     "power",
     "ci_coverage",
     "runtime_s",
+    "note",
 )
 
 # Plausible power by design for the +3% default effect (fake, stub only).
@@ -127,7 +128,13 @@ def _cell_row(
             recovery *= 1.0 + 0.02 * carry
 
     mean_estimate = true_effect * recovery * (1.0 + rng.normal(0.0, 0.01))
-    bias_pct = (mean_estimate - true_effect) / true_effect * 100.0
+    # Mirror the real engine's zero-effect guard (engine.cell_metrics): with no
+    # true effect, bias is undefined — NaN, not a ZeroDivisionError.
+    bias_pct = (
+        float("nan")
+        if true_effect == 0
+        else (mean_estimate - true_effect) / true_effect * 100.0
+    )
 
     return {
         "design": design,
@@ -140,6 +147,7 @@ def _cell_row(
         "power": round(float(np.clip(power + rng.normal(0.0, 0.01), 0.0, 1.0)), 4),
         "ci_coverage": round(float(np.clip(coverage + rng.normal(0.0, 0.005), 0.0, 1.0)), 4),
         "runtime_s": round(float(n_runs * rng.uniform(0.002, 0.008)), 2),
+        "note": "",
     }
 
 
@@ -167,7 +175,27 @@ def _real_cell_row(
     full_spec = {**SIMULATION_DEFAULTS, **spec}
     rng = np.random.default_rng([seed, DESIGNS.index(design), FAILURES.index(failure)])
     start = time.perf_counter()
-    metrics = cell_metrics(REAL_DESIGNS[design], REAL_FAILURES[failure], full_spec, n_runs, rng)
+    try:
+        metrics = cell_metrics(
+            REAL_DESIGNS[design], REAL_FAILURES[failure], full_spec, n_runs, rng
+        )
+    except ValueError as exc:
+        # A design can refuse an impossible spec (e.g. switchback with fewer
+        # than 2 time blocks). Return NaN metrics plus its message so the app
+        # shows the reason instead of crashing.
+        return {
+            "design": design,
+            "failure": failure,
+            "n_runs": int(n_runs),
+            "true_effect": float(full_spec["true_effect"]),
+            "mean_estimate": float("nan"),
+            "bias_pct": float("nan"),
+            "false_positive_rate": float("nan"),
+            "power": float("nan"),
+            "ci_coverage": float("nan"),
+            "runtime_s": round(time.perf_counter() - start, 2),
+            "note": str(exc),
+        }
     return {
         "design": design,
         "failure": failure,
@@ -179,6 +207,7 @@ def _real_cell_row(
         "power": round(metrics["power"], 4),
         "ci_coverage": round(metrics["ci_coverage"], 4),
         "runtime_s": round(time.perf_counter() - start, 2),
+        "note": "",
     }
 
 
@@ -213,7 +242,9 @@ def run_simulation(
     pandas.DataFrame
         Columns: ``design``, ``failure``, ``n_runs``, ``true_effect``,
         ``mean_estimate``, ``bias_pct``, ``false_positive_rate``, ``power``,
-        ``ci_coverage``, ``runtime_s``.
+        ``ci_coverage``, ``runtime_s``, ``note``. ``note`` is empty for normal
+        cells; when a design refuses an impossible spec, the cell's metrics are
+        NaN and ``note`` carries the reason.
     """
     _validate_inputs(spec, designs, failures, n_runs)
 

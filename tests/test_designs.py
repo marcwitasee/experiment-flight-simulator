@@ -60,3 +60,31 @@ def test_validate_failure_rejects_crashing_module():
     bad = types.SimpleNamespace(INTENSITY_KEY="x", apply=apply)
     result = validate_failure(bad, user_level)
     assert not result["passed"] and "boom" in result["error"]
+
+
+def test_switchback_rejects_fewer_than_two_time_blocks():
+    """days=1 with 1-day blocks leaves a single block; assign refuses."""
+    import numpy as np
+
+    from experiment_flight_sim.data import generate_data
+    from experiment_flight_sim.validation import VALIDATION_SPEC
+
+    rng = np.random.default_rng(0)
+    spec = {**VALIDATION_SPEC, "days": 1, "block_days": 1}
+    data = generate_data(spec, rng)
+    with pytest.raises(ValueError, match="switchback needs at least 2 time blocks"):
+        switchback.assign(data, spec, rng)
+
+
+def test_switchback_rejects_days_under_two_blocks():
+    """days=10 with 7-day blocks gives one full block plus 3 stray days: refuse."""
+    import numpy as np
+
+    from experiment_flight_sim.data import generate_data
+    from experiment_flight_sim.validation import VALIDATION_SPEC
+
+    rng = np.random.default_rng(0)
+    spec = {**VALIDATION_SPEC, "days": 10, "block_days": 7}
+    data = generate_data(spec, rng)
+    with pytest.raises(ValueError, match="switchback needs at least 2 time blocks"):
+        switchback.assign(data, spec, rng)
