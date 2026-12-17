@@ -37,11 +37,13 @@ FAILURE_PLAIN: dict[str, str] = {
 }
 LOW_POWER = 0.80
 
+# Light pastel fills with dark text read on both Streamlit themes; labels
+# inherit the page's text colour instead of hard-coding a theme colour.
 _COLORS: dict[str, tuple[str, str]] = {
-    "red": ("#3a1414", "#ff8a80"),
-    "amber": ("#3a2f12", "#ffd180"),
-    "green": ("#122b18", "#8ce99a"),
-    "grey": ("#1f1f1f", "#9e9e9e"),
+    "red": ("#fde2e1", "#8a1c1c"),
+    "amber": ("#fff0d1", "#7a4a00"),
+    "green": ("#dcf5e3", "#145a2a"),
+    "grey": ("#e9e9e9", "#555555"),
 }
 
 
@@ -265,8 +267,10 @@ def build_matrix(
 def render_matrix_html(matrix: Mapping[str, Any]) -> str:
     """Render the matrix as a dark-theme HTML table (cells carry CSS classes)."""
     header_cells = "".join(
-        '<th style="text-align:left;padding:8px;color:#ddd;font-weight:600;'
-        'border-bottom:1px solid #444;">' + html.escape(str(column), quote=False) + "</th>"
+        '<th style="text-align:left;padding:8px;color:inherit;font-weight:600;'
+        'border-bottom:1px solid rgba(128,128,128,0.4);">'
+        + html.escape(str(column), quote=False)
+        + "</th>"
         for column in matrix["columns"]
     )
     body: list[str] = []
@@ -278,20 +282,20 @@ def render_matrix_html(matrix: Mapping[str, Any]) -> str:
             cells.append(
                 f'<td class="matrix-cell {cell["status"]}" '
                 f'style="background:{background};color:{foreground};'
-                "border:1px solid #333;border-radius:6px;padding:8px;"
+                "border:1px solid rgba(128,128,128,0.35);border-radius:6px;padding:8px;"
                 'vertical-align:top;font-size:0.85rem;">'
                 + text_html
                 + "</td>"
             )
         body.append(
-            '<tr><th style="text-align:left;padding:8px;color:#eee;'
+            '<tr><th style="text-align:left;padding:8px;color:inherit;'
             'font-weight:600;">' + html.escape(row["design_label"], quote=False) + "</th>"
             + "".join(cells)
             + "</tr>"
         )
     return (
         '<table class="design-failure-matrix" style="width:100%;'
-        'border-collapse:separate;border-spacing:4px;color:#eee;">'
+        'border-collapse:separate;border-spacing:4px;color:inherit;">'
         f"<thead><tr><th></th>{header_cells}</tr></thead>"
         "<tbody>" + "".join(body) + "</tbody></table>"
     )
@@ -330,8 +334,8 @@ def srm_bar_text(results: pd.DataFrame | None, designs: Sequence[str] | None = N
 def render_srm_bar(text: str) -> str:
     """Red full-width bar shown directly under the matrix when srm is planned."""
     return (
-        '<div class="srm-bar srm-bar-red" style="background:#3a1414;color:#ff8a80;'
-        "border:1px solid #5a1f1f;border-radius:6px;padding:10px 12px;margin-top:8px;"
+        '<div class="srm-bar srm-bar-red" style="background:#fde2e1;color:#8a1c1c;'
+        "border:1px solid #e3a5a0;border-radius:6px;padding:10px 12px;margin-top:8px;"
         'font-size:0.9rem;width:100%;box-sizing:border-box;">'
         + html.escape(text, quote=False)
         + "</div>"

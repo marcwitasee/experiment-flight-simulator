@@ -1,12 +1,15 @@
 """Offline tests for failure-intensity sweeps (sweeps.py)."""
 
 import pandas as pd
+import pytest
 
 from experiment_flight_sim import run_simulation
 from experiment_flight_sim.sweeps import (
     FAILURE_SWEEPS,
     SWEEP_COLUMNS,
+    _sweep_jobs,
     break_even,
+    sweep_block_days,
     sweep_cells,
     sweep_failure,
     sweep_summary,
@@ -166,3 +169,112 @@ def test_sweep_summary_reports_a_noisy_point_separately_from_no_break():
     )
     clean_row = sweep_summary(clean)[0]
     assert clean_row["noisy_at"] is None and clean_row["noisy_at_label"] is None
+
+
+def test_sweep_cells_reuses_grid_rows_for_default_intensity(monkeypatch):
+    import experiment_flight_sim.sweeps as sweeps_mod
+
+    spec = {**SPEC, "n_users": 5_000}
+    grid = run_simulation(
+        spec, ["user_level"], ["none", "spillover", "carryover"], n_runs=20, seed=42
+    )
+    plain = sweep_cells(spec, ["user_level"], ["spillover", "carryover"], n_runs=20, seed=42)
+    calls = []
+    real = sweeps_mod._sweep_row
+
+    def counting(args):
+        calls.append(args)
+        return real(args)
+
+    monkeypatch.setattr(sweeps_mod, "_sweep_row", counting)
+    reused = sweep_cells(
+        spec,
+        ["user_level"],
+        ["spillover", "carryover"],
+        n_runs=20,
+        seed=42,
+        grid_results=grid,
+    )
+    # 5 spillover + 3 carryover points; the defaults (0.3, 0.5) come from the grid.
+    assert len(calls) == 6
+    defaults = {"spillover_leak": 0.30, "peek_daily": 7.0, "carryover": 0.50}
+    assert all(args[4] != defaults[args[3]] for args in calls)
+    pd.testing.assert_frame_equal(reused.reset_index(drop=True), plain.reset_index(drop=True))
+
+
+def test_sweep_reuses_the_spec_default_not_a_hard_coded_one(monkeypatch):
+    import experiment_flight_sim.sweeps as sweeps_mod
+
+    spec = {**SPEC, "n_users": 5_000, "carryover": 0.75}
+    grid = run_simulation(spec, ["user_level"], ["none", "carryover"], n_runs=20, seed=42)
+    calls = []
+    real = sweeps_mod._sweep_row
+    monkeypatch.setattr(
+        sweeps_mod, "_sweep_row", lambda args: (calls.append(args), real(args))[1]
+    )
+    reused = sweep_cells(
+        spec, ["user_level"], ["carryover"], n_runs=20, seed=42, grid_results=grid
+    )
+    assert len(calls) == 2  # 0.25 and 0.5 simulated; the spec's 0.75 is reused
+    row = reused[reused["intensity"] == 0.75].iloc[0]
+    grid_row = grid[grid["failure"] == "carryover"].iloc[0]
+    assert row["bias_pct"] == pytest.approx(grid_row["bias_pct"])
+    assert row["ci_coverage"] == pytest.approx(grid_row["ci_coverage"])
+
+
+def test_no_sweep_job_duplicates_a_grid_cell_on_the_s1_spec():
+    s1 = {
+        **SPEC,
+        "n_users": 50_000,
+        "n_regions": 20,
+        "days": 28,
+        "baseline": 0.8 / 7.0,
+        "true_effect": 0.03,
+    }
+    designs = ["user_level", "switchback"]
+    failures = ["none", "spillover", "peeking", "carryover"]
+    plain = _sweep_jobs(s1, designs, failures, 200, 42)
+    assert len(plain) == 26
+    skip = {(d, f) for d in designs for f in ("spillover", "peeking", "carryover")}
+    reuse = _sweep_jobs(s1, designs, failures, 200, 42, skip_keys=skip)
+    assert len(reuse) == 20
+    defaults = {"spillover_leak": 0.30, "peek_daily": 7.0, "carryover": 0.50}
+    assert all(args[4] != defaults[args[3]] for args in reuse)
+    skipped = [args for args in plain if args not in reuse]
+    assert len(skipped) == 6
+    assert all(args[4] == defaults[args[3]] for args in skipped)
+
+
+def test_reuse_keeps_the_same_break_even():
+    spec = {**SPEC, "n_users": 5_000}
+    designs = ["user_level", "switchback"]
+    failures = ["none", "spillover", "carryover"]
+    grid = run_simulation(spec, designs, failures, n_runs=20, seed=42)
+    plain = sweep_cells(spec, designs, failures, n_runs=20, seed=42)
+    reused = sweep_cells(spec, designs, failures, n_runs=20, seed=42, grid_results=grid)
+    for (failure, design), group in plain.groupby(["failure", "design"]):
+        group_reused = reused[
+            (reused["failure"] == failure) & (reused["design"] == design)
+        ]
+        assert break_even(group) == break_even(group_reused)
+    pd.testing.assert_frame_equal(reused.reset_index(drop=True), plain.reset_index(drop=True))
+
+
+def test_sweep_block_days_reuses_grid_row_for_default_block(monkeypatch):
+    import experiment_flight_sim.sweeps as sweeps_mod
+
+    spec = {**SPEC, "n_users": 5_000, "carryover": 0.5}
+    grid = run_simulation(spec, ["switchback"], ["carryover"], n_runs=20, seed=42)
+    calls = []
+    real = sweeps_mod._block_row
+    monkeypatch.setattr(
+        sweeps_mod, "_block_row", lambda args: (calls.append(args), real(args))[1]
+    )
+    table, best, _note = sweep_block_days(spec, n_runs=20, seed=42, grid_results=grid)
+    assert len(calls) == 3  # blocks 2, 3, 7 simulated; block 1 reused from the grid
+    assert table["block_days"].tolist() == [1, 2, 3, 7]
+    row1 = table[table["block_days"] == 1].iloc[0]
+    grid_row = grid.iloc[0]
+    assert row1["bias_pct"] == pytest.approx(grid_row["bias_pct"])
+    assert row1["ci_coverage"] == pytest.approx(grid_row["ci_coverage"])
+    assert best in (1, 2, 3, 7)

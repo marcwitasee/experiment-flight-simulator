@@ -213,3 +213,30 @@ def test_srm_bar_uses_average_overestimate_across_designs():
     assert 'class="srm-bar srm-bar-red"' in bar
     assert "about 160% too high here" in bar
     assert srm_bar_text(results[results["failure"] != "srm"], ["user_level"]) is None
+
+
+def test_matrix_uses_theme_safe_colours():
+    results = pd.DataFrame(
+        [
+            {"design": "user_level", "failure": "none", **PASS_ROW},
+            {
+                "design": "user_level",
+                "failure": "spillover",
+                "bias_pct": -27.2,
+                "false_positive_rate": 0.03,
+                "ci_coverage": 0.825,
+                "power": 0.725,
+            },
+        ]
+    )
+    matrix = build_matrix(results, None, ["user_level"], ["none", "spillover"])
+    html = render_matrix_html(matrix)
+    # Labels inherit the page text colour; no dark-theme-only whites.
+    assert "color:inherit" in html
+    assert "#eee" not in html and "#ddd" not in html
+    # Light fills with dark text for the cells.
+    assert "background:#dcf5e3" in html and "color:#145a2a" in html  # green
+    assert "background:#fde2e1" in html and "color:#8a1c1c" in html  # red
+    bar = render_srm_bar("Affects every design")
+    assert "background:#fde2e1" in bar and "color:#8a1c1c" in bar
+    assert "#3a1414" not in bar

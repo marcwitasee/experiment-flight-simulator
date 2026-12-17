@@ -25,7 +25,8 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 - `metric_type` — `count` | `binary` | `amount` (optional; MVP is `count` only).
 - `baseline` is per unit per day (intake converts the user's stated period via
   `to_daily`; see `HANDOFF.md`).
-- `peek_daily` — number of looks for the peeking failure; intake defaults to 7.
+- `peek_daily` — number of looks for the peeking failure; engine default 7.
+  Not asked in intake: failure intensities are swept (see below).
 
 ### Real vs placeholder cells
 
@@ -34,10 +35,14 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 the stub's placeholder numbers. `is_simulated(design, failure)` in
 `simulation.py` reports which is which.
 
-The app's results grid runs `GRID_FAILURES` = `none`, `spillover`, `peeking`,
-`carryover`. `srm` stays a module but is shown as a guardrails note under the
-recommendation, not as a grid column; `novelty` is cut. `run_simulation`
-still accepts every name in `FAILURES`.
+The app runs the failure modes the Plan step chose. `PLAN_FAILURES` in
+`plan.py` = `none`, `spillover`, `srm`, `peeking`, `carryover`; `GRID_FAILURES`
+in `simulation.py` = `none`, `spillover`, `peeking`, `carryover` remains the
+deterministic fallback set. `srm` may be planned when some treated users
+cannot get the change: it then runs as a grid row and the results page shows
+it as one full-width red bar under the matrix instead of a column; when Plan
+does not choose it, the SRM guardrail note stays under the recommendation.
+`novelty` is cut. `run_simulation` still accepts every name in `FAILURES`.
 
 ### `designs` values
 
@@ -56,6 +61,31 @@ still accepts every name in `FAILURES`.
   spec (e.g. switchback with fewer than 2 time blocks), the cell's metrics are
   NaN and `note` carries the reason for the UI. Added 2026-12-16; see
   `HANDOFF.md`.
+
+## Sweeps and block-length sweep (layers above the contract)
+
+The `run_simulation` contract itself is unchanged (same signature, spec keys,
+and returned columns). Two layers sit on top of it:
+
+- **Failure-intensity sweeps (`sweeps.sweep_cells`).** One row per design ×
+  failure × intensity from `FAILURE_SWEEPS` (spillover 0.05–0.5,
+  peeking 2–28 looks, carryover 0.25–0.75). Every planned failure mode that has
+  a range is swept automatically. Sweep points equal to the spec's default
+  intensity reuse the matching `run_simulation` grid row when `grid_results`
+  is passed (no duplicate simulation); the remaining points run in the same
+  memory-capped worker pool as the grid. Output columns: `design`, `failure`,
+  `param`, `intensity`, `bias_pct`, `false_positive_rate`, `power`,
+  `ci_coverage`, `breaks`, `reasons`.
+- **Block-length sweep (`sweeps.sweep_block_days`).** Switchback × carryover at
+  1, 2, 3 and 7-day blocks (only blocks with `days >= 2 * block`). When
+  `grid_results` has the switchback × carryover row and the grid ran at the
+  default block length, that row is reused for block 1. Runs in the same pool.
+
+`plan.plan(values, nexus, log)` returns `Plan(designs, failures,
+preferred_design, sweeps, rationale, notes, source, fallback_reason)`; code
+validates that designs and failures are known and feasible and falls back to
+`intake.plan_designs` + `GRID_FAILURES` on failure. Plan sets no spec settings:
+block length is tested by the block sweep, intensities by the failure sweeps.
 
 ## Change rule
 
