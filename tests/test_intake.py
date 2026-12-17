@@ -5,8 +5,14 @@ from types import SimpleNamespace
 import pytest
 
 from experiment_flight_sim.intake import (
+    GEO_GATED_NOTE,
+    GLOBAL_NOTE,
     INTAKE_MAX_TOKENS,
     INTAKE_RETRY_NOTE,
+    INTAKE_SYSTEM_PROMPT,
+    NEED_GROUPS_NOTE,
+    SOCIAL_NOTE,
+    UNKNOWN_NOTE,
     IntakeSession,
     describe_baseline,
     extract_json,
@@ -14,10 +20,10 @@ from experiment_flight_sim.intake import (
     intake_turn,
     parse_extraction,
     parse_intake_response,
+    plan_designs,
     to_daily,
     to_simulation_spec,
     to_test_length,
-    unit_to_designs,
 )
 
 FULL_FIELDS = {
@@ -29,10 +35,9 @@ FULL_FIELDS = {
     "baseline": 0.8,
     "baseline_period": "week",
     "minimum_effect_pct": 3,
-    "experiment_unit": "user",
-    "n_units": 50_000,
-    "n_clusters": 20,
-    "units_per_cluster": 2_500,
+    "interference": ["none"],
+    "target_level": "user",
+    "n_users": 50_000,
     "duration_days": 28,
 }
 
@@ -62,10 +67,13 @@ def test_parse_extraction_validates_and_coerces():
         "baseline": "0.8",
         "baseline_period": "weekly",
         "minimum_effect_pct": "3%",
-        "experiment_unit": "geo clusters",
-        "n_units": "50,000",
-        "n_clusters": "20",
-        "units_per_cluster": "2,500",
+        "interference": ["shared supply", "Couriers"],
+        "interference_note": "couriers shared per city",
+        "target_level": "region",
+        "n_users": "50,000",
+        "n_groups": "20",
+        "group_size": "2,500",
+        "group_label": "city",
         "duration_days": 28.4,
         "known_risks": "shared couriers",
         "made_up_field": "should be dropped",
@@ -80,10 +88,13 @@ def test_parse_extraction_validates_and_coerces():
     assert parsed["baseline"] == 0.8
     assert parsed["baseline_period"] == "week"
     assert parsed["minimum_effect_pct"] == 3.0
-    assert parsed["experiment_unit"] == "region"
-    assert parsed["n_units"] == 50_000
-    assert parsed["n_clusters"] == 20
-    assert parsed["units_per_cluster"] == 2_500
+    assert parsed["interference"] == ["shared_supply"]
+    assert parsed["interference_note"] == "couriers shared per city"
+    assert parsed["target_level"] == "location"
+    assert parsed["n_users"] == 50_000
+    assert parsed["n_groups"] == 20
+    assert parsed["group_size"] == 2_500
+    assert parsed["group_label"] == "city"
     assert parsed["duration_days"] == 28
     assert "known_risks" not in parsed
     assert "made_up_field" not in parsed
@@ -92,9 +103,15 @@ def test_parse_extraction_validates_and_coerces():
 def test_parse_extraction_normalizes_metric_types_and_units():
     assert parse_extraction({"metric_type": "percentage"})["metric_type"] == "binary"
     assert parse_extraction({"metric_type": "revenue"})["metric_type"] == "amount"
-    assert parse_extraction({"experiment_unit": "account"})["experiment_unit"] == "account"
-    assert parse_extraction({"experiment_unit": "Individual users"})["experiment_unit"] == "user"
-    assert parse_extraction({"experiment_unit": "time window"})["experiment_unit"] == "window"
+    assert parse_extraction({"interference": "none"})["interference"] == ["none"]
+    assert parse_extraction({"interference": ["friends"]})["interference"] == ["social_ties"]
+    assert parse_extraction({"interference": ["couriers", "none"]})["interference"] == [
+        "shared_supply"
+    ]
+    assert parse_extraction({"target_level": "company"})["target_level"] == "account"
+    assert parse_extraction({"target_level": "store"})["target_level"] == "location"
+    assert parse_extraction({"target_level": "everyone at once"})["target_level"] == "everyone"
+    assert parse_extraction({"target_level": "Individual users"})["target_level"] == "user"
 
 
 def test_parse_extraction_normalizes_baseline_period_and_binary_share():
@@ -110,8 +127,9 @@ def test_parse_extraction_normalizes_baseline_period_and_binary_share():
 def test_parse_extraction_drops_invalid_values():
     parsed = parse_extraction({
         "baseline": -1,
-        "n_units": "lots",
-        "experiment_unit": "vibes",
+        "n_users": "lots",
+        "interference": "vibes",
+        "target_level": "vibes",
         "metric_type": "weird",
     })
     assert parsed == {}
@@ -120,13 +138,13 @@ def test_parse_extraction_drops_invalid_values():
 def test_parse_intake_response_splits_fields_declined_conflicts_and_reply():
     result = parse_intake_response({
         "fields": {"metric": "orders", "baseline": 0.8},
-        "declined": ["n_units", "made_up_field"],
+        "declined": ["n_groups", "made_up_field"],
         "conflicts": [],
         "reply": "What is the smallest lift?",
         "ready": False,
     })
     assert result["fields"] == {"metric": "orders", "baseline": 0.8}
-    assert result["declined"] == ["n_units"]
+    assert result["declined"] == ["n_groups"]
     assert result["reply"] == "What is the smallest lift?"
     assert result["ready"] is False
 
@@ -186,11 +204,12 @@ def test_session_pending_order_and_completion():
         "baseline",
         "baseline_period",
         "minimum_effect_pct",
-        "experiment_unit",
-        "n_units",
-        "n_clusters",
-        "units_per_cluster",
+        "interference",
+        "target_level",
+        "n_users",
         "duration_days",
+        "n_groups",
+        "group_label",
     ]
     assert not session.complete()
     assert fallback_question(session.pending()[0]).startswith("What kind of business")
@@ -212,24 +231,23 @@ def test_declined_fields_resolve_the_interview_with_defaults():
         "baseline": 1.3,
         "baseline_period": "week",
         "minimum_effect_pct": 10,
-        "experiment_unit": "user",
-        "n_clusters": 20,
-        "units_per_cluster": 2_500,
+        "interference": ["none"],
+        "target_level": "user",
         "duration_days": 28,
-    }, "declined": ["n_units"]})
+    }, "declined": ["n_users"]})
     assert session.complete()
     assert session.complete()
-    assert session.defaults_used() == ["n_units"]
-    assert session.values()["n_units"] == 50_000
+    assert session.defaults_used() == ["n_users"]
+    assert session.values()["n_users"] == 50_000
 
 
 def test_declined_field_is_replaced_if_later_extracted():
     session = IntakeSession()
-    session.update({"fields": {}, "declined": ["n_units"]})
-    assert "n_units" in session.declined
-    session.update({"fields": {"n_units": 10_000}})
-    assert "n_units" not in session.declined
-    assert session.extracted["n_units"] == 10_000
+    session.update({"fields": {}, "declined": ["n_users"]})
+    assert "n_users" in session.declined
+    session.update({"fields": {"n_users": 10_000}})
+    assert "n_users" not in session.declined
+    assert session.extracted["n_users"] == 10_000
 
 
 def test_conflicts_stay_until_the_field_is_resolved():
@@ -325,8 +343,10 @@ def test_values_fills_defaults():
     values = session.values()
     assert values["baseline"] == 0.8
     assert values["baseline_period"] == "week"
-    assert values["n_units"] == 50_000
-    assert values["experiment_unit"] == "user"
+    assert values["n_users"] == 50_000
+    assert values["n_groups"] == 1
+    assert values["interference"] == ["unknown"]
+    assert values["target_level"] == "user"
     assert session.defaults_used() == [
         "business_type",
         "metric_unit",
@@ -334,11 +354,12 @@ def test_values_fills_defaults():
         "baseline",
         "baseline_period",
         "minimum_effect_pct",
-        "experiment_unit",
-        "n_units",
-        "n_clusters",
-        "units_per_cluster",
+        "interference",
+        "target_level",
+        "n_users",
         "duration_days",
+        "n_groups",
+        "group_label",
     ]
 
 
@@ -351,10 +372,11 @@ def test_to_simulation_spec_mapping():
         "baseline": 1.4,
         "baseline_period": "week",
         "minimum_effect_pct": 2.5,
-        "experiment_unit": "user",
-        "n_units": 80_000,
-        "n_clusters": 25,
-        "units_per_cluster": 3_200,
+        "interference": ["none"],
+        "target_level": "user",
+        "n_users": 80_000,
+        "n_groups": 25,
+        "group_label": "city",
         "duration_days": 21,
     })
     assert spec["n_users"] == 80_000
@@ -430,16 +452,16 @@ def test_to_simulation_spec_converts_binary_baseline_to_daily():
     assert spec["metric_type"] == "binary"
 
 
-def test_to_simulation_spec_maps_region_experiment_unit():
+def test_to_simulation_spec_maps_groups_to_regions():
     spec = to_simulation_spec({
         **FULL_FIELDS,
-        "experiment_unit": "region",
-        "n_units": 20,
-        "n_clusters": 20,
-        "units_per_cluster": 2_500,
+        "n_users": 50_000,
+        "n_groups": 20,
     })
     assert spec["n_regions"] == 20
     assert spec["n_users"] == 50_000
+    no_groups = to_simulation_spec({**FULL_FIELDS, "n_groups": 1})
+    assert no_groups["n_regions"] == 1
 
 
 # Spec keys required by docs/interface-contract.md (block_days and metric_type
@@ -482,8 +504,187 @@ def test_spec_has_every_required_key_with_partial_extraction():
     assert spec["true_effect"] == pytest.approx(0.03)
 
 
-def test_unit_to_designs():
-    assert unit_to_designs("region") == ["geo", "switchback"]
-    assert unit_to_designs("account") == ["geo", "switchback"]
-    assert unit_to_designs("user") == ["user_level", "switchback"]
-    assert unit_to_designs(None) == ["user_level", "switchback"]
+def _plan(**overrides):
+    values = {
+        "interference": ["none"],
+        "target_level": "user",
+        "n_users": 50_000,
+        "n_groups": 20,
+        "group_label": "city",
+        "duration_days": 28,
+    }
+    values.update(overrides)
+    return plan_designs(values)
+
+
+def test_plan_nothing_shared_user_target_is_user_level_only():
+    plan = _plan(interference=["none"], target_level="user")
+    assert plan.designs == ["user_level"]
+    assert plan.preferred_design == "user_level"
+    assert plan.notes == []
+
+
+def test_plan_shared_supply_user_target_adds_switchback_and_notes_geo_gated():
+    plan = _plan(interference=["shared_supply"])
+    assert plan.designs == ["user_level", "switchback"]  # geo gated out while a stub
+    assert plan.preferred_design == "user_level"
+    assert GEO_GATED_NOTE in plan.notes
+
+
+def test_plan_shared_account_has_no_switchback():
+    plan = _plan(interference=["shared_account"], n_groups=1_200, group_label="company")
+    assert plan.designs == ["user_level"]
+    assert "switchback" not in plan.designs
+    assert plan.preferred_design == "user_level"
+    assert GEO_GATED_NOTE in plan.notes
+
+
+def test_plan_social_ties_no_switchback_and_approx_note():
+    friends = _plan(interference=["social_ties"], n_groups=12, group_label="friend group")
+    assert friends.designs == ["user_level"]
+    assert SOCIAL_NOTE in friends.notes
+    schools = _plan(interference=["social_ties"], n_groups=40, group_label="schools")
+    assert schools.designs == ["user_level"]  # geo gated out today
+    assert GEO_GATED_NOTE in schools.notes
+
+
+def test_plan_location_target_has_no_user_level():
+    plan = _plan(interference=["none"], target_level="location", n_groups=6,
+                 group_label="restaurant")
+    assert "user_level" not in plan.designs
+    assert plan.designs == ["switchback"]
+    assert plan.preferred_design is None
+    assert GEO_GATED_NOTE in plan.notes
+
+
+def test_plan_everyone_with_one_group_has_no_runnable_design():
+    plan = _plan(target_level="everyone", n_groups=1)
+    assert plan.designs == []
+    assert plan.preferred_design is None
+    assert GLOBAL_NOTE in plan.notes
+
+
+def test_plan_everyone_with_groups_offers_switchback():
+    plan = _plan(target_level="everyone", n_groups=20, interference=["shared_supply"])
+    assert plan.designs == ["switchback"]
+    assert "user_level" not in plan.designs
+    assert plan.preferred_design is None
+
+
+def test_plan_unknown_interference_is_conservative():
+    plan = _plan(interference=["unknown"])
+    assert plan.designs == ["user_level", "switchback"]
+    assert plan.preferred_design == "user_level"
+    assert UNKNOWN_NOTE in plan.notes
+
+
+def test_declined_interference_is_unknown_never_none():
+    session = IntakeSession()
+    fields = {k: v for k, v in FULL_FIELDS.items() if k != "interference"}
+    session.update({
+        "fields": fields,
+        "declined": ["interference", "n_groups", "group_label"],
+    })
+    assert session.complete()
+    assert "interference" in session.defaults_used()
+    assert session.values()["interference"] == ["unknown"]
+    plan = plan_designs(session.values())
+    assert plan.designs == ["user_level"]
+    assert UNKNOWN_NOTE in plan.notes
+    assert NEED_GROUPS_NOTE in plan.notes
+    assert plan.preferred_design == "user_level"
+
+
+def test_group_fields_required_only_when_needed():
+    plain = IntakeSession()
+    plain.update({"fields": FULL_FIELDS})
+    assert plain.complete()
+    shared = IntakeSession()
+    shared.update({"fields": {**FULL_FIELDS, "interference": ["shared_supply"]}})
+    assert shared.pending() == ["n_groups", "group_label"]
+    shared.update({"fields": {"n_groups": 20, "group_label": "city"}})
+    assert shared.complete()
+
+
+def test_session_flags_inconsistent_user_group_counts():
+    session = IntakeSession()
+    session.update({"fields": {
+        **FULL_FIELDS,
+        "interference": ["shared_supply"],
+        "n_groups": 20,
+        "group_size": 500,
+        "group_label": "city",
+    }})
+    assert "group_size" not in session.extracted
+    assert session.conflicts and session.conflicts[0]["field"] == "group_size"
+
+    consistent = IntakeSession()
+    consistent.update({"fields": {
+        **FULL_FIELDS,
+        "interference": ["shared_supply"],
+        "n_groups": 20,
+        "group_size": 2_500,
+        "group_label": "city",
+    }})
+    assert consistent.extracted["group_size"] == 2_500
+    assert consistent.conflicts == []
+
+
+def test_count_conflict_clears_when_user_fixes_another_count():
+    base = {**FULL_FIELDS, "interference": ["shared_supply"], "n_groups": 20,
+            "group_label": "city"}
+    session = IntakeSession()
+    session.update({"fields": {**base, "group_size": 4_000}})
+    assert session.conflicts and session.conflicts[0]["field"] == "group_size"
+    question = session.conflicts[0]["question"]
+    assert "50,000 users across 20 cities is about 2,500 per city" in question
+    assert "4,000" in question
+    assert "n_users" not in question
+    # User fixes n_users instead of re-sending group_size: the stale conflict clears.
+    session.update({"fields": {"n_users": 80_000}})
+    assert session.conflicts == []
+    assert "group_size" not in session.extracted
+    # Re-sending a consistent group_size clears it too.
+    session2 = IntakeSession()
+    session2.update({"fields": {**base, "group_size": 4_000}})
+    session2.update({"fields": {"group_size": 2_500}})
+    assert session2.conflicts == []
+    assert session2.extracted["group_size"] == 2_500
+
+
+def test_unknown_values_for_interference_and_target_become_declined():
+    for value in (["unknown"], "not sure", ["don't know"]):
+        result = parse_intake_response({
+            "fields": {"interference": value, "target_level": "not sure", "metric": "orders"},
+            "declined": [],
+            "conflicts": [],
+            "reply": "What is shared?",
+            "ready": False,
+        })
+        assert "interference" not in result["fields"]
+        assert "target_level" not in result["fields"]
+        assert "interference" in result["declined"]
+        assert "target_level" in result["declined"]
+        assert result["fields"]["metric"] == "orders"
+
+
+def test_intake_prompt_names_all_targeting_levels_finest_first():
+    prompt = " ".join(INTAKE_SYSTEM_PROMPT.split())
+    assert (
+        "each customer/user individually, each account/team, each "
+        "city/store/region, only everyone at once" in prompt
+    )
+    assert "Record the finest level the user says is possible" in prompt
+    assert (
+        "If the user says \"city by city\", check whether individual customers "
+        "could be split too" in prompt
+    )
+
+
+def test_intake_prompt_counts_people_not_events():
+    prompt = " ".join(INTAKE_SYSTEM_PROMPT.split())
+    assert "n_users counts people/customers who could be assigned to an arm, never events" in prompt
+    assert "(transactions, orders, visits, sessions)" in prompt
+    assert "Never compute or derive a count yourself" in prompt
+    assert "do not multiply rates by days, stores or users" in prompt
+    assert "ask how many unique customers that is, or record n_users in declined" in prompt

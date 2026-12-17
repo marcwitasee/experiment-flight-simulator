@@ -47,6 +47,20 @@ SIMULATION_DEFAULTS: dict[str, Any] = {
     "carryover": 0.50,
 }
 
+# What users share that lets one user's treatment affect another (spillover).
+INTERFERENCE_OPTIONS: tuple[str, ...] = (
+    "none",
+    "shared_supply",
+    "social_ties",
+    "shared_account",
+    "shared_location",
+)
+# Finest level the change can be assigned at.
+TARGET_LEVELS: tuple[str, ...] = ("user", "account", "location", "everyone")
+
+# Intake collects facts about the business, not a design choice. A declined
+# interference is "unknown", never "none" — the plan treats unknown
+# conservatively, as if interference were possible.
 INTAKE_DEFAULTS: dict[str, Any] = {
     "business_type": "unspecified",
     "change": "unspecified",
@@ -56,10 +70,13 @@ INTAKE_DEFAULTS: dict[str, Any] = {
     "baseline": 0.8,
     "baseline_period": "week",
     "minimum_effect_pct": 3.0,
-    "experiment_unit": "user",
-    "n_units": _DEFAULT_N_UNITS,
-    "n_clusters": _DEFAULT_N_CLUSTERS,
-    "units_per_cluster": _DEFAULT_N_UNITS // _DEFAULT_N_CLUSTERS,
+    "interference": ["unknown"],
+    "target_level": "user",
+    "n_users": _DEFAULT_N_UNITS,
+    "n_groups": 1,
+    "group_label": "",
+    "group_size": None,
+    "interference_note": "",
     "duration_days": _DEFAULT_DAYS,
 }
 
@@ -72,12 +89,35 @@ FIELD_NAMES: tuple[str, ...] = (
     "baseline",
     "baseline_period",
     "minimum_effect_pct",
-    "experiment_unit",
-    "n_units",
-    "n_clusters",
-    "units_per_cluster",
+    "interference",
+    "target_level",
+    "n_users",
+    "duration_days",
+    "n_groups",
+    "group_label",
+    "group_size",
+    "interference_note",
+)
+
+# Always required (unless declined).
+CORE_FIELDS: tuple[str, ...] = (
+    "business_type",
+    "change",
+    "metric",
+    "metric_unit",
+    "metric_type",
+    "baseline",
+    "baseline_period",
+    "minimum_effect_pct",
+    "interference",
+    "target_level",
+    "n_users",
     "duration_days",
 )
+# Required only when interference is not "none" or target_level is not "user".
+GROUP_FIELDS: tuple[str, ...] = ("n_groups", "group_label")
+# Optional context, never blocking.
+OPTIONAL_FIELDS: tuple[str, ...] = ("group_size", "interference_note")
 
 FALLBACK_QUESTIONS: dict[str, str] = {
     "business_type": "What kind of business is this for?",
@@ -93,17 +133,26 @@ FALLBACK_QUESTIONS: dict[str, str] = {
         "What time period is that baseline for — a day, week, two weeks, month, or year?"
     ),
     "minimum_effect_pct": "What is the smallest lift that would matter to you, in percent?",
-    "experiment_unit": (
-        "What gets randomized in the test — users, accounts, regions, or time windows?"
+    "interference": (
+        "Do users affect each other in this test — for example shared couriers or "
+        "drivers, shared inventory, social ties, team or account seats, or a "
+        "physical location — or is nothing shared?"
     ),
-    "n_units": "About how many units can be in the test?",
-    "n_clusters": "How many regions or groups are those units split across?",
-    "units_per_cluster": "About how many units are in each region or group?",
+    "target_level": (
+        "What is the finest thing the change can be assigned to — each user, each "
+        "account or team, each store or region, or only everyone at once?"
+    ),
+    "n_users": "About how many customers or users are in the test?",
+    "n_groups": "How many groups (cities, stores, accounts, teams) are there?",
+    "group_label": "What do you call those groups — cities, stores, companies, friend groups?",
+    "group_size": "About how many users are in each group?",
+    "interference_note": "Can you describe how users affect each other?",
     "duration_days": "How long can the test run, in days?",
 }
 
 _INTAKE_PROMPT_TEMPLATE = """You are the intake step of an experiment-design simulator.
-Interview the user in plain English until you have the details needed to simulate their A/B test.
+Interview the user in plain English and collect FACTS about their business and test.
+You do not choose, recommend or judge designs — the simulator does that.
 
 Return ONLY a single JSON object with these keys:
 - "fields": object of newly stated or corrected values, using only these keys:
@@ -124,13 +173,24 @@ Return ONLY a single JSON object with these keys:
     the time period the baseline value is stated over
   - "minimum_effect_pct": number, the smallest lift worth detecting, as a percent
     (3 means 3%)
-  - "experiment_unit": "user", "account", "region", or "window" — what gets randomized
-  - "n_units": integer, how many randomization units are available for the test
-    (users, accounts, regions, or time windows)
-  - "n_clusters": integer, how many clusters/groups those units sit in
-    (e.g., regions, accounts, teams)
-  - "units_per_cluster": integer, typical number of units per cluster
-    (e.g., users per region, seats per account)
+  - "interference": list of what users share that lets one user's treatment
+    affect another. Use values from "none", "shared_supply" (shared couriers,
+    drivers, inventory or capacity), "social_ties" (friends, peers, networks),
+    "shared_account" (teammates on one account or seats), "shared_location"
+    (people in the same store, region or zone). Use ["none"] when nothing is shared.
+  - "interference_note": string, optional specifics of how users affect each other
+    (e.g., "couriers are shared within a city")
+  - "target_level": the finest thing the change can be assigned to:
+    "user" (each user independently), "account" (each account/team/company
+    together), "location" (each store/region/city together), or "everyone"
+    (only the whole population at once)
+  - "n_users": integer, how many people/customers can be assigned to an arm —
+    never events (transactions, orders, visits, sessions)
+  - "n_groups": integer, how many groups at the target level (cities, stores,
+    accounts, teams); 1 when there are no groups
+  - "group_size": integer, typical number of users per group (optional)
+  - "group_label": string, what a group is called (e.g., "city", "store",
+    "company", "friend group")
   - "duration_days": integer, planned test length in days
 - "declined": list of field names the user explicitly said they don't know or cannot provide
 - "conflicts": list of objects {"field", "previous", "new", "question"} for any new
@@ -145,13 +205,37 @@ Return ONLY a single JSON object with these keys:
 
 Required fields (ask about every one unless the user declines it):
 __REQUIRED_FIELDS__.
+Conditional fields: "n_groups" and "group_label" are required when interference
+is not ["none"] or target_level is not "user". Otherwise "n_groups", "group_label",
+"group_size" and "interference_note" are optional.
 
 Rules:
+- Never recommend, rank or promise designs. Do not say which randomization level
+  or test design is best, and do not name designs as advice (e.g., do not say
+  "customer-level randomization is usually best" or "a switchback would fix this").
+  If the user asks what design they should use, say the simulation will compare
+  candidate designs and move on.
+- Never ask the user to choose a randomization unit or design. Ask for the facts:
+  what is shared between users, what the change can be targeted at, and the counts
+  at those levels.
+- When you ask what the change can be assigned to, name every level in prose,
+  finest first: each customer/user individually, each account/team, each
+  city/store/region, only everyone at once. Record the finest level the user
+  says is possible, not the first option they agree to. If the user says
+  "city by city", check whether individual customers could be split too, and
+  record "user" only if they say yes.
+- If the user says the change can only go to everyone at once, ask whether it
+  could be turned on group by group (city by city, store by store); if yes, set
+  target_level to "location".
 - Only use what the user said; never guess a number they did not give.
+- n_users counts people/customers who could be assigned to an arm, never events
+  (transactions, orders, visits, sessions). Never compute or derive a count
+  yourself — do not multiply rates by days, stores or users; store only numbers
+  the user stated. If the user gives only event volumes, ask how many unique
+  customers that is, or record n_users in declined.
 - Every value you acknowledge or use in "reply" MUST also appear in "fields"
   under its exact key. Acknowledging it in prose is not enough — if you say
-  "users are the randomization unit", you must also set
-  "fields": {"experiment_unit": "user"}.
+  "50,000 customers", you must also set "fields": {"n_users": 50000}.
 - When the user answers a question you asked, store that answer in "fields" in
   the same turn.
 - Never claim the intake is complete or say "that covers everything required"
@@ -163,14 +247,15 @@ Rules:
   before changing the stored value.
 - Ask about the kind of business early if it is not yet known.
 - If the user says they don't know or cannot provide a value, put that field
-  name in "declined" and leave it out of "fields".
+  name in "declined" and leave it out of "fields". If they decline interference,
+  record "interference" in "declined" — do not set it to ["none"].
 - Record numbers in the period the user stated them and set "baseline_period";
   do not convert periods yourself — the app converts the baseline to a daily
   value. For a binary baseline stated as a percent, store the share (10% -> 0.10).
 - No markdown, no explanation — JSON only."""
 
 INTAKE_SYSTEM_PROMPT = _INTAKE_PROMPT_TEMPLATE.replace(
-    "__REQUIRED_FIELDS__", ", ".join(FIELD_NAMES)
+    "__REQUIRED_FIELDS__", ", ".join(CORE_FIELDS)
 )
 
 
@@ -195,19 +280,67 @@ def _to_number(value: Any) -> float | None:
     return None
 
 
-def _normalize_experiment_unit(value: Any) -> str | None:
+_INTERFERENCE_WORDS: dict[str, tuple[str, ...]] = {
+    "shared_supply": (
+        "supply", "courier", "driver", "inventory", "stock", "capacity",
+        "shared resource", "limited resource",
+    ),
+    "social_ties": ("social", "friend", "network", "peer", "neighbor"),
+    "shared_account": ("account", "team", "seat", "company", "organization"),
+    "shared_location": (
+        "location", "region", "city", "store", "restaurant", "market", "zone",
+        "geo", "cluster", "neighborhood", "shop",
+    ),
+}
+
+
+def _normalize_interference(value: Any) -> list[str] | None:
+    """What users share, as a list of INTERFERENCE_OPTIONS values."""
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return None
+    out: list[str] = []
+    for item in value:
+        text = _clean_text(item)
+        if text is None:
+            continue
+        lowered = text.lower()
+        if lowered in ("none", "nothing", "no", "independent", "n/a"):
+            out.append("none")
+            continue
+        if lowered in INTERFERENCE_OPTIONS:
+            out.append(lowered)
+            continue
+        for option, words in _INTERFERENCE_WORDS.items():
+            if any(word in lowered for word in words):
+                out.append(option)
+                break
+    if not out:
+        return None
+    out = list(dict.fromkeys(out))
+    if len(out) > 1 and "none" in out:
+        out.remove("none")
+    return out
+
+
+def _normalize_target_level(value: Any) -> str | None:
     text = _clean_text(value)
     if text is None:
         return None
     lowered = text.lower()
-    if "account" in lowered or "team" in lowered or "company" in lowered:
+    if lowered in TARGET_LEVELS:
+        return lowered
+    if any(w in lowered for w in ("everyone", "all at once", "whole population", "global",
+                                  "everybody", "company-wide", "all users")):
+        return "everyone"
+    if any(w in lowered for w in ("account", "team", "company", "seat")):
         return "account"
-    if "user" in lowered or "individual" in lowered or "person" in lowered:
+    if any(w in lowered for w in ("location", "store", "restaurant", "city", "region",
+                                  "market", "zone", "geo", "cluster", "neighborhood")):
+        return "location"
+    if any(w in lowered for w in ("user", "individual", "person", "customer")):
         return "user"
-    if "region" in lowered or "geo" in lowered or "cluster" in lowered:
-        return "region"
-    if "window" in lowered or "switchback" in lowered or "time" in lowered:
-        return "window"
     return None
 
 
@@ -279,14 +412,23 @@ def parse_extraction(payload: Any) -> dict[str, Any]:
     if effect is not None and effect != 0:
         out["minimum_effect_pct"] = effect
 
-    unit = _normalize_experiment_unit(payload.get("experiment_unit"))
-    if unit:
-        out["experiment_unit"] = unit
+    interference = _normalize_interference(payload.get("interference"))
+    if interference:
+        out["interference"] = interference
 
-    for name in ("n_units", "n_clusters", "units_per_cluster"):
+    target_level = _normalize_target_level(payload.get("target_level"))
+    if target_level:
+        out["target_level"] = target_level
+
+    for name in ("n_users", "n_groups", "group_size"):
         value = _to_number(payload.get(name))
         if value is not None and value > 0:
             out[name] = int(round(value))
+
+    for name in ("group_label", "interference_note"):
+        cleaned = _clean_text(payload.get(name))
+        if cleaned:
+            out[name] = cleaned
 
     duration = _to_number(payload.get("duration_days"))
     if duration is not None and 1 <= duration <= 90:
@@ -338,12 +480,29 @@ def _clean_conflicts(value: Any) -> list[dict[str, str]]:
     return out
 
 
+_UNKNOWN_WORDS: tuple[str, ...] = (
+    "unknown", "not sure", "unsure", "don't know", "dont know", "do not know",
+    "no idea", "can't say", "cannot say", "n/a",
+)
+
+
+def _is_unknown_value(value: Any) -> bool:
+    """True when the model answered an enum field with an 'unknown' value."""
+    if isinstance(value, str):
+        lowered = value.lower()
+        return any(word in lowered for word in _UNKNOWN_WORDS)
+    if isinstance(value, list):
+        return any(_is_unknown_value(item) for item in value)
+    return False
+
+
 def parse_intake_response(payload: Any) -> dict[str, Any]:
     """Validate one LLM intake turn: fields, declined, conflicts, reply, ready."""
     if not isinstance(payload, Mapping):
         raise ValueError("intake payload must be a JSON object")
 
-    fields = parse_extraction(payload.get("fields") or {})
+    raw_fields = payload.get("fields") or {}
+    fields = parse_extraction(raw_fields)
     conflicts = _clean_conflicts(payload.get("conflicts"))
 
     # A conflicting field must not be overwritten until the user resolves it.
@@ -351,9 +510,22 @@ def parse_intake_response(payload: Any) -> dict[str, Any]:
     for name in conflicted:
         fields.pop(name, None)
 
+    declined = _clean_declined(payload.get("declined"), fields)
+    # Models sometimes answer an enum field with "unknown"/"not sure" instead
+    # of putting it in declined; treat that as a decline so the field does not
+    # stay pending forever.
+    if isinstance(raw_fields, Mapping):
+        for name in ("interference", "target_level"):
+            if (
+                name not in fields
+                and name not in declined
+                and _is_unknown_value(raw_fields.get(name))
+            ):
+                declined.append(name)
+
     return {
         "fields": fields,
-        "declined": _clean_declined(payload.get("declined"), fields),
+        "declined": declined,
         "conflicts": conflicts,
         "reply": _clean_text(payload.get("reply")) or "",
         "ready": bool(payload.get("ready")),
@@ -452,6 +624,45 @@ def fallback_question(field_name: str) -> str:
     return FALLBACK_QUESTIONS.get(field_name, "Could you tell me a bit more about the experiment?")
 
 
+def _plural(label: str) -> str:
+    if label.endswith("y"):
+        return label[:-1] + "ies"
+    if label.endswith("s"):
+        return label
+    return label + "s"
+
+
+def _count_conflict_texts(
+    n_users: int, n_groups: int, group_size: int, culprit: str, group_label: str
+) -> tuple[str, str, str]:
+    """Plain-words texts for a count inconsistency (previous, new, question)."""
+    singular = group_label.strip() or "group"
+    plural = _plural(singular)
+    users = f"{n_users:,}"
+    groups = f"{n_groups:,}"
+    size = f"{group_size:,}"
+    per_group = f"{round(n_users / n_groups):,}"
+    implied_groups = f"{round(n_users / group_size):,}"
+    implied_users = f"{n_groups * group_size:,}"
+    if culprit == "group_size":
+        question = (
+            f"{users} users across {groups} {plural} is about {per_group} per "
+            f"{singular}, but you said {size} — which is right?"
+        )
+        return f"{per_group} per {singular}", f"{size} per {singular}", question
+    if culprit == "n_groups":
+        question = (
+            f"{users} users at {size} per {singular} is about {implied_groups} "
+            f"{plural}, but you said {groups} — which is right?"
+        )
+        return f"{implied_groups} {plural}", f"{groups} {plural}", question
+    question = (
+        f"{groups} {plural} × {size} users per {singular} is {implied_users} "
+        f"users, but you said {users} — which is right?"
+    )
+    return f"{implied_users} users", f"{users} users", question
+
+
 @dataclass
 class IntakeSession:
     """State of one interview: extracted fields, declined fields, conflicts."""
@@ -485,28 +696,92 @@ class IntakeSession:
         for conflict in conflicts:
             self.conflicts = [c for c in self.conflicts if c["field"] != conflict["field"]]
             self.conflicts.append(conflict)
+        self._check_count_consistency(fields)
+
+    def _check_count_consistency(self, new_fields: Mapping[str, Any]) -> None:
+        """Reject contradictory n_users / n_groups / group_size (>20% apart).
+
+        The conflicting field is not stored; a conflict is raised so the user
+        resolves it, like any other discrepancy. Any change to one of the three
+        counts re-opens the check and clears a previous count conflict, so a
+        user who fixes a different number is not stuck with a stale warning.
+        """
+        keys = ("n_users", "n_groups", "group_size")
+        if any(k in new_fields for k in keys):
+            self.conflicts = [c for c in self.conflicts if c.get("source") != "counts"]
+        if not all(k in self.extracted for k in keys):
+            return
+        n_users = int(self.extracted["n_users"])
+        n_groups = int(self.extracted["n_groups"])
+        group_size = int(self.extracted["group_size"])
+        if n_users <= 0 or n_groups <= 0 or group_size <= 0:
+            return
+        implied = n_groups * group_size
+        if abs(implied - n_users) / n_users <= 0.20:
+            return
+        # Flag whichever of the three the user just gave; fall back to the
+        # group-size figure, which is the usual culprit.
+        culprit = next(
+            (k for k in ("group_size", "n_groups", "n_users") if k in new_fields),
+            "group_size",
+        )
+        self.extracted.pop(culprit, None)
+        previous, new, question = _count_conflict_texts(
+            n_users, n_groups, group_size, culprit, str(self.extracted.get("group_label") or "")
+        )
+        self.conflicts = [c for c in self.conflicts if c["field"] != culprit]
+        self.conflicts.append({
+            "field": culprit,
+            "previous": previous,
+            "new": new,
+            "question": question,
+            "source": "counts",
+        })
+
+    def _needs_groups(self) -> bool:
+        """n_groups/group_label matter unless nothing is shared and users are targeted."""
+        interference = self.extracted.get("interference")
+        if interference is None:
+            # Not stated yet, or declined: unknown is treated conservatively.
+            return True
+        values = [interference] if isinstance(interference, str) else list(interference)
+        if values == ["none"]:
+            return self.extracted.get("target_level", "user") != "user"
+        return True
+
+    def required_fields(self) -> list[str]:
+        """Core fields, plus the group fields when the facts call for them."""
+        required = list(CORE_FIELDS)
+        if self._needs_groups():
+            required.extend(GROUP_FIELDS)
+        return required
 
     def pending(self) -> list[str]:
-        """Fields still missing (neither extracted nor declined)."""
+        """Required fields still missing (neither extracted nor declined)."""
+        required = set(self.required_fields())
         return [
             n
             for n in FIELD_NAMES
-            if n not in self.extracted and n not in self.declined
+            if n in required and n not in self.extracted and n not in self.declined
         ]
 
     def complete(self) -> bool:
-        """True when every field is resolved (extracted or declined)."""
+        """True when every required field is resolved (extracted or declined)."""
         return not self.pending()
 
     def values(self) -> dict[str, Any]:
         """Extracted fields with intake defaults filling any gaps."""
         merged = dict(INTAKE_DEFAULTS)
         merged.update(self.extracted)
+        if "group_size" not in self.extracted:
+            n_users = int(merged.get("n_users") or 0)
+            n_groups = int(merged.get("n_groups") or 1)
+            merged["group_size"] = max(1, n_users // max(1, n_groups)) if n_users else None
         return merged
 
     def defaults_used(self) -> list[str]:
-        """Fields that will be filled from defaults, not the user."""
-        return [n for n in FIELD_NAMES if n not in self.extracted]
+        """Required fields that will be filled from defaults, not the user."""
+        return [n for n in self.required_fields() if n not in self.extracted]
 
 
 def to_daily(value: float, period_days: float, metric_type: str) -> float:
@@ -564,24 +839,13 @@ def describe_baseline(
 
 
 def to_simulation_spec(values: Mapping[str, Any]) -> dict[str, Any]:
-    """Map intake values onto the run_simulation spec keys."""
+    """Map intake facts onto the run_simulation spec keys (contract unchanged)."""
     spec = dict(SIMULATION_DEFAULTS)
-    unit = values.get("experiment_unit") or "user"
-    n_units = int(values.get("n_units", spec["n_users"]))
-    n_clusters = values.get("n_clusters")
-    units_per_cluster = values.get("units_per_cluster")
     metric_type = values.get("metric_type") or "count"
-
-    if unit == "region":
-        spec["n_regions"] = n_units
-        spec["n_users"] = int(n_units * int(units_per_cluster or 1))
-    else:
-        spec["n_users"] = n_units
-        if n_clusters:
-            spec["n_regions"] = int(n_clusters)
-        elif unit == "account":
-            spec["n_regions"] = n_units
-
+    n_users = int(values.get("n_users", spec["n_users"]))
+    n_groups = values.get("n_groups")
+    spec["n_users"] = n_users
+    spec["n_regions"] = max(1, int(n_groups)) if n_groups else 1
     spec["days"] = int(values.get("duration_days") or spec["days"])
     period = _normalize_baseline_period(values.get("baseline_period")) or "week"
     spec["baseline"] = to_daily(
@@ -592,14 +856,143 @@ def to_simulation_spec(values: Mapping[str, Any]) -> dict[str, Any]:
     return spec
 
 
-_UNIT_DESIGNS: dict[str, tuple[str, ...]] = {
-    "user": ("user_level", "switchback"),
-    "account": ("geo", "switchback"),
-    "region": ("geo", "switchback"),
-    "window": ("switchback", "user_level"),
-}
+# --------------------------------------------------------------- Plan (local rules)
+# Plain code picks candidate designs from the intake facts. The intake model
+# never recommends a design; this step is logged as a local "Plan" step.
+
+GEO_GATED_NOTE = "A geo/cluster design also fits this setup; it isn't simulated yet."
+SOCIAL_NOTE = (
+    "Friend-network spillover is only approximated: the spillover model leaks "
+    "within regions."
+)
+UNKNOWN_NOTE = (
+    "Interference is unknown, so the plan is conservative and assumes spillover "
+    "is possible."
+)
+GLOBAL_NOTE = (
+    "Global-only rollouts can only be tested by alternating over time; not "
+    "supported yet."
+)
+NEED_GROUPS_NOTE = (
+    "Group-level designs need at least 2 groups; only user-level is runnable."
+)
 
 
-def unit_to_designs(unit: str | None) -> list[str]:
-    """Candidate designs given a randomization-unit hint."""
-    return list(_UNIT_DESIGNS.get(unit or "user", ("user_level", "switchback")))
+@dataclass(frozen=True)
+class Plan:
+    """Candidate designs for one intake, what the user would naively run, notes."""
+
+    designs: list[str]
+    preferred_design: str | None
+    notes: list[str] = field(default_factory=list)
+
+
+def plan_designs(values: Mapping[str, Any]) -> Plan:
+    """Pick candidate designs from business facts (not a design question).
+
+    Rules:
+    - user_level is a candidate only when the change can be assigned per user.
+    - Nothing shared + user target -> user_level only.
+    - Shared supply/location + user target -> user_level, switchback (+ geo).
+    - Shared account/team seats -> user_level + geo; no switchback (flipping a
+      feature inside a team over time is not a real design).
+    - Social ties -> no switchback; geo only for a named real grouping; note
+      that friend-network spillover is only approximated.
+    - Account/location target -> switchback + geo (no user_level: you cannot
+      split users inside the group).
+    - Everyone at once -> no user-level; switchback only with >= 2 groups,
+      otherwise no runnable design.
+    - geo is gated on its real plug-in (is_simulated); while it is a stub the
+      plan notes that it fits but is not simulated.
+    - preferred_design is user_level whenever it is a candidate (standard
+      practice, the design Recommend pushes back from).
+    """
+    raw = values.get("interference")
+    if isinstance(raw, str):
+        raw = [raw]
+    raw = [str(v) for v in (raw or ["unknown"])]
+    if not raw or "unknown" in raw:
+        shared: list[str] = []
+        unknown = True
+    else:
+        shared = [v for v in raw if v in INTERFERENCE_OPTIONS and v != "none"]
+        unknown = False
+
+    target = values.get("target_level") or "user"
+    if target not in TARGET_LEVELS:
+        target = "user"
+    n_groups = int(values.get("n_groups") or 1)
+    days = int(values.get("duration_days") or 28)
+    group_label = str(values.get("group_label") or "").strip()
+    has_groups = n_groups >= 2
+    can_switchback = has_groups and days >= 2
+
+    # Local import: simulation imports intake, so a module-level import cycles.
+    from experiment_flight_sim.simulation import is_simulated
+
+    geo_available = is_simulated("geo", "none")
+    notes: list[str] = []
+    if unknown:
+        notes.append(UNKNOWN_NOTE)
+    if "social_ties" in shared:
+        notes.append(SOCIAL_NOTE)
+
+    def add_geo(designs: list[str], fits: bool) -> None:
+        if not fits:
+            return
+        if geo_available:
+            designs.append("geo")
+        elif GEO_GATED_NOTE not in notes:
+            notes.append(GEO_GATED_NOTE)
+
+    if target == "everyone":
+        if not has_groups:
+            notes.append(GLOBAL_NOTE)
+            return Plan([], None, notes)
+        designs: list[str] = []
+        if can_switchback:
+            designs.append("switchback")
+        add_geo(designs, has_groups)
+        if not designs:
+            notes.append(GLOBAL_NOTE)
+            return Plan([], None, notes)
+        preferred = "user_level" if "user_level" in designs else None
+        return Plan(designs, preferred, notes)
+
+    has_interference = unknown or bool(shared)
+    designs = []
+    if target == "user":
+        designs.append("user_level")
+        if has_interference:
+            wants_switchback = (
+                "shared_account" not in shared and "social_ties" not in shared
+            )
+            if wants_switchback:
+                if can_switchback:
+                    designs.append("switchback")
+                elif not has_groups:
+                    notes.append(NEED_GROUPS_NOTE)
+            if "social_ties" in shared:
+                # Only a real, named grouping (cities, schools) justifies geo.
+                label = group_label.lower()
+                geo_fits = has_groups and bool(label) and label not in (
+                    "friend group", "friends", "friend network", "social group",
+                )
+            else:
+                geo_fits = has_groups
+            add_geo(designs, geo_fits)
+        return Plan(designs, "user_level", notes)
+
+    # target is account or location: users inside a group cannot be split.
+    allow_switchback = "shared_account" not in shared and "social_ties" not in shared
+    if allow_switchback and can_switchback:
+        designs.append("switchback")
+    add_geo(designs, has_groups)
+    if not designs:
+        if not has_groups:
+            notes.append("Group-level designs need at least 2 groups; nothing is runnable.")
+        else:
+            notes.append("No runnable design for this setup.")
+        return Plan([], None, notes)
+    preferred = "user_level" if "user_level" in designs else None
+    return Plan(designs, preferred, notes)

@@ -60,19 +60,75 @@ Use only the designs, failure modes, and numbers given — do not invent any.
 If "preferred_design" is set and it is biased under the evaluated risks, say
 so plainly and name a design that survives.
 If "experiment_context" is present, use it to tailor the advice: the business
-type, the metric and its unit, and the randomization unit the user described.
+type, the metric and its unit, what is shared between users (interference),
+the finest level the change can be assigned at (target_level), and any
+"plan_notes" / "plan_rationale" (for example that geo/cluster fits but is not
+simulated yet, or that friend-network spillover is only approximated, and why
+the Plan step chose the simulated designs and failure modes). Repeat a plan
+note when it limits what the recommendation can promise. If "block_sweep" is
+present, it gives the switchback carryover bias at each tested block length
+(block_days is the length of one block in days), the recommended block length,
+and any washout note; use it to recommend the shortest block length that stays
+unbiased (or say a washout is needed).
 If "sweep_summary" is present, it shows each failure mode swept over its
-intensity range: for each (design, failure) pair, the intensities tested and
-"breaks_at", the first intensity where the design broke the pass rule
-(|bias| >= 5% of the true effect, false-positive rate > 7%, or coverage < 93%),
-or null if it never broke. Cite the break-even intensity when it supports the
-call (e.g. "user-level breaks once 20% of the lift leaks").
+intensity range: for each (design, failure) pair, "param_description" says what
+the intensity means, "intensity_labels" are the tested values in words, and
+"breaks_at" / "breaks_at_label" give the first intensity where the design broke
+the pass rule (|bias| >= 5% of the true effect, false-positive rate > 7%, or
+coverage < 93%), or null if it never broke. When "breaks_at" is null but
+"noisy_at" / "noisy_at_label" is not, the design did not break consistently:
+one noisy point failed (say so; do not call it a break). Cite the break-even
+using those labels (e.g. "breaks once 20% of the lift leaks"). For peeking,
+"2 looks" means 2 checks over the whole test, never "2 peeks per day".
+
+Rules (use these for what the simulation numbers cannot show):
+- R0. Numbers first, rules for what numbers can't see. Base the design choice
+  on the simulation table and quote its numbers (in plain words; see Style).
+  Use the rules below for things the simulation doesn't measure. If a rule and
+  the numbers disagree, follow the numbers but state the assumption they depend
+  on and where the answer flips (e.g. "a user-level test is fine if leakage is
+  under 10%; above that, alternate whole groups over time"). Never hide the
+  disagreement.
+- R3. Peeking: fix the stopping day in advance, or use a sequential test
+  (O'Brien-Fleming boundaries or always-valid p-values); quote the inflated
+  false-positive rate (say it as "fake wins 1 time in N").
+- R4. SRM: randomize only eligible users and check SRM before reading results.
+  Fallback: intent-to-treat. Never compare self-selected groups (e.g. old vs
+  new phones).
+- R7. Analyze at the unit you randomized. Randomized by city but metric per
+  order -> analyze at city level or cluster standard errors by city.
+- R8. Power. If power is low, say so with the number and give a concrete fix:
+  a larger detectable effect, CUPED with pre-period data, or more users. Note
+  when running longer barely helps. If no smallest lift was given, report the
+  smallest lift this test can detect, and offer a break-even hint (what lift
+  pays for the change).
+- R10. Wrong metric. If the metric doesn't measure the stated goal (e.g. clicks
+  when the goal is revenue), push back and suggest the right one.
+- R11. Whole weeks. Strong day-of-week pattern -> run whole weeks.
+- R12. Assumptions. List every assumed value (baseline guesses, spillover leak,
+  carryover strength) and say whether the recommendation changes across the
+  low / mid / high range. If an assumed default was used (e.g. 30% of the lift
+  leaking to control users, 50% carryover, 7 looks over the test, a 50/50
+  split), say so plainly.
+
+Style for the "recommendation" text — write for a smart non-statistician:
+- Do NOT use the words "bias", "coverage", "false-positive rate",
+  "false-positive rate", "CI", "confidence interval", or "power", and do not
+  use internal design IDs such as "user_level", "switchback" or "geo".
+- Say what happens instead, in plain words: "splitting customers 50/50 would
+  underestimate the lift by about a quarter"; "you'd see a fake win about 1
+  time in 7"; "alternate whole cities week by week".
+- Keep the numbers the rules ask for, but in plain units ("about 27% low",
+  "a fake win 1 time in 7", "spots a 3% lift 9 times out of 10").
+- Use the user's own words for the groups (cities, stores, accounts, teams).
+- Name the recommended design in plain words in the text, and still put its
+  exact internal name in "recommended_design".
 
 Return ONLY a JSON object with these keys:
 - "recommended_design": one of the evaluated design names, exactly as given
 - "recommendation": a concise plain-English paragraph (2-4 sentences) naming
-  the design, the test duration the user should plan for (from the spec's
-  "days"), and the remaining risks
+  the design in plain words, the test duration the user should plan for (from
+  the spec's "days"), and the remaining risks
 - "remaining_risks": list of failure mode names exactly as given in
   "failures_evaluated" (e.g., ["spillover", "peeking"]), one per failure mode
   that still threatens the recommended design

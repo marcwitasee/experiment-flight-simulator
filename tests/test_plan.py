@@ -1,0 +1,222 @@
+"""Offline tests for the LLM Plan step (plan.py), using a fake client."""
+
+import json
+import subprocess
+import sys
+from types import SimpleNamespace
+
+from experiment_flight_sim import GRID_FAILURES
+from experiment_flight_sim.intake import plan_designs
+from experiment_flight_sim.plan import (
+    PLAN_FAILURES,
+    PLAN_MAX_TOKENS,
+    build_messages,
+    parse_plan,
+    plan,
+)
+
+FACTS = {
+    "business_type": "food delivery",
+    "change": "lower the delivery fee",
+    "metric": "orders",
+    "metric_unit": "orders per customer per week",
+    "metric_type": "count",
+    "baseline": 0.8,
+    "baseline_period": "week",
+    "minimum_effect_pct": 3,
+    "interference": ["shared_supply"],
+    "interference_note": "couriers shared within a city",
+    "target_level": "user",
+    "n_users": 50_000,
+    "n_groups": 20,
+    "group_size": 2_500,
+    "group_label": "city",
+    "duration_days": 28,
+}
+
+MODEL_PLAN = {
+    "designs": ["user_level", "switchback"],
+    "failures": ["none", "spillover", "carryover"],
+    "rationale": {
+        "designs": "Couriers are shared, so whole cities switching over time fits.",
+        "failures_included": {
+            "spillover": "Couriers are shared within a city.",
+            "carryover": "A fee change can keep affecting ordering habits.",
+        },
+        "failures_left_out": {
+            "peeking": "Nobody reads results before the end of the test.",
+        },
+    },
+    "notes": ["Carryover is approximated as decaying geometrically."],
+}
+
+
+class _FakeNexus:
+    def __init__(self, payload=None, text=None, error=None):
+        self.text = text if text is not None else json.dumps(payload or MODEL_PLAN)
+        self.error = error
+        self.calls = []
+
+    def complete(self, messages, *, log=None, step="agent", response_format=None, **kwargs):
+        self.calls.append(
+            {"messages": messages, "step": step, "response_format": response_format, **kwargs}
+        )
+        if self.error is not None:
+            raise self.error
+        return SimpleNamespace(text=self.text)
+
+
+def test_plan_calls_model_and_returns_validated_plan():
+    fake = _FakeNexus()
+    result = plan(FACTS, nexus=fake)
+    assert result.source == "model"
+    assert result.fallback_reason is None
+    assert result.designs == ["user_level", "switchback"]
+    assert result.failures == ["none", "spillover", "carryover"]
+    assert result.preferred_design == "user_level"
+    assert not hasattr(result, "settings")
+    assert result.sweeps == ["spillover", "carryover"]  # computed from failures
+    assert result.rationale["designs"].startswith("Couriers are shared")
+    assert result.rationale["failures_included"]["spillover"].startswith("Couriers")
+    assert result.rationale["failures_left_out"]["peeking"].startswith("Nobody")
+    assert result.notes == ["Carryover is approximated as decaying geometrically."]
+    call = fake.calls[0]
+    assert call["step"] == "Plan"
+    assert call["response_format"] == {"type": "json_object"}
+    assert call["temperature"] == 0.0
+    assert call["max_tokens"] == PLAN_MAX_TOKENS
+
+
+def test_build_messages_includes_facts_and_fixed_library():
+    messages = build_messages(FACTS)
+    payload = json.loads(messages[1]["content"])
+    assert payload["facts"]["interference"] == ["shared_supply"]
+    assert payload["facts"]["n_groups"] == 20
+    designs = {d["name"]: d["available"] for d in payload["designs"]}
+    assert designs["user_level"] is True and designs["switchback"] is True
+    assert designs["geo"] is False  # placeholder until its plug-in lands
+    assert payload["failures"] == list(PLAN_FAILURES)
+    assert "srm" in payload["failures"]
+    assert set(payload["swept_automatically"]) == {"spillover", "peeking", "carryover"}
+    assert "allowed_settings" not in payload
+    assert "settings" not in payload
+    prompt = " ".join(messages[0]["content"].split())
+    assert "FIXED" in prompt
+    assert "absence of a mention is NOT absence of a risk" in prompt
+    assert "Never give \"the user didn't mention it\" as the reason" in prompt
+    assert "failures_left_out" in prompt
+
+
+def test_infeasible_designs_are_removed():
+    payload = {**MODEL_PLAN, "designs": ["user_level", "switchback", "geo", "cuped"]}
+    # Location targeting: user_level is impossible; geo/cuped are placeholders.
+    result = parse_plan(payload, {**FACTS, "target_level": "location", "n_groups": 6})
+    assert result.designs == ["switchback"]
+    assert result.preferred_design is None
+    assert any("Removed user_level" in note for note in result.notes)
+    assert any("Removed geo" in note for note in result.notes)
+    assert any("Removed cuped" in note for note in result.notes)
+
+    # Switchback needs >= 2 groups.
+    single = parse_plan(payload, {**FACTS, "n_groups": 1, "interference": ["none"]})
+    assert single.designs == ["user_level"]
+    assert any("Removed switchback" in note for note in single.notes)
+
+
+def test_none_always_added_and_nothing_else_forced():
+    # The planner decides which risks apply: spillover is not forced in even
+    # when interference is shared supply.
+    payload = {**MODEL_PLAN, "failures": ["carryover"]}
+    result = parse_plan(payload, FACTS)
+    assert result.failures == ["none", "carryover"]
+    assert any("Added none" in note for note in result.notes)
+    assert "spillover" not in result.failures
+
+    unknown = parse_plan(payload, {**FACTS, "interference": ["unknown"]})
+    assert "spillover" not in unknown.failures
+
+    # A spillover the model chose is kept, even with interference none.
+    chosen_spillover = {**MODEL_PLAN, "failures": ["none", "spillover"]}
+    none = parse_plan(chosen_spillover, {**FACTS, "interference": ["none"]})
+    assert none.failures == ["none", "spillover"]
+
+
+def test_unknown_names_reject_plan_and_fall_back():
+    bad_design = _FakeNexus(payload={**MODEL_PLAN, "designs": ["magic"]})
+    result = plan(FACTS, nexus=bad_design)
+    assert result.source == "fallback"
+    assert "unknown design" in result.fallback_reason
+    assert result.designs == plan_designs(FACTS).designs
+
+    bad_failure = _FakeNexus(payload={**MODEL_PLAN, "failures": ["none", "novelty"]})
+    result = plan(FACTS, nexus=bad_failure)
+    assert result.source == "fallback"
+    assert "unknown failure" in result.fallback_reason
+    assert result.failures == list(GRID_FAILURES)
+
+
+def test_model_error_falls_back():
+    fake = _FakeNexus(error=RuntimeError("boom"))
+    result = plan(FACTS, nexus=fake)
+    assert result.source == "fallback"
+    assert result.fallback_reason == "RuntimeError: boom"
+    assert result.designs == plan_designs(FACTS).designs
+    assert result.failures == list(GRID_FAILURES)
+    assert result.sweeps == ["spillover", "peeking", "carryover"]
+    assert result.preferred_design == "user_level"
+
+    no_model = plan(FACTS, nexus=None)
+    assert no_model.source == "fallback"
+    assert no_model.fallback_reason == "no model available"
+
+
+def test_model_settings_and_sweeps_are_ignored():
+    payload = {
+        **MODEL_PLAN,
+        "settings": {"block_days": 7, "spillover_leak": 0.05},
+        "sweeps": ["spillover"],
+    }
+    result = parse_plan(payload, FACTS)
+    assert not hasattr(result, "settings")
+    assert result.sweeps == ["spillover", "carryover"]  # all included, fixed range
+    joined = " ".join(result.notes)
+    assert "Ignored planner settings" in joined
+    assert "Ignored planner sweeps" in joined
+
+
+def test_preferred_design_is_set_by_code_not_model():
+    payload = {**MODEL_PLAN, "preferred_design": "switchback"}
+    result = parse_plan(payload, FACTS)
+    assert result.preferred_design == "user_level"
+    location = parse_plan(
+        {**MODEL_PLAN, "designs": ["switchback"], "preferred_design": "switchback"},
+        {**FACTS, "target_level": "location"},
+    )
+    assert location.preferred_design is None
+
+
+def test_sweeps_are_every_included_sweepable_failure():
+    payload = {**MODEL_PLAN, "failures": ["none", "spillover", "peeking", "carryover"]}
+    result = parse_plan(payload, FACTS)
+    assert result.sweeps == ["spillover", "peeking", "carryover"]
+    none_only = parse_plan({**MODEL_PLAN, "failures": ["none"]}, FACTS)
+    assert none_only.sweeps == []
+
+
+def test_plan_module_imports_without_streamlit():
+    code = (
+        "import sys; import experiment_flight_sim.plan; "
+        "assert 'streamlit' not in sys.modules"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_plan_accepts_srm_as_a_failure_mode():
+    payload = {**MODEL_PLAN, "failures": ["none", "srm"]}
+    result = parse_plan(payload, FACTS)
+    assert result.failures == ["none", "srm"]
+    assert result.sweeps == []  # srm has no intensity sweep
+    assert result.source == "model"
+    prompt = " ".join(build_messages(FACTS)[0]["content"].split())
+    assert "sample ratio mismatch" in prompt
+    assert "app versions, eligibility rules, bugs" in prompt
