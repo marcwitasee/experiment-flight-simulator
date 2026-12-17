@@ -569,10 +569,16 @@ def test_propose_retries_once_when_no_usable_attacks_then_succeeds():
 def test_placeholder_designs_are_skipped_and_noted():
     nexus = _nexus(_proposal(_idea("courier_backlog")), [_fenced(VALID_ATTACK)])
     report = run_red_team(
-        SPEC, "switchback", ["user_level", "switchback", "geo"], None, nexus=nexus, n_runs=5
+        SPEC,
+        "switchback",
+        ["user_level", "switchback", "geo", "cuped"],
+        None,
+        nexus=nexus,
+        n_runs=5,
     )
-    assert report.skipped_designs == ["geo"]
-    assert set(report.metrics()["design"]) == {"user_level", "switchback"}
+    assert report.skipped_designs == ["cuped"]  # cuped is still a placeholder
+    assert set(report.metrics()["design"]) == {"user_level", "switchback", "geo"}
+    assert "geo" not in report.skipped_designs  # geo is a real design now
 
 
 def test_routing_log_records_model_seconds_and_tokens():
