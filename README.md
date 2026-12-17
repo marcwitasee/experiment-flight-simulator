@@ -28,10 +28,14 @@ Given a plain-English experiment question, the app:
    confirms the spec before anything runs.
 2. **Plan** — chooses candidate designs and failure modes from a validated
    library.
-3. **Simulate** — 500 runs per design × failure cell (10,000 simulated
-   experiments).
+3. **Simulate** — 200 runs per design × failure cell by default (the app's
+   interactive setting, ~20 s for the grid; validation and contract tests run
+   at 500). Cells run in parallel processes, seeded per cell so results match
+   the sequential loop exactly.
 4. **Recommend** — a design in plain English, with the runtime needed and
    remaining risks. The agent pushes back when the preferred design is biased.
+   A guardrails note under the recommendation covers sample ratio mismatch,
+   which breaks every design the same way and so stays out of the grid.
 
 It reports bias, false-positive rate, power, and CI coverage per cell in a
 heatmap, plus a routing log showing which model ran each agent step. Two demo
@@ -80,12 +84,15 @@ red build.
 
 Demo speed target: the default grid finishes in under 30 seconds.
 
+Manual paste-and-check scenarios for the app (intake, conflicts, defaults,
+both demo stories) live in [docs/test-cases.md](docs/test-cases.md).
+
 ## Project layout
 
 | Path | Purpose |
 | --- | --- |
 | `app.py` | Streamlit UI: chat intake, then results workspace (heatmap, results, recommendation, routing log) |
-| `src/experiment_flight_sim/` | Simulation engine (stub until Day 2), designs, validation, intake, recommendation, Nexus client, routing log |
+| `src/experiment_flight_sim/` | Simulation engine (`simulation.py`, `engine.py`, `data.py`), designs, failure plug-ins (`failures/`), validation, sweeps (`sweeps.py`), analytic power check (`analytic.py`), intake, recommendation, Nexus client, routing log |
 | `tests/` | Contract, design, routing, intake, recommendation, and Nexus tests (offline) |
 | `docs/spec.md` | Product spec: pitch, scenarios, intake, designs, failure modes, agent flow, evaluation |
 | `docs/build-plan.md` | Roles, day-by-day schedule, testing, evaluation, stretch features |
@@ -118,8 +125,11 @@ still works as a fallback:
 echo 'FIREWORKS_API_KEY=fw-...' > .env   # .env is gitignored
 ```
 
-The app currently runs against the stub engine, so every simulation number is
-synthetic.
+The real engine runs `user_level` and `switchback` designs across the `none`,
+`spillover`, `srm`, `peeking`, and `carryover` failure modes. Cells that have
+no plug-in yet (`geo`, `cuped`, and the `novelty` failure mode) still return
+placeholder numbers; `is_simulated(design, failure)` tells the UI which cells
+are real and which are placeholders.
 
 ## Author
 

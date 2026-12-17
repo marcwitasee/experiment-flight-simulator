@@ -25,6 +25,19 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 - `metric_type` — `count` | `binary` | `amount` (optional; MVP is `count` only).
 - `baseline` is per unit per day (intake converts the user's stated period via
   `to_daily`; see `HANDOFF.md`).
+- `peek_daily` — number of looks for the peeking failure; intake defaults to 7.
+
+### Real vs placeholder cells
+
+`user_level` and `switchback` run the real engine for `none`, `spillover`,
+`srm`, `peeking`, and `carryover`. `geo`, `cuped`, and `novelty` still return
+the stub's placeholder numbers. `is_simulated(design, failure)` in
+`simulation.py` reports which is which.
+
+The app's results grid runs `GRID_FAILURES` = `none`, `spillover`, `peeking`,
+`carryover`. `srm` stays a module but is shown as a guardrails note under the
+recommendation, not as a grid column; `novelty` is cut. `run_simulation`
+still accepts every name in `FAILURES`.
 
 ### `designs` values
 
@@ -37,7 +50,12 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 ### Returned columns
 
 `design`, `failure`, `n_runs`, `true_effect`, `mean_estimate`, `bias_pct`,
-`false_positive_rate`, `power`, `ci_coverage`, `runtime_s`
+`false_positive_rate`, `power`, `ci_coverage`, `runtime_s`, `note`
+
+- `note` — empty string for normal cells. When a design refuses an impossible
+  spec (e.g. switchback with fewer than 2 time blocks), the cell's metrics are
+  NaN and `note` carries the reason for the UI. Added 2026-12-16; see
+  `HANDOFF.md`.
 
 ## Change rule
 

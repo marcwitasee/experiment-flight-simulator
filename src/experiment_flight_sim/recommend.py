@@ -231,7 +231,9 @@ def recommend(
                 ),
                 log=log,
                 step="Recommend",
-                max_tokens=1500,
+                # Roomy cap: routed reasoning models can spend 1,000+ hidden
+                # tokens before the JSON (see nexus.DEFAULT_MAX_TOKENS).
+                max_tokens=4096,
                 response_format=JSON_RESPONSE_FORMAT,
             )
             parsed = parse_recommendation(extract_json(response.text), designs)

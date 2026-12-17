@@ -11,7 +11,7 @@ from experiment_flight_sim.engine import cell_metrics
 from experiment_flight_sim.failures import carryover, peeking, spillover, srm
 from experiment_flight_sim.intake import SIMULATION_DEFAULTS
 from experiment_flight_sim.sweeps import sweep_block_days
-from experiment_flight_sim.validation import VALIDATION_SPEC, validate_failure
+from experiment_flight_sim.validation import MAX_ABS_BIAS_PCT, VALIDATION_SPEC, validate_failure
 
 SPEC = {**SIMULATION_DEFAULTS, **VALIDATION_SPEC}
 FAILURES = [spillover, srm, peeking, carryover]
@@ -59,6 +59,20 @@ def test_carryover_leaves_user_level_alone():
 
 
 def test_block_sweep_recommends_a_longer_block_under_carryover():
-    table, best = sweep_block_days({**SPEC, "carryover": 0.5}, n_runs=150)
+    table, best, note = sweep_block_days({**SPEC, "carryover": 0.5}, n_runs=150)
     assert list(table["block_days"]) == [1, 2, 3, 7]
-    assert best is not None and best > 1
+    # Rule (audit 2026-12-16): |bias| decreases with block length and 7-day
+    # blocks stay under 10% of the true effect. At 150 runs the middle options
+    # (2d, 3d) sit within Monte Carlo noise of each other, so compare the
+    # endpoints rather than every adjacent pair.
+    biases = table.set_index("block_days")["bias_pct"].abs()
+    assert biases.loc[1] == biases.max()
+    assert biases.loc[7] == biases.min()
+    assert biases.loc[7] < 10
+    assert best == 7
+    # When no block length is unbiased, the sweep falls back to the
+    # least-biased one and says so with a washout note.
+    if (biases >= MAX_ABS_BIAS_PCT).all():
+        assert note is not None and "washout" in note.lower()
+    else:
+        assert note is None

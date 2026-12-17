@@ -9,8 +9,13 @@ which is which.
 
 from __future__ import annotations
 
+import logging
+import multiprocessing
+import os
 import time
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 
 import numpy as np
 import pandas as pd
@@ -20,8 +25,23 @@ from experiment_flight_sim.engine import cell_metrics
 from experiment_flight_sim.failures import carryover, peeking, spillover, srm
 from experiment_flight_sim.intake import SIMULATION_DEFAULTS
 
+_LOG = logging.getLogger(__name__)
+
+
+def _available_cpus() -> int:
+    """CPUs this process may actually use (containers may expose fewer)."""
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
 DESIGNS: tuple[str, ...] = ("user_level", "switchback", "geo", "cuped")
 FAILURES: tuple[str, ...] = ("none", "spillover", "srm", "peeking", "novelty", "carryover")
+
+# Failures shown in the app's results grid. ``novelty`` is cut (no plug-in);
+# ``srm`` stays a module but leaves the grid: it breaks every design the same
+# way, so the app shows it as a guardrails note instead. The app runs these
+# only; ``run_simulation`` still accepts every name in FAILURES.
+GRID_FAILURES: tuple[str, ...] = ("none", "spillover", "peeking", "carryover")
 
 RESULT_COLUMNS: tuple[str, ...] = (
     "design",
@@ -34,6 +54,7 @@ RESULT_COLUMNS: tuple[str, ...] = (
     "power",
     "ci_coverage",
     "runtime_s",
+    "note",
 )
 
 # Plausible power by design for the +3% default effect (fake, stub only).
@@ -107,7 +128,13 @@ def _cell_row(
             recovery *= 1.0 + 0.02 * carry
 
     mean_estimate = true_effect * recovery * (1.0 + rng.normal(0.0, 0.01))
-    bias_pct = (mean_estimate - true_effect) / true_effect * 100.0
+    # Mirror the real engine's zero-effect guard (engine.cell_metrics): with no
+    # true effect, bias is undefined — NaN, not a ZeroDivisionError.
+    bias_pct = (
+        float("nan")
+        if true_effect == 0
+        else (mean_estimate - true_effect) / true_effect * 100.0
+    )
 
     return {
         "design": design,
@@ -120,6 +147,7 @@ def _cell_row(
         "power": round(float(np.clip(power + rng.normal(0.0, 0.01), 0.0, 1.0)), 4),
         "ci_coverage": round(float(np.clip(coverage + rng.normal(0.0, 0.005), 0.0, 1.0)), 4),
         "runtime_s": round(float(n_runs * rng.uniform(0.002, 0.008)), 2),
+        "note": "",
     }
 
 
@@ -147,7 +175,27 @@ def _real_cell_row(
     full_spec = {**SIMULATION_DEFAULTS, **spec}
     rng = np.random.default_rng([seed, DESIGNS.index(design), FAILURES.index(failure)])
     start = time.perf_counter()
-    metrics = cell_metrics(REAL_DESIGNS[design], REAL_FAILURES[failure], full_spec, n_runs, rng)
+    try:
+        metrics = cell_metrics(
+            REAL_DESIGNS[design], REAL_FAILURES[failure], full_spec, n_runs, rng
+        )
+    except ValueError as exc:
+        # A design can refuse an impossible spec (e.g. switchback with fewer
+        # than 2 time blocks). Return NaN metrics plus its message so the app
+        # shows the reason instead of crashing.
+        return {
+            "design": design,
+            "failure": failure,
+            "n_runs": int(n_runs),
+            "true_effect": float(full_spec["true_effect"]),
+            "mean_estimate": float("nan"),
+            "bias_pct": float("nan"),
+            "false_positive_rate": float("nan"),
+            "power": float("nan"),
+            "ci_coverage": float("nan"),
+            "runtime_s": round(time.perf_counter() - start, 2),
+            "note": str(exc),
+        }
     return {
         "design": design,
         "failure": failure,
@@ -159,6 +207,7 @@ def _real_cell_row(
         "power": round(metrics["power"], 4),
         "ci_coverage": round(metrics["ci_coverage"], 4),
         "runtime_s": round(time.perf_counter() - start, 2),
+        "note": "",
     }
 
 
@@ -193,15 +242,53 @@ def run_simulation(
     pandas.DataFrame
         Columns: ``design``, ``failure``, ``n_runs``, ``true_effect``,
         ``mean_estimate``, ``bias_pct``, ``false_positive_rate``, ``power``,
-        ``ci_coverage``, ``runtime_s``.
+        ``ci_coverage``, ``runtime_s``, ``note``. ``note`` is empty for normal
+        cells; when a design refuses an impossible spec, the cell's metrics are
+        NaN and ``note`` carries the reason.
     """
     _validate_inputs(spec, designs, failures, n_runs)
 
-    rows = [
-        _real_cell_row(design, failure, spec, n_runs, seed)
-        if is_simulated(design, failure)
-        else _cell_row(design, failure, spec, n_runs, seed, design_index, failure_index)
+    cells = [
+        (design_index, failure_index, design, failure)
         for design_index, design in enumerate(designs)
         for failure_index, failure in enumerate(failures)
     ]
+    jobs = [(di, fi, d, f, dict(spec), n_runs, seed) for di, fi, d, f in cells]
+
+    # Real cells are seeded independently (see _real_cell_row), so running them
+    # in parallel gives the same numbers as the sequential loop. Cells are
+    # GIL-bound (pandas), so use processes; "spawn" is safe with NumPy's
+    # Accelerate BLAS on macOS (fork segfaults after the parent uses linalg).
+    # Spawn workers re-import the app script as __mp_main__, which is why
+    # app.py guards its UI with ``if __name__ == "__main__": main()``. If the
+    # pool breaks anyway (a worker OOM-killed, say), log and fall back to
+    # sequential so callers get correct results, only slower. EFS_JOBS=1
+    # forces sequential. Below MIN_POOL_RUNS per cell (tests, small checks)
+    # process startup would cost more than it saves, so those run inline.
+    MIN_POOL_RUNS = 100
+    n_real_cells = sum(1 for _, _, d, f in cells if is_simulated(d, f))
+    n_jobs = int(os.environ.get("EFS_JOBS", "0")) or min(
+        _available_cpus(), n_real_cells or 1
+    )
+    if n_jobs > 1 and n_real_cells > 1 and n_runs >= MIN_POOL_RUNS:
+        ctx = multiprocessing.get_context("spawn")
+        try:
+            with ProcessPoolExecutor(max_workers=n_jobs, mp_context=ctx) as pool:
+                rows = list(pool.map(_run_cell, jobs))
+        except BrokenProcessPool:
+            _LOG.warning(
+                "simulation worker pool broke; rerunning cells sequentially",
+                exc_info=True,
+            )
+            rows = [_run_cell(job) for job in jobs]
+    else:
+        rows = [_run_cell(job) for job in jobs]
     return pd.DataFrame(rows, columns=list(RESULT_COLUMNS))
+
+
+def _run_cell(args: tuple) -> dict[str, object]:
+    """Top-level so a process pool can pickle it."""
+    design_index, failure_index, design, failure, spec, n_runs, seed = args
+    if is_simulated(design, failure):
+        return _real_cell_row(design, failure, spec, n_runs, seed)
+    return _cell_row(design, failure, spec, n_runs, seed, design_index, failure_index)

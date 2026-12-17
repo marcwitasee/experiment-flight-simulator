@@ -395,6 +395,10 @@ def intake_messages(chat: list[dict[str, str]], session: IntakeSession) -> list[
     return [{"role": "system", "content": system}, *chat]
 
 
+# Token cap for one Parse call. Reasoning models routed by Nexus Auto can spend
+# 1,000+ hidden reasoning tokens before writing the JSON (see nexus.py).
+INTAKE_MAX_TOKENS = 4096
+
 INTAKE_RETRY_NOTE = (
     "Your last reply was not valid JSON. Return ONLY the JSON object for the "
     "conversation so far — no prose."
@@ -410,19 +414,35 @@ def intake_turn(
 ) -> dict[str, Any]:
     """Run the conversational intake model call for one chat turn.
 
-    Asks the model for a JSON object and retries once with a corrective note
-    if the reply is not parseable JSON. Raises ValueError if both attempts fail.
+    Asks the model for a JSON object and retries once if the reply is not
+    parseable JSON. If the first reply was cut off by the token cap
+    (``finish_reason == "length"``, typically a reasoning model spending the
+    budget on hidden reasoning), the retry resends the same messages with
+    double the budget; otherwise it adds a corrective note. Raises ValueError
+    if both attempts fail.
     """
     messages = intake_messages(chat, session)
     response = nexus.complete(
-        messages, log=log, step="Parse", response_format=JSON_RESPONSE_FORMAT
+        messages,
+        log=log,
+        step="Parse",
+        response_format=JSON_RESPONSE_FORMAT,
+        max_tokens=INTAKE_MAX_TOKENS,
     )
     try:
         return parse_intake_response(extract_json(response.text))
     except ValueError:
-        retry = [*messages, {"role": "user", "content": INTAKE_RETRY_NOTE}]
+        if getattr(response, "finish_reason", None) == "length":
+            retry, budget = messages, INTAKE_MAX_TOKENS * 2
+        else:
+            retry = [*messages, {"role": "user", "content": INTAKE_RETRY_NOTE}]
+            budget = INTAKE_MAX_TOKENS
         response = nexus.complete(
-            retry, log=log, step="Parse", response_format=JSON_RESPONSE_FORMAT
+            retry,
+            log=log,
+            step="Parse",
+            response_format=JSON_RESPONSE_FORMAT,
+            max_tokens=budget,
         )
         return parse_intake_response(extract_json(response.text))
 
