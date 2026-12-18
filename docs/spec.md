@@ -102,11 +102,12 @@ Each failure mode is a separate step that alters the synthetic data.
 ## Outputs
 
 - **Metrics per design × failure cell:** bias (% of the true effect), false-positive rate (under a null run), power at the planted +3%, and 95% confidence-interval coverage.
-- **Design × failure matrix:** rows are designs, columns are the planned failure modes, with plain labels. Each cell states in plain words what happens (for example "Breaks at typical levels — ~27% low", "Holds up at every level tested") and is coloured red (fails at mild or typical strength), amber (only breaks when the problem is severe), green (holds across the tested range) or grey (couldn't simulate). When `srm` is planned it is shown as one red full-width bar under the matrix instead of a column; otherwise the SRM guardrail note sits under the recommendation.
-- **See the math (collapsed):** the plan rationale and notes, the metrics, the failure-intensity sweep tables and the switchback block-length table.
-- **Recommendation:** plain English, at the top of the results page; names the design in plain words, the runtime needed, and the risks that remain. It follows the step rules in `docs/benchmark-scenarios.md` (R0, R3, R4, R7, R8, R10, R11, R12) and avoids jargon.
-- **Pre-registration doc (stretch):** hypothesis, primary metric, guardrail, randomization unit, stopping rule, analysis plan.
-- **Routing log panel:** the model used, seconds and tokens for each agent step (Intake Parse, Plan, Simulate, sweeps, Recommend).
+- **Crash test (break-even grid):** rows are designs, columns are the problems (nothing goes wrong / people influence each other / the effect lingers), with plain labels and column subtitles from the intake's risk ratings. Each cell states in plain words where the design breaks (for example "Breaks past 20% leaking or more makes it misleading", "Never breaks", "Breaks at the smallest amount", "Doesn't apply") with a fix in breaking cells, and is coloured red (breaks at the smallest amount or can't run), amber (breaks past a point or underpowered), green (works / never breaks) or grey (doesn't apply). Guardrail cards for peeking and SRM sit under the grid; the SRM wording follows the intake's risk rating.
+- **Red team card:** attacks invented by a strong model, written as plug-in modules by fast models, validated, and scored against the no-failure baseline of every design. Attacks that break the recommended design get a fix suggestion (a design that held against that attack, or "no simulated design held").
+- **See the math (collapsed):** the plan rationale and notes, the raw grid, the failure-intensity sweep tables, the switchback block-length table and the routing log.
+- **Recommendation:** plain English, at the top of the results page; names the design in plain words, the runtime needed, and the risks that remain. It follows the step rules in `docs/benchmark-scenarios.md` (R0–R13) and avoids jargon. A second-opinion reviewer checks the card against the same rules in one more Nexus call and may revise it.
+- **Downloads:** a pre-registration doc (hypothesis, primary metric, randomization unit, stopping rule, analysis plan) and a plain-language report in English or Spanish.
+- **Routing log panel:** the model used, seconds and tokens for each agent step (Intake Parse, Plan, Simulate, sweeps, Recommend, Review, Red team).
 
 ## Agent flow and Nexus routing
 
@@ -115,9 +116,9 @@ The core flow picks only from the validated library of designs and failure modes
 **Core flow**
 
 1. **Intake:** a fast model interviews the user and collects business facts through the intake chat above. It never recommends a design.
-2. **Plan:** a model chooses candidate designs and failure modes from the validated library, with a reason for each included and left-out failure mode. Plain code validates feasibility only (user_level only when the change can be assigned per user; switchback needs at least 2 groups; geo and CUPED only when their plug-ins exist), keeps `none`, sets the preferred (standard-practice) design, and falls back to deterministic facts-to-design rules if the model call fails. Plan sets no intensities and no block length.
+2. **Plan:** a model chooses candidate designs and failure modes from the validated library, with a reason for each included and left-out failure mode. Plain code validates feasibility only (user_level and CUPED only when the change can be assigned per user; switchback needs at least 2 groups and at most 50, and is not used for shared-account or social-ties tests), keeps `none`, sets the preferred (standard-practice) design, and falls back to deterministic facts-to-design rules if the model call fails. Plan sets no intensities and no block length.
 3. **Simulate:** 200 runs per cell in the app (500 in validation and tests), locally in Python. Every planned failure mode with an intensity range is swept over that range, and when switchback is planned, block lengths 1, 2, 3 and 7 days are swept. Stages run in parallel worker processes.
-4. **Recommend:** a model writes the plain-language recommendation, using the results, the plan rationale, the sweep summary and the block-length sweep.
+4. **Recommend:** a model writes the plain-language recommendation, using the results, the plan rationale, the sweep summary and the block-length sweep. A second model then reviews the card against rules R0–R13 and may revise it (the revised card must pass the same validation and jargon check).
 
 **Red team agent**
 
@@ -125,7 +126,7 @@ The core flow picks only from the validated library of designs and failure modes
 2. Fast models write each attack as a plug-in simulation module, in parallel.
 3. Each module runs through the validation rule below automatically; a module that fails is sent back for a retry.
 4. Valid attacks run against every design and are ranked by the damage they do.
-5. Fast models re-tune design parameters, such as the switchback window or cluster size, until a design survives.
+5. If an attack breaks the recommended design, the app suggests a fix: the first other simulated design that held against that attack, or an honest "no simulated design held" note. (Automatic parameter re-tuning is not built.)
 
 Every step logs the model, latency and tokens in the routing log panel. Nexus Auto does not expose per-call model choice, so a controlled comparison is not possible; the routing log shows which model Nexus Auto served for each step, and the red team shows an observational per-served-model timing table for the attack-writing step.
 
@@ -157,7 +158,7 @@ The answer key is hand-labeled before any arm runs, and it includes easy cases w
 - More than one guardrail metric
 - Bayesian analysis
 
-**Open items:** per-transaction baseline period (a per-transaction metric still defaults to a weekly period; deferred), a hard cap on `n_users` size, real geo/cluster and CUPED designs (currently gated out), and the red team agent (in progress).
+**Open items:** per-transaction baseline period (a per-transaction metric still defaults to a weekly period; deferred), a hard cap on `n_users` size, intake does not yet ask how often results will be checked (the peeking sweep covers 2–28 looks; default 7), and red-team fix suggestions name a surviving design rather than re-tuning parameters.
 
 **Next steps (pitched, not built):** chat history, an experiments log of past tests, automatic predicted-vs-actual recalibration, 2-hour switchback windows, and hand-built novelty decay.
 
@@ -169,4 +170,4 @@ A 2–3 minute video in five beats.
 2. **Flawed design (30 s):** type the question; the agent's first candidate is a user-level test that looks fine.
 3. **Crash test (45 s):** the matrix shows that splitting customers 50/50 underestimates the lift by about a quarter when couriers are shared.
 4. **Fix (30 s):** the switchback recovers the true effect; the recommendation states the runtime needed.
-5. **Under the hood (30 s):** the red team agent attacks the switchback, and the routing log shows which model Nexus Auto served for each step, with seconds and tokens; the red team also shows an observational per-served-model timing table for the attack-writing step.
+5. **Under the hood (30 s):** the red team agent attacks the switchback, and the routing log shows which model Nexus Auto served for each step, with seconds and tokens; the red team also shows an observational per-served-model timing table for the attack-writing step. The second-opinion line under the recommendation card shows that another model checked it, and the benchmark comparison slide shows the wrong-decision rate against the baselines.
