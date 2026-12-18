@@ -25,7 +25,7 @@ PROBLEM_TITLES: dict[str, str] = {
     "none": "If everything goes to plan",
     "spillover": "People influence each other",
     "carryover": "Effect lingers after switching",
-    "peeking": "Checking results early",
+    "peeking": "Stopping early when it looks good",
     "srm": "Some people never get the change",
 }
 

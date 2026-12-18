@@ -265,9 +265,39 @@ def test_block_sweep_only_affects_switchback_carryover_row():
         N_RUNS,
         block_sweep=block_sweep,
     )
-    # user_level x carryover still comes from the failure sweep, not block_sweep.
-    assert cell_of(table, "user_level", "carryover")["verdict"] == "never_breaks"
+    # user_level never switches arms, so carryover doesn't apply there.
+    user_carry = cell_of(table, "user_level", "carryover")
+    assert user_carry["verdict"] == "not_applicable"
+    assert user_carry["icon"] == "➖"
+    assert user_carry["headline"] == "Doesn't apply"
+    assert user_carry["detail"] == (
+        "everyone stays in the same group for the whole test, so a lingering "
+        "effect cannot cross between groups"
+    )
+    assert user_carry["fix"] == "" and pd.isna(user_carry["breaks_at"])
     assert cell_of(table, "switchback", "carryover")["verdict"] == "works"
+
+
+def test_carryover_doesnt_apply_to_every_non_switchback_design():
+    # The rule is "not switchback", so geo and a future cuped design are covered,
+    # even when the sweep itself could not run for that design.
+    sweeps = make_sweeps(
+        sweep_row("geo", "carryover", 0.5, note="geo needs at least 4 regions"),
+        sweep_row("cuped", "carryover", 0.5, 0.0, 0.04, 0.95),
+        ("switchback", "carryover", 0.5, -60.0, 0.05, 0.06),
+    )
+    table = crash_test_summary(
+        make_grid(("geo", "none"), ("cuped", "none"), ("switchback", "none")),
+        sweeps,
+        N_RUNS,
+    )
+    for design in ("geo", "cuped"):
+        row = cell_of(table, design, "carryover")
+        assert row["verdict"] == "not_applicable"
+        assert row["icon"] == "➖"
+        assert row["headline"] == "Doesn't apply"
+        assert row["fix"] == ""
+    assert cell_of(table, "switchback", "carryover")["verdict"] == "breaks_at_smallest"
 
 
 def test_break_rule_follows_pass_limits_n_runs():
@@ -312,6 +342,7 @@ def test_no_jargon_in_headline_or_detail():
         ("user_level", "spillover", 0.05),
         ("user_level", "spillover", 0.1, -30.0),
         ("user_level", "carryover", 0.75, 0.0, 0.08, 0.95),
+        ("geo", "spillover", 0.05, 0.0),
         ("switchback", "spillover", 0.05, -30.0),
         ("switchback", "carryover", 0.25, -34.0, 0.05, 0.48),
         ("switchback", "carryover", 0.5, -60.0, 0.05, 0.06),
@@ -320,7 +351,7 @@ def test_no_jargon_in_headline_or_detail():
     produced_verdicts = set(table["verdict"])
     assert produced_verdicts == {
         "works", "underpowered", "never_breaks", "breaks_past",
-        "breaks_at_smallest", "cant_run",
+        "breaks_at_smallest", "cant_run", "not_applicable",
     }
     assert set(table["icon"]) <= set(ICONS.values())
     for _, row in table.iterrows():
@@ -339,15 +370,18 @@ def test_guardrails_peeking_uses_user_frequency():
     spec = dict(SIMULATION_DEFAULTS)
     notes = guardrails(spec, sweeps, N_RUNS)
     peeking = next(n for n in notes if n["problem"] == "peeking")
-    assert peeking["title"] == "Checking results early"
+    assert peeking["title"] == "Stopping early when it looks good"
     # No design given -> user_level's rate: 1 in round(1/0.145) = 1 in 7.
     assert "7 times" in peeking["message"]
+    assert "stopping at the first good-looking result" in peeking["message"]
     assert "1 in 20" in peeking["message"]
     assert "1 in 7" in peeking["message"]
     assert peeking["fixes"] == [
-        "pick the end date now and don't stop early",
+        "pick the end date now and don't stop at the first good-looking result",
         "if you want to stop early, use a sequential test, e.g. O'Brien-Fleming",
     ]
+    for word in JARGON:
+        assert word not in peeking["message"].lower()
 
 
 def test_guardrails_peeking_quotes_the_recommended_design():
@@ -389,6 +423,59 @@ def test_guardrails_srm_reuses_wording_and_split_check():
     assert "50/50" in srm["message"]
     assert "chi-square" in srm["message"]
     assert srm["fixes"]
+
+
+def test_guardrails_srm_follows_risk_rating_levels():
+    spec = {**SIMULATION_DEFAULTS, "srm_loss": 0.05}
+    sweeps = make_sweeps()
+
+    def srm_for(level, why=""):
+        notes = guardrails(
+            spec, sweeps, N_RUNS,
+            risk_ratings={"srm": {"level": level, "why": why}},
+        )
+        return next(n for n in notes if n["problem"] == "srm")
+
+    none = srm_for("none", "everyone gets the update")
+    assert none["title"] == "Some people never get the change"
+    assert "isn't expected to be a problem here" in none["message"]
+    assert "everyone gets the update" in none["message"]
+    assert "50/50" in none["message"] and "chi-square" in none["message"]
+    assert "160%" not in none["message"] and "old phones" not in none["message"]
+    assert none["fixes"]
+
+    low = srm_for("low")
+    assert "unlikely here" in low["message"]
+    assert "50/50" in low["message"] and "chi-square" in low["message"]
+    assert "160%" not in low["message"]
+    assert low["fixes"]
+
+    low_why = srm_for("low", "the app is on one platform.")
+    assert "the app is on one platform. Still check" in low_why["message"]
+    assert "on one platform.." not in low_why["message"]  # trailing period trimmed
+
+    for level in ("medium", "high"):
+        flagged = srm_for(level, "old app versions")
+        assert "160%" in flagged["message"]
+        assert "old phones" in flagged["message"]
+        assert "For your setup: old app versions." in flagged["message"]
+        assert "50/50" in flagged["message"]
+        plain = srm_for(level)
+        assert "For your setup" not in plain["message"]
+        assert "160%" in plain["message"]
+
+    # Unknown/missing rating falls back to the concrete medium/high wording.
+    notes = guardrails(spec, sweeps, N_RUNS, risk_ratings={})
+    fallback = next(n for n in notes if n["problem"] == "srm")
+    assert "160%" in fallback["message"]
+
+
+def test_guardrails_srm_default_keeps_the_concrete_wording():
+    notes = guardrails(dict(SIMULATION_DEFAULTS), make_sweeps(), N_RUNS)
+    srm = next(n for n in notes if n["problem"] == "srm")
+    assert "160%" in srm["message"]
+    assert "old phones" in srm["message"]
+    assert "50/50" in srm["message"]
 
 
 def test_guardrails_without_peeking_sweep_still_written():

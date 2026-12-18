@@ -299,9 +299,11 @@ def test_confirm_moves_to_results_page(fake_nexus):
     # Peeking and SRM are guardrail cards, not columns.
     assert 'class="guardrail-card peeking"' in crash_html
     assert 'class="guardrail-card srm"' in crash_html
-    assert "Checking results early — affects every design the same way" in crash_html
+    assert "Stopping early when it looks good — affects every design the same way" in crash_html
     assert "Some people never get the change — affects every design the same way" in crash_html
-    assert "Sample ratio mismatch" in crash_html
+    # The fake intake gave no SRM rating -> the conservative "low" wording.
+    assert "Sample ratio mismatch is unlikely here" in crash_html
+    assert "160%" not in crash_html
     assert "How to read each box" in crash_html
     assert "Never breaks / Works" in crash_html
     # No raw spec keys anywhere on the page.
@@ -676,6 +678,24 @@ def test_everyone_with_one_group_shows_no_runnable_design(monkeypatch):
     assert any("Global-only rollouts" in w.value for w in at.warning)
 
 
+def test_srm_guardrail_card_follows_the_intake_risk_rating(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+    at.session_state["intake"].risk_ratings["srm"] = {
+        "level": "high",
+        "why": "old app versions",
+    }
+    at.run()
+
+    assert not at.exception
+    crash = [e for e in at.expander if e.label.startswith("Crash test")][0]
+    crash_html = "\n".join(m.value for m in crash.markdown)
+    assert "For your setup: old app versions." in crash_html
+    assert "160%" in crash_html
+    assert "old app versions · likely HIGH for you" in crash_html
+
+
 def test_srm_is_a_guardrail_card_not_a_crash_test_column(monkeypatch):
     fake = _FakeNexus()
     fake.plan_text = json.dumps({
@@ -846,7 +866,7 @@ def test_peeking_sweep_heading_uses_plain_words(monkeypatch):
     math = [e for e in at.expander if e.label.startswith("Show the math")][0]
     math_markdown = "\n".join(m.value for m in math.markdown)
     assert (
-        "**Checking results early** — number of looks over the test: 2, 4, 7, 14, 28"
+        "**Stopping early when it looks good** — number of looks over the test: 2, 4, 7, 14, 28"
         in math_markdown
     )
     assert "peek_daily" not in math_markdown

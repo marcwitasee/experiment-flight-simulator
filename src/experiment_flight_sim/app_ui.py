@@ -519,7 +519,19 @@ def main() -> None:
         best_block_days=best_block,
         block_sweep=block_table if not block_table.empty else None,
     )
-    guards = guardrails(spec, sweeps, DEFAULT_RUNS, design=recommendation.design)
+    intake_session = st.session_state.get("intake")
+    risk_ratings = (
+        {key: intake_session.risk_rating(key) for key in RISK_KEYS}
+        if intake_session is not None
+        else None
+    )
+    guards = guardrails(
+        spec,
+        sweeps,
+        DEFAULT_RUNS,
+        design=recommendation.design,
+        risk_ratings=risk_ratings,
+    )
     rec_block_days = best_block if recommendation.design == "switchback" else None
     rec_none = crash[
         (crash["design"] == recommendation.design) & (crash["problem"] == "none")
@@ -587,12 +599,6 @@ def main() -> None:
     ):
         st.markdown("### How much can go wrong before each design breaks?")
         st.caption(crash_test_caption(DEFAULT_RUNS))
-        intake_session = st.session_state.get("intake")
-        risk_ratings = (
-            {key: intake_session.risk_rating(key) for key in RISK_KEYS}
-            if intake_session is not None
-            else None
-        )
         st.markdown(
             crash_test_html(
                 crash,
