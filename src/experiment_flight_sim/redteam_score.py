@@ -1,38 +1,57 @@
-"""PLACEHOLDER attack-damage scoring — owned by the stats lead.
+"""Attack-damage scoring for the red team (owned by the stats lead).
 
-The red team loop needs two things from this module:
+An AI-written attack is scored per (attack, design) row against the same
+design's no-failure baseline (the grid's ``none`` row):
 
-- ``passes(metrics)`` — whether a design survives an attack. This placeholder
-  reuses the validation pass rule already used by ``sweeps.break_reasons``:
-  |bias| >= 5% of the true effect, false-positive rate > 7%, or coverage < 93%.
-- ``damage_score(metrics)`` — a single number used to rank attacks, higher is
-  more damaging. This placeholder is the worst excess over the pass band
-  (e.g. 30% bias -> 30 / 5 - 1 = 5.0), clipped at 0 inside the band.
+- Pass/fail uses ``validation.pass_limits(n_runs, sd_estimate, true_effect)``,
+  the same noise-aware rule the sweeps use, read from the row itself.
+- The verdict compares the attack's excess over those limits with the
+  baseline's excess (incremental rule): where the baseline is inside a limit,
+  any excess over it breaks the design; where the baseline is already over a
+  limit, the attack breaks it only by adding at least one more full limit of
+  excess (relative excess >= 1). Otherwise the design *held*. A row that
+  cannot be scored (error note, missing/NaN metric, or an implausible
+  |bias| > 300%) is *couldn't score*.
+- ``damage`` is the largest excess over the limits as a multiple of the limit
+  (e.g. 30% bias with a 5% limit -> (30 - 5) / 5 = 5.0), relative to the
+  baseline. It is used only for ranking: broke first (highest damage first),
+  then held, then couldn't score last.
 
-The stats lead owns the validation gate and attack-damage scoring. Replace
-the bodies of ``passes`` and ``damage_score`` (keep the signatures); the red
-team report stores the raw per-(attack, design) metrics, so re-ranking with a
-new score does not need to re-run models or the simulation engine. Both
-functions accept a mapping with the contract metric keys (``bias_pct``,
-``false_positive_rate``/``false_positive_rate``, ``ci_coverage``); missing or
-NaN metrics count as no evidence of damage.
-
-The red team accepts any ``score_fn(metrics) -> float``, so tests and callers
-can pass a different score without editing this file.
+``passes(metrics)`` and ``damage_score(metrics)`` keep their one-argument
+forms; the row carries ``n_runs``, ``sd_estimate`` and ``true_effect``. The
+red team accepts any ``score_fn(metrics) -> float`` to override the damage
+number for ranking.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping
 
-from experiment_flight_sim.validation import (
-    COVERAGE_RANGE,
-    FPR_RANGE,
-    MAX_ABS_BIAS_PCT,
-)
+from experiment_flight_sim.validation import pass_limits
 
-PLACEHOLDER = True
+# A |bias| above this is not a believable measurement of the design; the
+# attack's code almost certainly broke the data.
+MAX_PLAUSIBLE_BIAS_PCT = 300.0
+# Validation band when a row does not carry its own run count.
+DEFAULT_N_RUNS = 500
+
+BROKE = "broke"
+HELD = "held"
+COULDN_T_SCORE = "couldn't score"
+
+_REASON_MISSING = "couldn't measure the result"
+_REASON_IMPLAUSIBLE = "result not believable (bias over 300%), check the attack's code"
+
+_ERROR_NOTE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)$", re.DOTALL)
+_ERROR_HINTS = {
+    "MemoryError": "ran out of memory",
+    "TimeoutError": "took too long",
+    "RecursionError": "hit infinite recursion",
+}
+# Design refusal messages start with the design's own name (see designs/).
+_DESIGN_REFUSAL_PREFIXES = ("geo needs", "switchback needs")
 
 
 def _finite(value: object) -> float | None:
@@ -44,39 +63,214 @@ def _finite(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def break_reasons(metrics: Mapping[str, object]) -> list[str]:
-    """Why an attack breaks a design, using the validation pass rule."""
-    reasons: list[str] = []
+def _note_text(row: Mapping[str, object] | None) -> str:
+    if row is None:
+        return ""
+    note = row.get("note")
+    if note is None:
+        return ""
+    text = str(note).strip()
+    return "" if text.lower() in ("", "nan", "none") else text
+
+
+def _split_error(note: str) -> tuple[str, str]:
+    """(ErrorType, message) from a sandbox note like 'MemoryError: ...'."""
+    match = _ERROR_NOTE.match(note)
+    if match and (match.group(1).endswith(("Error", "Exception"))):
+        return match.group(1), match.group(2).strip()
+    return "error", note
+
+
+def _limits(metrics: Mapping[str, object]) -> dict[str, float]:
+    n_runs = _finite(metrics.get("n_runs"))
+    if n_runs is None or n_runs <= 0:
+        n_runs = DEFAULT_N_RUNS
+    return pass_limits(
+        int(n_runs),
+        sd_estimate=_finite(metrics.get("sd_estimate")),
+        true_effect=_finite(metrics.get("true_effect")),
+    )
+
+
+def _excess(metrics: Mapping[str, object], limits: Mapping[str, float]) -> dict[str, float]:
+    """Excess over each pass limit as a multiple of the limit (0 inside)."""
     bias = _finite(metrics.get("bias_pct"))
     fpr = _finite(metrics.get("false_positive_rate"))
     coverage = _finite(metrics.get("ci_coverage"))
-    if bias is not None and abs(bias) >= MAX_ABS_BIAS_PCT:
-        reasons.append("bias")
-    if fpr is not None and fpr > FPR_RANGE[1]:
-        reasons.append("false positives")
-    if coverage is not None and coverage < COVERAGE_RANGE[0]:
-        reasons.append("coverage")
-    return reasons
+    out = {"bias": 0.0, "false positives": 0.0, "coverage": 0.0}
+    if bias is not None:
+        out["bias"] = max(
+            0.0, (abs(bias) - limits["bias_max_pct"]) / limits["bias_max_pct"]
+        )
+    if fpr is not None:
+        out["false positives"] = max(0.0, (fpr - limits["fpr_max"]) / limits["fpr_max"])
+    if coverage is not None and coverage > 0:
+        out["coverage"] = max(
+            0.0, (limits["coverage_min"] - coverage) / limits["coverage_min"]
+        )
+    return out
+
+
+def break_reasons(metrics: Mapping[str, object]) -> list[str]:
+    """Formal reasons the row is outside the pass limits (noise-aware)."""
+    excess = _excess(metrics, _limits(metrics))
+    return [name for name, value in excess.items() if value > 0]
 
 
 def passes(metrics: Mapping[str, object]) -> bool:
-    """True when the attack leaves the design inside the pass band."""
-    return not break_reasons(metrics)
+    """True only when the verdict is ``held`` (not broke, not couldn't score)."""
+    return score_row(metrics)["verdict"] == HELD
 
 
-def damage_score(metrics: Mapping[str, object]) -> float:
-    """PLACEHOLDER ranking score: worst excess over the pass band, >= 0."""
+def _unscorable_reason(
+    metrics: Mapping[str, object], baseline: Mapping[str, object] | None
+) -> str | None:
+    note = _note_text(metrics)
+    if note:
+        error_type, message = _split_error(note)
+        baseline_note = _note_text(baseline)
+        if baseline_note:
+            # The design itself cannot run this spec: the baseline row failed
+            # with the same refusal, so the attack never got to run.
+            _, baseline_message = _split_error(baseline_note)
+            if message == baseline_message or (
+                baseline_message and baseline_message in message
+            ):
+                return f"this design can't run here: {baseline_message}"
+        elif message.lower().startswith(_DESIGN_REFUSAL_PREFIXES):
+            return f"this design can't run here: {message}"
+        hint = _ERROR_HINTS.get(error_type)
+        detail = f"{error_type}, e.g. {hint}" if hint else error_type
+        return f"couldn't run ({detail})"
+    for key in ("bias_pct", "false_positive_rate", "ci_coverage"):
+        if _finite(metrics.get(key)) is None:
+            return _REASON_MISSING
+    bias = _finite(metrics.get("bias_pct"))
+    if bias is not None and abs(bias) > MAX_PLAUSIBLE_BIAS_PCT:
+        return _REASON_IMPLAUSIBLE
+    return None
+
+
+def _reason_text(
+    metrics: Mapping[str, object],
+    reasons: list[str],
+    baseline: Mapping[str, object] | None = None,
+    existing: list[str] | None = None,
+) -> str:
+    """Plain-language reason for each broken metric.
+
+    Metrics in ``existing`` were already over their limit with no attack; their
+    wording compares the attack's value with the no-failure baseline.
+    """
+    existing = existing or []
+    parts: list[str] = []
     bias = _finite(metrics.get("bias_pct"))
     fpr = _finite(metrics.get("false_positive_rate"))
     coverage = _finite(metrics.get("ci_coverage"))
+    base_bias = _finite(baseline.get("bias_pct")) if baseline is not None else None
+    base_fpr = (
+        _finite(baseline.get("false_positive_rate")) if baseline is not None else None
+    )
+    base_coverage = _finite(baseline.get("ci_coverage")) if baseline is not None else None
+    if "bias" in reasons and bias is not None:
+        direction = "underestimates" if bias < 0 else "overestimates"
+        if "bias" in existing and base_bias is not None:
+            parts.append(
+                "makes an existing problem worse: "
+                f"{direction} the lift by about {abs(bias):.0f}% vs "
+                f"{abs(base_bias):.0f}% with no attack (bias)"
+            )
+        else:
+            parts.append(f"{direction} the lift by about {abs(bias):.0f}% (bias)")
+    if "false positives" in reasons and fpr is not None:
+        if "false positives" in existing and base_fpr is not None:
+            parts.append(
+                "makes an existing problem worse: shows wins that aren't real: "
+                f"calls a win ~{fpr * 100:.0f}% of the time vs "
+                f"~{base_fpr * 100:.0f}% with no attack (false positives)"
+            )
+        else:
+            parts.append(
+                "shows wins that aren't real: calls a win "
+                f"~{fpr * 100:.0f}% of the time when there's no effect (false positives)"
+            )
+    if "coverage" in reasons and coverage is not None:
+        if "coverage" in existing and base_coverage is not None:
+            parts.append(
+                "makes an existing problem worse: its 95% range misses the true "
+                f"effect too often — holds only ~{coverage * 100:.0f}% of the time "
+                f"vs ~{base_coverage * 100:.0f}% with no attack (coverage)"
+            )
+        else:
+            parts.append(
+                "its 95% range misses the true effect too often — holds only "
+                f"~{coverage * 100:.0f}% of the time (coverage)"
+            )
+    return "; ".join(parts)
 
-    ratios: list[float] = []
-    if bias is not None:
-        ratios.append(abs(bias) / MAX_ABS_BIAS_PCT)
-    if fpr is not None:
-        ratios.append(fpr / FPR_RANGE[1])
-    if coverage is not None and coverage > 0:
-        ratios.append(COVERAGE_RANGE[0] / coverage)
-    if not ratios:
-        return 0.0
-    return round(max(0.0, max(ratios) - 1.0), 4)
+
+def score_row(
+    metrics: Mapping[str, object],
+    baseline: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    """Verdict, plain-language reason and ranking damage for one attack row.
+
+    ``baseline`` is the same design's no-failure row (the grid's ``none`` row).
+    When it is missing, the row is scored against the absolute pass limits.
+
+    Incremental rule: a metric the baseline is already over (baseline excess
+    > 0) only counts as broken when the attack adds at least one more full
+    limit of excess (relative excess >= 1); otherwise the design held on that
+    metric. A metric the baseline is inside keeps the plain rule: any excess
+    over the limit breaks it.
+    """
+    unscorable = _unscorable_reason(metrics, baseline)
+    if unscorable is not None:
+        return {
+            "verdict": COULDN_T_SCORE,
+            "reason": unscorable,
+            "damage": float("nan"),
+            "passes": False,
+            "reasons": [],
+        }
+    limits = _limits(metrics)
+    attack_excess = _excess(metrics, limits)
+    baseline_excess = (
+        _excess(baseline, _limits(baseline)) if baseline is not None else {}
+    )
+    counted: dict[str, float] = {}
+    existing: list[str] = []
+    for name, value in attack_excess.items():
+        base = baseline_excess.get(name, 0.0)
+        relative = max(0.0, value - base)
+        if base > 0:
+            if relative >= 1.0:
+                counted[name] = relative
+                existing.append(name)
+        elif relative > 0:
+            counted[name] = relative
+    reasons = list(counted)
+    if reasons:
+        return {
+            "verdict": BROKE,
+            "reason": _reason_text(metrics, reasons, baseline, existing),
+            "damage": round(max(counted.values()), 4),
+            "passes": False,
+            "reasons": reasons,
+        }
+    return {
+        "verdict": HELD,
+        "reason": "held up",
+        "damage": 0.0,
+        "passes": True,
+        "reasons": [],
+    }
+
+
+def damage_score(
+    metrics: Mapping[str, object],
+    baseline: Mapping[str, object] | None = None,
+) -> float:
+    """Ranking score: worst excess over the pass limits, as a multiple of the
+    limit, relative to the baseline. 0.0 when held, NaN when unscorable."""
+    return float(score_row(metrics, baseline)["damage"])

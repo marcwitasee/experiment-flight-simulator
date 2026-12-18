@@ -154,6 +154,26 @@ def test_parse_recommendation_rejects_jargon_in_card_fields():
             parse_recommendation({**VALID, **bad}, ["switchback"])
 
 
+def test_parse_recommendation_allows_formal_term_in_parentheses():
+    for why in (
+        "Splitting people underestimates the lift (bias) by about a quarter.",
+        "Splitting people underestimates the lift by about a quarter (bias).",
+        "Customers affect each other (spillover), so alternate whole cities.",
+    ):
+        parsed = parse_recommendation({**VALID, "why": why}, ["switchback"])
+        assert parsed["why"] == why
+
+
+def test_parse_recommendation_still_rejects_jargon_outside_parentheses():
+    for bad in (
+        {"why": "the bias is 12%"},
+        {"why": "the bias (about 12%) is large"},
+        {"title": "Switchback keeps bias low (roughly)"},
+    ):
+        with pytest.raises(ValueError, match="jargon"):
+            parse_recommendation({**VALID, **bad}, ["switchback"])
+
+
 def test_parse_recommendation_strips_do_prefix_and_caps_at_three():
     parsed = parse_recommendation(
         {**VALID, "do": ["Do: first", "second", "third", "fourth"]}, ["switchback"]

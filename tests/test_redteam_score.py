@@ -1,0 +1,336 @@
+"""Pure scoring tests for redteam_score (no sandbox, so they run on Windows)."""
+
+import math
+
+import pytest
+
+from experiment_flight_sim.redteam import AttackIdea, AttackResult, RedTeamReport
+from experiment_flight_sim.redteam_score import (
+    BROKE,
+    COULDN_T_SCORE,
+    HELD,
+    MAX_PLAUSIBLE_BIAS_PCT,
+    damage_score,
+    passes,
+    score_row,
+)
+from experiment_flight_sim.validation import pass_limits
+
+BASE = {
+    "design": "switchback",
+    "n_runs": 200,
+    "true_effect": 0.03,
+    "sd_estimate": 0.0,
+    "bias_pct": 0.0,
+    "false_positive_rate": 0.05,
+    "ci_coverage": 0.95,
+    "note": "",
+}
+
+
+def row(**overrides):
+    return {**BASE, **overrides}
+
+
+# ------------------------------------------------------------------ verdicts
+def test_held_when_inside_the_limits():
+    verdict = score_row(row(bias_pct=1.0), row())
+    assert verdict["verdict"] == HELD
+    assert verdict["reason"] == "held up"
+    assert verdict["damage"] == 0.0
+    assert verdict["passes"] is True
+    assert verdict["reasons"] == []
+
+
+def test_broke_by_underestimating_bias():
+    verdict = score_row(row(bias_pct=-38.0), row())
+    assert verdict["verdict"] == BROKE
+    assert verdict["reason"] == "underestimates the lift by about 38% (bias)"
+    limits = pass_limits(200, 0.0, 0.03)
+    expected = (38.0 - limits["bias_max_pct"]) / limits["bias_max_pct"]
+    assert verdict["damage"] == pytest.approx(expected, abs=1e-4)
+    assert verdict["passes"] is False
+
+
+def test_broke_by_overestimating_bias():
+    verdict = score_row(row(bias_pct=57.0), row())
+    assert verdict["verdict"] == BROKE
+    assert verdict["reason"] == "overestimates the lift by about 57% (bias)"
+
+
+def test_broke_by_false_positives_always_includes_the_rate():
+    verdict = score_row(row(false_positive_rate=0.15), row())
+    assert verdict["verdict"] == BROKE
+    assert verdict["reason"] == (
+        "shows wins that aren't real: calls a win ~15% of the time when "
+        "there's no effect (false positives)"
+    )
+
+
+def test_broke_by_coverage():
+    verdict = score_row(row(ci_coverage=0.85), row())
+    assert verdict["verdict"] == BROKE
+    assert verdict["reason"] == (
+        "its 95% range misses the true effect too often — holds only "
+        "~85% of the time (coverage)"
+    )
+
+
+def test_multiple_reasons_are_joined_in_order():
+    verdict = score_row(
+        row(bias_pct=-38.0, false_positive_rate=0.15, ci_coverage=0.85), row()
+    )
+    parts = verdict["reason"].split("; ")
+    assert parts[0].endswith("(bias)")
+    assert "(false positives)" in parts[1]
+    assert parts[2].endswith("(coverage)")
+    assert verdict["reasons"] == ["bias", "false positives", "coverage"]
+
+
+# --------------------------------------------------------------- noise-aware
+def test_limits_follow_pass_limits_not_fixed_bands():
+    # 12% bias is a break at 500 runs with no noise, but inside the widened
+    # limit at 200 runs when the design's own sd is large.
+    quiet = row(bias_pct=12.0, n_runs=500, sd_estimate=0.0)
+    noisy = row(bias_pct=12.0, n_runs=200, sd_estimate=0.02)
+    assert pass_limits(200, 0.02, 0.03)["bias_max_pct"] > 12.0
+    assert score_row(quiet, row(n_runs=500))["verdict"] == BROKE
+    assert score_row(noisy, row())["verdict"] == HELD
+
+
+def test_run_count_widens_rate_limits():
+    # 7.5% false positives: inside the 200-run band (8.1%), outside the 500-run
+    # band (6.9%).
+    assert score_row(row(false_positive_rate=0.075, n_runs=200), row())["verdict"] == HELD
+    assert (
+        score_row(row(false_positive_rate=0.075, n_runs=500), row(n_runs=500))["verdict"]
+        == BROKE
+    )
+
+
+# ------------------------------------------------------------- couldn't score
+def test_runtime_error_is_couldnt_run_with_error_type():
+    verdict = score_row(
+        row(bias_pct=float("nan"), note="MemoryError: unable to allocate array"),
+        row(),
+    )
+    assert verdict["verdict"] == COULDN_T_SCORE
+    assert verdict["reason"] == "couldn't run (MemoryError, e.g. ran out of memory)"
+    assert math.isnan(verdict["damage"])
+    assert verdict["passes"] is False
+
+
+def test_other_runtime_error_names_the_error_type():
+    verdict = score_row(
+        row(bias_pct=float("nan"), note="ZeroDivisionError: division by zero"), row()
+    )
+    assert verdict["verdict"] == COULDN_T_SCORE
+    assert verdict["reason"] == "couldn't run (ZeroDivisionError)"
+
+
+def test_design_refusal_uses_the_note():
+    note = "geo needs at least 4 regions or groups (2 per side)"
+    baseline = row(design="geo", bias_pct=float("nan"), note=note)
+    verdict = score_row(
+        row(design="geo", bias_pct=float("nan"), note=f"ValueError: {note}"), baseline
+    )
+    assert verdict["verdict"] == COULDN_T_SCORE
+    assert verdict["reason"] == f"this design can't run here: {note}"
+
+
+def test_design_refusal_recognised_without_a_baseline():
+    note = "switchback needs at least 2 time blocks (days >= 2 x block_days)"
+    verdict = score_row(
+        row(bias_pct=float("nan"), note=f"ValueError: {note}"), baseline=None
+    )
+    assert verdict["verdict"] == COULDN_T_SCORE
+    assert verdict["reason"] == f"this design can't run here: {note}"
+
+
+def test_attack_error_on_a_refusing_design_is_still_a_runtime_error():
+    baseline = row(design="geo", bias_pct=float("nan"), note="geo needs at least 4 regions")
+    verdict = score_row(
+        row(design="geo", bias_pct=float("nan"), note="MemoryError: out of memory"),
+        baseline,
+    )
+    assert verdict["verdict"] == COULDN_T_SCORE
+    assert verdict["reason"] == "couldn't run (MemoryError, e.g. ran out of memory)"
+
+
+def test_missing_or_nan_metrics_are_couldnt_measure():
+    for bad in (
+        row(bias_pct=float("nan")),
+        row(false_positive_rate=float("nan")),
+        row(ci_coverage=None),
+        {k: v for k, v in row().items() if k != "ci_coverage"},
+    ):
+        verdict = score_row(bad, row())
+        assert verdict["verdict"] == COULDN_T_SCORE
+        assert verdict["reason"] == "couldn't measure the result"
+        assert math.isnan(verdict["damage"])
+
+
+def test_implausible_bias_is_couldnt_score_but_the_boundary_is_scored():
+    assert MAX_PLAUSIBLE_BIAS_PCT == 300.0
+    over = score_row(row(bias_pct=MAX_PLAUSIBLE_BIAS_PCT + 1), row())
+    assert over["verdict"] == COULDN_T_SCORE
+    assert over["reason"] == (
+        "result not believable (bias over 300%), check the attack's code"
+    )
+    edge = score_row(row(bias_pct=-MAX_PLAUSIBLE_BIAS_PCT), row())
+    assert edge["verdict"] == BROKE
+    assert edge["reasons"] == ["bias"]
+
+
+# ------------------------------------------------------ baseline-relative rule
+def test_baseline_already_outside_limit_is_not_blamed_on_the_attack():
+    baseline = row(bias_pct=-20.0)
+    # Same or smaller bias than the baseline: the design held.
+    assert score_row(row(bias_pct=-19.0), baseline)["verdict"] == HELD
+    assert score_row(row(bias_pct=-20.0), baseline)["verdict"] == HELD
+    # Slightly worse than a baseline that already fails: still held, because
+    # the attack added less than one more full limit of excess.
+    slightly = score_row(row(bias_pct=-21.0), baseline)
+    assert slightly["verdict"] == HELD
+    assert slightly["reason"] == "held up"
+    assert slightly["damage"] == 0.0
+    # -24% is 0.8 of a limit worse than -20%: still held.
+    assert score_row(row(bias_pct=-24.0), baseline)["verdict"] == HELD
+    # One full limit worse (-25% vs -20%: excess 4 vs 3): broke.
+    boundary = score_row(row(bias_pct=-25.0), baseline)
+    assert boundary["verdict"] == BROKE
+    assert boundary["damage"] == pytest.approx(1.0, abs=1e-4)
+
+
+def test_baseline_already_outside_limit_breaks_with_new_wording():
+    baseline = row(bias_pct=-20.0)
+    worse = score_row(row(bias_pct=-30.0), baseline)
+    assert worse["verdict"] == BROKE
+    assert worse["reason"] == (
+        "makes an existing problem worse: underestimates the lift by about "
+        "30% vs 20% with no attack (bias)"
+    )
+    limit = pass_limits(200, 0.0, 0.03)["bias_max_pct"]
+    assert worse["damage"] == pytest.approx((30.0 - 20.0) / limit, abs=1e-4)
+
+
+def test_baseline_already_over_fpr_limit_uses_new_wording():
+    # 200-run false-positive limit is ~0.0808; the baseline is already at 0.12.
+    baseline = row(false_positive_rate=0.12)
+    assert score_row(row(false_positive_rate=0.15), baseline)["verdict"] == HELD
+    worse = score_row(row(false_positive_rate=0.25), baseline)
+    assert worse["verdict"] == BROKE
+    assert worse["reason"].startswith("makes an existing problem worse: shows wins")
+    assert "25% of the time vs ~12% with no attack (false positives)" in worse["reason"]
+
+
+def test_missing_baseline_scores_against_absolute_limits():
+    verdict = score_row(row(bias_pct=30.0), baseline=None)
+    assert verdict["verdict"] == BROKE
+    limit = pass_limits(200, 0.0, 0.03)["bias_max_pct"]
+    assert verdict["damage"] == pytest.approx((30.0 - limit) / limit, abs=1e-4)
+
+
+# ------------------------------------------------------------ ranking helpers
+def _report(rows_by_attack, baseline_rows=None, recommended="switchback"):
+    attacks = []
+    for slug, rows in rows_by_attack.items():
+        idea = AttackIdea(
+            slug=slug,
+            title=slug.replace("_", " ").title(),
+            mechanism="mechanism",
+            intensity_key="k",
+            default_intensity=0.3,
+            brief="brief",
+        )
+        attacks.append(AttackResult(idea, "valid", rows=rows))
+    return RedTeamReport(
+        status="ok",
+        recommended_design=recommended,
+        designs=["switchback", "user_level"],
+        attacks=attacks,
+        n_runs=200,
+        baseline_rows=baseline_rows if baseline_rows is not None else [row()],
+    )
+
+
+def test_ranking_order_broke_by_damage_then_held_then_couldnt_score():
+    report = _report(
+        {
+            "small_break": [row(bias_pct=-10.0)],
+            "big_break": [row(bias_pct=-40.0)],
+            "held_one": [row(bias_pct=1.0)],
+            "broken_code": [row(bias_pct=float("nan"), note="MemoryError: oom")],
+        }
+    )
+    ranked = report.ranked()
+    assert list(ranked["attack"]) == ["big_break", "small_break", "held_one", "broken_code"]
+    assert list(ranked["verdict"]) == [BROKE, BROKE, HELD, COULDN_T_SCORE]
+    assert ranked["damage"].iloc[0] > ranked["damage"].iloc[1] > 0
+    assert ranked["damage"].iloc[2] == 0.0
+    assert math.isnan(ranked["damage"].iloc[3])
+    assert list(ranked["breaks_recommended"]) == [True, True, False, False]
+    assert ranked["reason"].iloc[2] == "held up"
+
+
+def test_ranked_uses_the_recommended_design_only():
+    report = _report(
+        {
+            "other_only": [row(design="user_level", bias_pct=-40.0)],
+            "on_target": [row(bias_pct=-40.0)],
+        }
+    )
+    ranked = report.ranked()
+    by_attack = ranked.set_index("attack")
+    assert by_attack.loc["on_target", "verdict"] == BROKE
+    other = by_attack.loc["other_only"]
+    assert other["verdict"] == COULDN_T_SCORE
+    assert other["reason"] == "not scored on the recommended design"
+    assert other["design"] == "switchback"
+    assert math.isnan(other["damage"])
+    # The other design's numbers are still in the raw metrics table.
+    assert set(report.metrics()["design"]) == {"switchback", "user_level"}
+    # The design override still works for callers.
+    override = report.ranked(design="user_level").set_index("attack")
+    assert override.loc["other_only", "verdict"] == BROKE
+
+
+def test_custom_score_fn_still_overrides_damage():
+    report = _report({"one": [row(bias_pct=-40.0)]})
+    custom = report.ranked(score_fn=lambda metrics: 2.5)
+    assert (custom["damage"] == 2.5).all()
+    assert custom["verdict"].iloc[0] == BROKE
+
+
+def test_ranked_against_baseline_rows():
+    baseline = row(bias_pct=-20.0)
+    report = _report(
+        {
+            "slightly_worse": [row(bias_pct=-21.0)],
+            "much_worse": [row(bias_pct=-30.0)],
+        },
+        baseline_rows=[baseline],
+    )
+    ranked = report.ranked().set_index("attack")
+    assert ranked.loc["slightly_worse", "verdict"] == HELD
+    assert ranked.loc["much_worse", "verdict"] == BROKE
+    assert ranked.loc["much_worse", "reason"] == (
+        "makes an existing problem worse: underestimates the lift by about "
+        "30% vs 20% with no attack (bias)"
+    )
+    assert list(report.ranked()["attack"]) == ["much_worse", "slightly_worse"]
+
+
+def test_damage_score_and_passes_keep_their_one_argument_forms():
+    clean = {"bias_pct": 1.0, "false_positive_rate": 0.05, "ci_coverage": 0.95}
+    biased = {"bias_pct": 30.0, "false_positive_rate": 0.05, "ci_coverage": 0.95}
+    leaky = {"bias_pct": 0.0, "false_positive_rate": 0.12, "ci_coverage": 0.95}
+    nan_row = {
+        "bias_pct": float("nan"),
+        "false_positive_rate": float("nan"),
+        "ci_coverage": float("nan"),
+    }
+    assert passes(clean) and damage_score(clean) == 0.0
+    assert not passes(biased) and damage_score(biased) == pytest.approx(5.0)
+    assert not passes(leaky) and damage_score(leaky) > 0
+    assert not passes(nan_row) and math.isnan(damage_score(nan_row))

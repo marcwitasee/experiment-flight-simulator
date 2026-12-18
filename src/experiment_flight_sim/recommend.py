@@ -151,7 +151,10 @@ Return ONLY a JSON object with these keys:
 The card shows title, why, a catch-rate sentence the app adds itself, the "do"
 bullets and the "check" line. None of title, why, do or check may contain the
 words "bias", "coverage", "false-positive", "FPR", "p-value", "confidence
-interval", "power" or internal design IDs such as "user_level" or "geo".
+interval", "power" or internal design IDs such as "user_level" or "geo" outside
+parentheses. Plain words first; you may put the formal term in parentheses
+right after, the first time it appears (e.g. "underestimates the lift (bias)",
+"customers affect each other (spillover)").
 
 Keep the whole reply short. No markdown, no explanation — JSON only."""
 
@@ -162,6 +165,14 @@ _JARGON = re.compile(
     r"confidence interval|user_level|geo|cuped|power)\b",
     re.IGNORECASE,
 )
+# Text inside parentheses is allowed: a formal term may follow the plain words
+# the first time it appears, e.g. "underestimates the lift (bias)".
+_PARENTHESIS = re.compile(r"\([^)]*\)")
+
+
+def _outside_parentheses(text: str) -> str:
+    """Text with parenthesised asides removed, for the jargon check."""
+    return _PARENTHESIS.sub("", text)
 
 
 @dataclass(frozen=True)
@@ -276,7 +287,7 @@ def parse_recommendation(
         ("check", check),
         *[("do", item) for item in clean_do],
     ]:
-        match = _JARGON.search(text)
+        match = _JARGON.search(_outside_parentheses(text))
         if match:
             raise ValueError(f"{field_name} uses jargon {match.group(0)!r}: {text!r}")
 

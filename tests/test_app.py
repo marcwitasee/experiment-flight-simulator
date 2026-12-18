@@ -1,6 +1,7 @@
 """UI tests for app.py using Streamlit's AppTest (offline, fake Nexus)."""
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -141,7 +142,23 @@ def _fake_redteam_report():
             "false_positive_rate": 0.05,
             "power": 0.4,
             "ci_coverage": 0.7,
+            "sd_estimate": 0.0,
             "runtime_s": 1.0,
+            "note": "",
+        }
+        for design in ("user_level", "switchback")
+    ]
+    baseline_rows = [
+        {
+            "design": design,
+            "failure": "none",
+            "n_runs": 100,
+            "true_effect": 0.03,
+            "bias_pct": 0.0,
+            "false_positive_rate": 0.05,
+            "power": 0.8,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.0,
             "note": "",
         }
         for design in ("user_level", "switchback")
@@ -150,6 +167,7 @@ def _fake_redteam_report():
         status="ok",
         recommended_design="switchback",
         designs=["user_level", "switchback"],
+        baseline_rows=baseline_rows,
         ideas=[valid_idea, rejected_idea],
         attacks=[
             AttackResult(valid_idea, "valid", attempts=1, checks={"runs": True}, rows=rows),
@@ -663,7 +681,7 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     )
     assert 'class="redteam-table"' in markdown_html
     assert "Courier backlog" in markdown_html
-    assert "shows ~70% of the real effect" in markdown_html
+    assert "Broke: underestimates the lift by about 30% (bias)" in markdown_html
     assert "no fix suggested yet" in markdown_html
     # Rejected attack is greyed out with a plain reason.
     assert 'class="attack-rejected"' in markdown_html
@@ -671,8 +689,10 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     assert "rejected: didn't change the result" in markdown_html
     table_html = markdown_html[markdown_html.index('class="redteam-table"') :]
     table_html = table_html[: table_html.index("</table>")]
+    # Plain words first; the formal term appears only in parentheses.
+    plain_table = re.sub(r"\([^)]*\)", "", table_html.lower())
     for jargon in ("bias", "fpr", "coverage", "gate"):
-        assert jargon not in table_html.lower()
+        assert jargon not in plain_table
     # Nexus timing side box from the routing log.
     assert "How the AI did this (Fireworks Nexus routing)" in markdown_html
     assert "Invent attacks · strong model" in markdown_html
@@ -686,7 +706,8 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     assert details.proto.expanded is False
     ranked = [df.value for df in details.dataframe if "Damage" in df.value.columns]
     assert len(ranked) == 1
-    assert ranked[0]["Survives"].iloc[0] == False  # noqa: E712 - pandas bool column
+    assert ranked[0]["Verdict"].iloc[0] == "broke"
+    assert "underestimates the lift by about 30% (bias)" in ranked[0]["Reason"].iloc[0]
     rejected = [df.value for df in details.dataframe if "Attempts" in df.value.columns]
     assert len(rejected) == 1
     assert "moves_results" in rejected[0]["Reason"].iloc[0]
@@ -696,7 +717,7 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     assert timing[0]["Calls"].sum() == 3
     captions = [c.value for c in details.caption]
     assert any("Observational only" in c for c in captions)
-    assert any("placeholder score" in c for c in captions)
+    assert any("noise-aware pass limits" in c for c in captions)
     # The red team log is merged into the routing log inside "Show the math".
     math = [e for e in at.expander if e.label.startswith("Show the math")][0]
     log_tables = [df.value for df in math.dataframe if "Step" in df.value.columns]

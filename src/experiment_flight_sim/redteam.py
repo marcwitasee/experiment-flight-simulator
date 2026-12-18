@@ -43,7 +43,12 @@ import pandas as pd
 from experiment_flight_sim.failures import carryover, peeking, spillover, srm
 from experiment_flight_sim.intake import JSON_RESPONSE_FORMAT, SIMULATION_DEFAULTS, extract_json
 from experiment_flight_sim.recommend import FAILURE_LABELS
-from experiment_flight_sim.redteam_score import break_reasons, damage_score, passes
+from experiment_flight_sim.redteam_score import (
+    BROKE,
+    COULDN_T_SCORE,
+    HELD,
+    score_row,
+)
 
 # --- Tunables (defaults keep the demo usable on the ~1 GB cloud box) ---------
 # Routed reasoning models (e.g. deepseek-v4p1-flash-ultrafast) spend 4,000-8,000
@@ -259,6 +264,9 @@ class RedTeamReport:
     n_runs: int = 0
     seed: int = 42
     source: str = "model"  # "model" or "unavailable"
+    # The grid's no-failure ("none") rows, one per design: each attack is
+    # scored against the same design's baseline (see redteam_score.score_row).
+    baseline_rows: list[dict[str, Any]] = field(default_factory=list)
     # Wall-clock seconds per stage of the run (invent, write in parallel,
     # check, score, total), filled by ``run_red_team``.
     timings: dict[str, float] = field(default_factory=dict)
@@ -269,6 +277,13 @@ class RedTeamReport:
 
     def valid_attacks(self) -> list[AttackResult]:
         return [attack for attack in self.attacks if attack.status == "valid"]
+
+    def baseline_for(self, design: str | None) -> dict[str, Any] | None:
+        """The no-failure row for ``design``, or None when it was not kept."""
+        for row in self.baseline_rows:
+            if row.get("design") == design:
+                return row
+        return None
 
     def metrics(self) -> pd.DataFrame:
         """Raw metrics: one row per (valid attack, real design)."""
@@ -295,19 +310,21 @@ class RedTeamReport:
             "false_positive_rate",
             "power",
             "ci_coverage",
+            "sd_estimate",
             "runtime_s",
             "note",
         ]
         return pd.DataFrame(rows, columns=columns)
 
     def ranked(self, score_fn: Any = None, design: str | None = None) -> pd.DataFrame:
-        """Attacks ranked by damage to the recommended design (highest first).
+        """Attacks ranked by their result on the recommended design only.
 
-        ``score_fn(metrics) -> float`` defaults to the placeholder
-        ``redteam_score.damage_score``. Raw metrics are kept on the report, so
-        the stats lead can re-rank with her own score without re-running.
+        Each attack row is scored against the same design's no-failure
+        baseline with ``redteam_score.score_row``: verdict ``broke`` (first,
+        highest damage first), then ``held``, then ``couldn't score`` last.
+        Other designs' results stay in ``metrics()``. ``score_fn(metrics) ->
+        float`` overrides the damage number used for ranking.
         """
-        scorer = score_fn or damage_score
         columns = [
             "attack",
             "title",
@@ -320,45 +337,64 @@ class RedTeamReport:
             "passes",
             "damage",
             "breaks_recommended",
+            "verdict",
+            "reason",
         ]
         metrics = self.metrics()
         if metrics.empty:
             return pd.DataFrame(columns=columns)
         target = design or self.recommended_design
+        baseline = self.baseline_for(target)
         ideas = {attack.idea.slug: attack.idea for attack in self.attacks}
         rows: list[dict[str, Any]] = []
         for slug, group in metrics.groupby("attack", sort=False):
             chosen = group[group["design"] == target]
-            if chosen.empty:
-                scored = [
-                    (float(scorer(row)), row) for row in group.to_dict("records")
-                ]
-                _, best = max(scored, key=lambda item: item[0])
-            else:
-                best = chosen.iloc[0].to_dict()
-            target_row = group[group["design"] == target]
             idea = ideas[slug]
+            if chosen.empty:
+                row: dict[str, Any] = {
+                    "design": target,
+                    "bias_pct": float("nan"),
+                    "false_positive_rate": float("nan"),
+                    "power": float("nan"),
+                    "ci_coverage": float("nan"),
+                }
+                verdict = {
+                    "verdict": COULDN_T_SCORE,
+                    "reason": "not scored on the recommended design",
+                    "damage": float("nan"),
+                    "passes": False,
+                }
+            else:
+                row = chosen.iloc[0].to_dict()
+                verdict = score_row(row, baseline)
+            damage = (
+                float(score_fn(row)) if score_fn is not None else float(verdict["damage"])
+            )
             rows.append(
                 {
                     "attack": slug,
                     "title": idea.title,
                     "mechanism": idea.mechanism,
-                    "design": best["design"],
-                    "bias_pct": best["bias_pct"],
-                    "false_positive_rate": best["false_positive_rate"],
-                    "power": best["power"],
-                    "ci_coverage": best["ci_coverage"],
-                    "passes": passes(best),
-                    "damage": float(scorer(best)),
-                    "breaks_recommended": (
-                        None if target_row.empty else not passes(target_row.iloc[0].to_dict())
-                    ),
+                    "design": row["design"],
+                    "bias_pct": row["bias_pct"],
+                    "false_positive_rate": row["false_positive_rate"],
+                    "power": row["power"],
+                    "ci_coverage": row["ci_coverage"],
+                    "passes": verdict["passes"],
+                    "damage": damage,
+                    "breaks_recommended": verdict["verdict"] == BROKE,
+                    "verdict": verdict["verdict"],
+                    "reason": verdict["reason"],
                 }
             )
         frame = pd.DataFrame(rows, columns=columns)
-        return frame.sort_values(
-            ["damage", "attack"], ascending=[False, True]
-        ).reset_index(drop=True)
+        order = {BROKE: 0, HELD: 1, COULDN_T_SCORE: 2}
+        frame["_order"] = frame["verdict"].map(order).fillna(2).astype(int)
+        frame["_damage_key"] = frame["damage"].fillna(float("-inf"))
+        frame = frame.sort_values(
+            ["_order", "_damage_key", "attack"], ascending=[True, False, True]
+        )
+        return frame.drop(columns=["_order", "_damage_key"]).reset_index(drop=True)
 
 
 # --------------------------------------------------------------------- propose
@@ -807,38 +843,24 @@ def plain_attack_status(
     attack: AttackResult,
     recommended_design: str | None,
     design_label: str | None = None,
+    baseline: Mapping[str, Any] | None = None,
 ) -> str:
-    """One plain-language line for one attack against the recommended design."""
+    """One plain-language line for one attack against the recommended design.
+
+    Uses the same verdict as ``RedTeamReport.ranked`` (scored against the
+    design's no-failure ``baseline`` row when given).
+    """
     if attack.status != "valid":
         return plain_failure_status(attack.error)
     row = next((r for r in attack.rows if r.get("design") == recommended_design), None)
     if row is None:
         return "Not scored on the recommended design"
-    numeric = []
-    for key in ("bias_pct", "false_positive_rate", "ci_coverage"):
-        try:
-            numeric.append(math.isfinite(float(row.get(key))))
-        except (TypeError, ValueError):
-            numeric.append(False)
-    if not all(numeric):
-        return "Couldn't be scored — the simulation gave no result"
-    reasons = break_reasons(row)
-    if not reasons:
+    verdict = score_row(row, baseline)
+    if verdict["verdict"] == BROKE:
+        return f"Broke the design: {verdict['reason']}"
+    if verdict["verdict"] == HELD:
         return "Design held up"
-    label = design_label or recommended_design or "the design"
-    parts: list[str] = []
-    bias = row.get("bias_pct")
-    if "bias" in reasons and isinstance(bias, (int, float)):
-        direction = "low" if bias < 0 else "high"
-        label_text = label[0].lower() + label[1:] if label else label
-        parts.append(f"{label_text} reads ~{abs(bias):.0f}% {direction}")
-    if "false positives" in reasons:
-        rate = float(row["false_positive_rate"]) * 100
-        parts.append(f"calls a win too often when there is none (~{rate:.0f}% of the time)")
-    if "coverage" in reasons:
-        cover = float(row["ci_coverage"]) * 100
-        parts.append(f"its 95% range holds the true effect only ~{cover:.0f}% of the time")
-    return "Broke the design: " + "; ".join(parts)
+    return f"Couldn't be scored — {verdict['reason']}"
 
 
 def plain_summary(report: RedTeamReport, design_label: str | None = None) -> str:
@@ -846,13 +868,15 @@ def plain_summary(report: RedTeamReport, design_label: str | None = None) -> str
     total = len(report.attacks)
     label = design_label or report.recommended_design or "the recommended design"
     scored = [attack for attack in report.attacks if attack.status == "valid"]
+    baseline_for = getattr(report, "baseline_for", None)
+    baseline = baseline_for(report.recommended_design) if callable(baseline_for) else None
     broke = 0
     for attack in scored:
         row = next(
             (r for r in attack.rows if r.get("design") == report.recommended_design),
             None,
         )
-        if row is not None and not passes(row):
+        if row is not None and score_row(row, baseline)["verdict"] == BROKE:
             broke += 1
     if not scored:
         return f"None of the {total} proposed attacks could be scored."
@@ -899,11 +923,15 @@ def run_red_team(
     from experiment_flight_sim.simulation import REAL_DESIGNS
 
     designs_list = list(designs)
+    baseline_rows: list[dict[str, Any]] = []
+    if results is not None and not results.empty and "failure" in results.columns:
+        baseline_rows = results[results["failure"] == "none"].to_dict("records")
     base_report = dict(
         recommended_design=recommended_design,
         designs=designs_list,
         n_runs=n_runs,
         seed=seed,
+        baseline_rows=baseline_rows,
     )
     if nexus is None:
         return RedTeamReport(

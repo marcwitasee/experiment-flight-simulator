@@ -1,5 +1,7 @@
 """Offline tests for the results-page pieces (results_view.py, labels.py)."""
 
+import re
+
 import pandas as pd
 import pytest
 
@@ -300,21 +302,23 @@ def test_redteam_headline_counts_invented_passed_and_broke():
     )
 
 
-def test_redteam_table_html_plain_damage_and_rejected_row():
+def test_redteam_table_html_verdict_reason_and_rejected_row():
     html = redteam_table_html(_report())
     assert 'class="redteam-table"' in html
     assert "What could go wrong" in html
-    assert "Damage to the recommended design" in html
+    assert "What it did to the recommended design" in html
     assert "Driver backlog lasts longer than a turn" in html
-    assert "shows ~88% of the real effect" in html  # -12% bias
-    assert "⚠️ no fix suggested yet" in html
+    # switchback, -12% bias and 90% coverage: broke on bias and coverage.
+    assert "Broke: underestimates the lift by about 12% (bias)" in html
+    assert "❌ no fix suggested yet" in html
     # rejected row is greyed and carries a plain reason
     assert 'class="attack-rejected"' in html
     assert "“Regional outage”" in html
     assert "rejected: didn't change the result" in html
-    text = html.lower()
+    # Plain words first; the formal term appears only in parentheses.
+    plain_text = re.sub(r"\([^)]*\)", "", html.lower())
     for jargon in ("bias", "fpr", "coverage"):
-        assert jargon not in text
+        assert jargon not in plain_text
 
 
 def test_redteam_table_marks_a_holding_attack():
@@ -325,7 +329,7 @@ def test_redteam_table_marks_a_holding_attack():
         _attack_row("switchback", -2.0),
     ]
     html = redteam_table_html(report)
-    assert "shows ~98% of the real effect" in html  # switchback, -2% bias
+    assert "Held up" in html  # switchback, -2% bias
     assert "✅ —" in html
     assert "0 broke the recommended design" in redteam_headline(report)
 

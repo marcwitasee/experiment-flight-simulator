@@ -13,7 +13,6 @@ on both the light and the dark Streamlit theme.
 from __future__ import annotations
 
 import html
-import math
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -26,7 +25,7 @@ from experiment_flight_sim.labels import (
     design_title,
 )
 from experiment_flight_sim.redteam import RedTeamReport
-from experiment_flight_sim.redteam_score import break_reasons, passes
+from experiment_flight_sim.redteam_score import BROKE, COULDN_T_SCORE, HELD, score_row
 
 # verdict -> colour key (same pastel family as the old matrix)
 _VERDICT_COLOR: dict[str, str] = {
@@ -367,17 +366,24 @@ def recommendation_html(
 
 
 # ------------------------------------------------------------------ red team
+def _report_baseline(report: RedTeamReport) -> Mapping[str, Any] | None:
+    """The no-failure row for the recommended design (None when not kept)."""
+    baseline_for = getattr(report, "baseline_for", None)
+    return baseline_for(report.recommended_design) if callable(baseline_for) else None
+
+
 def redteam_headline(report: RedTeamReport) -> str:
     """'N attacks invented · M passed our validity check · K broke the recommended design'."""
     invented = len(report.attacks)
     passed = len(report.valid_attacks())
+    baseline = _report_baseline(report)
     broke = 0
     for attack in report.valid_attacks():
         row = next(
             (r for r in attack.rows if r.get("design") == report.recommended_design),
             None,
         )
-        if row is not None and not passes(row):
+        if row is not None and score_row(row, baseline)["verdict"] == BROKE:
             broke += 1
     return (
         f"{invented} attacks invented · {passed} passed our validity check · "
@@ -385,45 +391,31 @@ def redteam_headline(report: RedTeamReport) -> str:
     )
 
 
-def _verdict_icon(row: Mapping[str, Any]) -> str:
-    reasons = break_reasons(row)
-    if not reasons:
+def _verdict_icon(verdict: str) -> str:
+    if verdict == HELD:
         return "✅"
-    bias = abs(float(row.get("bias_pct", 0.0)))
-    fpr = float(row.get("false_positive_rate", 0.0))
-    cov = float(row.get("ci_coverage", 1.0))
-    severe = bias >= 15 or fpr > 0.15 or cov < 0.85
-    return "❌" if severe else "⚠️"
+    if verdict == COULDN_T_SCORE:
+        return "⚠️"
+    return "❌"
 
 
-def _damage_phrase(row: Mapping[str, Any]) -> str:
-    """Plain words for what the attack does to the recommended design."""
-    reasons = break_reasons(row)
-    bias = float(row.get("bias_pct", float("nan")))
-    if not reasons:
-        if math.isfinite(bias) and abs(bias) >= 1:
-            return f"shows ~{100 + bias:.0f}% of the real effect"
-        return "still close to the real effect"
-    if "bias" in reasons and math.isfinite(bias):
-        if bias < 0:
-            return f"shows ~{100 + bias:.0f}% of the real effect"
-        return f"shows ~{100 + bias:.0f}% of the real effect (too optimistic)"
-    if "false positives" in reasons:
-        rate = float(row.get("false_positive_rate", 0.0)) * 100
-        return f"a fake win ~{rate:.0f}% of the time"
-    if "coverage" in reasons:
-        cover = float(row.get("ci_coverage", 0.0)) * 100
-        return f"the 95% range holds the true effect only ~{cover:.0f}% of the time"
-    return "broke the design"
+def _verdict_phrase(verdict: Mapping[str, Any]) -> str:
+    """Verdict first, then the plain-language reason (formal term in parentheses)."""
+    if verdict["verdict"] == HELD:
+        return "Held up"
+    if verdict["verdict"] == BROKE:
+        return f"Broke: {verdict['reason']}"
+    return f"Couldn't score: {verdict['reason']}"
 
 
 def redteam_table_html(report: RedTeamReport) -> str:
-    """Attack table: plain story, damage to the recommended design, fix or note."""
+    """Attack table: plain story, verdict + reason for the recommended design, fix or note."""
     head = (
         '<tr><th style="text-align:left;padding:6px 8px;">What could go wrong</th>'
-        '<th style="text-align:left;padding:6px 8px;">Damage to the recommended design</th>'
+        '<th style="text-align:left;padding:6px 8px;">What it did to the recommended design</th>'
         '<th style="text-align:left;padding:6px 8px;">Fix or note</th></tr>'
     )
+    baseline = _report_baseline(report)
     rows: list[str] = []
     for attack in report.attacks:
         if attack.status != "valid":
@@ -446,11 +438,17 @@ def redteam_table_html(report: RedTeamReport) -> str:
                 '<td style="padding:6px 8px;">—</td></tr>'
             )
             continue
-        icon = _verdict_icon(row)
-        note = "no fix suggested yet" if icon in ("⚠️", "❌") else "—"
+        verdict = score_row(row, baseline)
+        icon = _verdict_icon(str(verdict["verdict"]))
+        if verdict["verdict"] == BROKE:
+            note = "no fix suggested yet"
+        elif verdict["verdict"] == COULDN_T_SCORE:
+            note = "check the attack's code"
+        else:
+            note = "—"
         rows.append(
             f'<tr><td style="padding:6px 8px;"><b>{_esc(attack.idea.title)}</b></td>'
-            f'<td style="padding:6px 8px;">{_esc(_damage_phrase(row))}</td>'
+            f'<td style="padding:6px 8px;">{_esc(_verdict_phrase(verdict))}</td>'
             f'<td style="padding:6px 8px;">{icon} {_esc(note)}</td></tr>'
         )
     return (
