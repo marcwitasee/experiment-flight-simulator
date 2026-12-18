@@ -293,8 +293,7 @@ card (team/account seats, each account, 15,000 / 1,200 / 12 per group,
 labelled with the user's word for groups, small print "cluster test") because
 teammates share accounts; the crash test shows splitting people 50/50 leaking
 inside an account, and the recommendation says to split whole companies and
-analyze at the company level. Read the live row title while recording (the
-pluralizer may show "companys").
+analyze at the company level. Read the live row title while recording.
 
 **⏳ Verify before recording:** this run was *not* re-checked after the geo
 design landed. The Dec 17 deployed check (older build) showed **No runnable
