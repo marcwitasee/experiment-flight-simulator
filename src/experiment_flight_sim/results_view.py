@@ -24,6 +24,7 @@ from experiment_flight_sim.labels import (
     design_small_print,
     design_title,
 )
+from experiment_flight_sim.recommend import ReviewResult
 from experiment_flight_sim.redteam import RedTeamReport
 from experiment_flight_sim.redteam_score import BROKE, COULDN_T_SCORE, HELD, score_row
 
@@ -362,6 +363,33 @@ def recommendation_html(
         f'<div style="font-size:0.95rem;">{why}</div>'
         f'<ul style="margin:6px 0 0 0;padding:0;list-style:none;">{bullets}</ul>'
         f"{check_html}</div>"
+    )
+
+
+def review_note_html(review: ReviewResult | None) -> str:
+    """Small, unobtrusive second-opinion line shown under the recommendation card.
+
+    Plain language only: says whether a second model checked the card, and if
+    it changed it, the first issue in plain words. Empty when there is no
+    review (for example a deterministic fallback recommendation).
+    """
+    if review is None:
+        return ""
+    issue = review.issues[0] if review.issues else ""
+    if review.source == "passed":
+        text = "Second-opinion check: passed."
+    elif review.source == "revised":
+        text = "Second-opinion check: revised"
+        text += f" ({issue})." if issue else "."
+    elif review.source == "kept":
+        text = "Second-opinion check: suggested changes, but the rewrite failed our checks"
+        text += f" ({issue}); original card kept." if issue else "; original card kept."
+    else:
+        text = "Second-opinion check unavailable."
+    return (
+        '<div class="review-note" style="font-size:0.82rem;opacity:0.75;'
+        'margin:-4px 0 10px 4px;">'
+        f"🔎 {_esc(text)}</div>"
     )
 
 

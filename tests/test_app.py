@@ -86,6 +86,7 @@ class _FakeNexus:
         self.parse_error = parse_error
         self.plan_text = json.dumps(PLAN)
         self.recommend_text = json.dumps(RECOMMENDATION)
+        self.review_text = json.dumps({"verdict": "pass", "issues": [], "revised": None})
         self.calls: list[tuple[str, list]] = []
 
     def complete(
@@ -99,6 +100,8 @@ class _FakeNexus:
             return SimpleNamespace(text=json.dumps(turn))
         if step == "Plan":
             return SimpleNamespace(text=self.plan_text)
+        if step == "Review":
+            return SimpleNamespace(text=self.review_text)
         return SimpleNamespace(text=self.recommend_text)
 
 
@@ -361,6 +364,55 @@ def test_confirm_moves_to_results_page(fake_nexus):
     recommend_messages = [m for s, m in fake_nexus.calls if s == "Recommend"][0]
     assert "experiment_context" in recommend_messages[1]["content"]
     assert "sweep_summary" in recommend_messages[1]["content"]
+
+
+def test_second_opinion_check_line_renders_and_is_logged(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+
+    assert not at.exception
+    markdown_html = "\n".join(m.value for m in at.markdown)
+    assert "Second-opinion check: passed." in markdown_html
+    # The reviewer is one extra Nexus call, logged as step "Review" with the
+    # recommendation card in its payload.
+    steps = [step for step, _ in fake_nexus.calls]
+    assert steps.count("Review") == 1
+    review_messages = [m for s, m in fake_nexus.calls if s == "Review"][0]
+    payload = json.loads(review_messages[1]["content"])
+    assert payload["recommendation_card"]["title"] == RECOMMENDATION["title"]
+    assert payload["recommendation_card"]["recommended_design"] == "switchback"
+    # Review runs right after Recommend, inside the same recommend_log.
+    assert steps.index("Recommend") < steps.index("Review")
+    assert at.session_state["review"].source == "passed"
+
+
+def test_second_opinion_revision_replaces_the_card(monkeypatch):
+    fake = _FakeNexus()
+    fake.review_text = json.dumps(
+        {
+            "verdict": "revise",
+            "issues": ["the why line does not give the key number"],
+            "revised": {
+                **RECOMMENDATION,
+                "title": "Take turns by region, switching every 5 days",
+                "why": "Splitting people 50/50 would show only **about 70% of the real effect**.",
+            },
+        }
+    )
+    _use_fake_nexus(monkeypatch, fake)
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+
+    assert not at.exception
+    markdown_html = "\n".join(m.value for m in at.markdown)
+    assert "Take turns by region, switching every 5 days" in markdown_html
+    assert "Second-opinion check: revised" in markdown_html
+    assert "the why line does not give the key number" in markdown_html
+    assert at.session_state["recommendation"].title == (
+        "Take turns by region, switching every 5 days"
+    )
 
 
 def test_fallback_plan_shows_reason_caption(monkeypatch):

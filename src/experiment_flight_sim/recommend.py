@@ -159,6 +159,71 @@ right after, the first time it appears (e.g. "underestimates the lift (bias)",
 Keep the whole reply short. No markdown, no explanation — JSON only."""
 
 
+REVIEW_SYSTEM_PROMPT = """You are the second-opinion reviewer of an experiment-design simulator.
+Another model has written the recommendation card in "recommendation_card".
+Check that card against the rules R0-R12 and the card format R13 below, using
+only the designs, failure modes and numbers given in this message (spec,
+designs_evaluated, failures_evaluated, preferred_design, results, and any
+experiment_context, block_sweep or sweep_summary — same fields as the Recommend
+step; results has one row per design and failure mode with bias_pct,
+false_positive_rate, power and ci_coverage).
+
+Rules:
+- R0. Numbers first, rules for what the numbers can't see. Base the design
+  choice on the simulation table and quote its numbers in plain words. If a
+  rule and the numbers disagree, follow the numbers but state the assumption
+  and where the answer flips. Never hide the disagreement.
+- R1. Interference: recommend switchback or geo, even if the user asked for
+  user_level; one sentence on why, with the number.
+- R2. Carryover: recommend the shortest block length the sweep shows as
+  unbiased (often ~7 days), or geo.
+- R3. Peeking: fix the stopping day in advance or use a sequential test;
+  quote the inflated false-win rate as "fake wins 1 time in N".
+- R4. SRM: randomize only eligible users and check SRM before reading results;
+  fallback intent-to-treat; never compare self-selected groups.
+- R5. Don't over-engineer easy cases: no shared resource, no interference ->
+  user_level.
+- R6. Randomize at the level where users interact: accounts, cities,
+  restaurants -> geo with that cluster.
+- R7. Analyze at the unit you randomized.
+- R8. Power: if low, say so with the number and give a concrete fix (a larger
+  detectable effect, CUPED with pre-period data, or more users). Note when
+  running longer barely helps. If no smallest lift was given, report the
+  smallest lift the test can detect.
+- R9. CUPED as a power booster when pre-period data on the same users exists;
+  it doesn't fix interference.
+- R10. Wrong metric: push back and suggest the right one.
+- R11. Whole weeks when there is a strong day-of-week pattern.
+- R12. Assumptions: list every assumed value and say whether the
+  recommendation changes across the low / mid / high range.
+- R13. Card format: "title" at most 10 words naming the recommended design in
+  the user's own words and the concrete plan; "why" ONE sentence with the key
+  number in plain words wrapped in **double asterisks**; "do" at most 3 short
+  imperative bullets (at most 15 words each, no "Do:" prefix); "check" one
+  short line on what to check before trusting results (no prefix);
+  "remaining_risks" failure-mode names exactly as given in
+  failures_evaluated; body (title + why + do + check) under ~80 words.
+- Style: write for a smart non-statistician. Never use the words "bias",
+  "coverage", "false-positive", "FPR", "p-value", "confidence interval",
+  "power" or internal design IDs such as "user_level", "geo", "cuped" outside
+  parentheses in the card or in the issues; a formal term may appear in
+  parentheses right after the plain words (e.g. "underestimates the lift
+  (bias)"). Use the user's own words for the groups. Do not invent numbers,
+  designs or failure modes.
+
+Reply with ONLY a JSON object with these keys:
+- "verdict": "pass" when the card follows the rules and needs no change;
+  "revise" when a rule is broken or a required number or fix is missing.
+- "issues": list of short plain-language strings, one per problem found
+  ([] when the verdict is "pass").
+- "revised": when the verdict is "revise", the corrected card as an object
+  with the Recommend keys (recommended_design, title, why, do, check,
+  remaining_risks) that would pass the rules; null when the verdict is
+  "pass". If the verdict is "pass", set "revised" to null.
+
+Keep the whole reply short. No markdown, no explanation — JSON only."""
+
+
 # Words the recommendation card must never show (docs/plain-language.md §6).
 _JARGON = re.compile(
     r"\b(bias|biased|fpr|coverage|p-value|pvalue|p\s+value|false[- ]positive[s]?|"
@@ -217,7 +282,7 @@ def results_rows(results: pd.DataFrame) -> list[dict[str, Any]]:
     return rows
 
 
-def build_messages(
+def _recommend_payload(
     spec: Mapping[str, Any],
     designs: Sequence[str],
     failures: Sequence[str],
@@ -225,9 +290,9 @@ def build_messages(
     preferred_design: str | None = None,
     context: Mapping[str, Any] | None = None,
     sweep_summary: Sequence[Mapping[str, Any]] | None = None,
-) -> list[dict[str, str]]:
-    """Messages for the Recommend call: system prompt plus a JSON payload."""
-    payload = {
+) -> dict[str, Any]:
+    """The JSON payload shared by Recommend and the second-opinion reviewer."""
+    payload: dict[str, Any] = {
         "spec": dict(spec),
         "designs_evaluated": list(designs),
         "failures_evaluated": list(failures),
@@ -238,8 +303,52 @@ def build_messages(
         payload["experiment_context"] = dict(context)
     if sweep_summary:
         payload["sweep_summary"] = [dict(row) for row in sweep_summary]
+    return payload
+
+
+def build_messages(
+    spec: Mapping[str, Any],
+    designs: Sequence[str],
+    failures: Sequence[str],
+    results: pd.DataFrame,
+    preferred_design: str | None = None,
+    context: Mapping[str, Any] | None = None,
+    sweep_summary: Sequence[Mapping[str, Any]] | None = None,
+) -> list[dict[str, str]]:
+    """Messages for the Recommend call: system prompt plus a JSON payload."""
+    payload = _recommend_payload(
+        spec, designs, failures, results, preferred_design, context, sweep_summary
+    )
     return [
         {"role": "system", "content": RECOMMEND_SYSTEM_PROMPT},
+        {"role": "user", "content": json.dumps(payload, indent=2)},
+    ]
+
+
+def build_review_messages(
+    recommendation: Recommendation,
+    spec: Mapping[str, Any],
+    designs: Sequence[str],
+    failures: Sequence[str],
+    results: pd.DataFrame,
+    preferred_design: str | None = None,
+    context: Mapping[str, Any] | None = None,
+    sweep_summary: Sequence[Mapping[str, Any]] | None = None,
+) -> list[dict[str, str]]:
+    """Messages for the Review call: the Recommend payload plus the card to check."""
+    payload = _recommend_payload(
+        spec, designs, failures, results, preferred_design, context, sweep_summary
+    )
+    payload["recommendation_card"] = {
+        "recommended_design": recommendation.design,
+        "title": recommendation.title,
+        "why": recommendation.why,
+        "do": list(recommendation.do),
+        "check": recommendation.check,
+        "remaining_risks": list(recommendation.remaining_risks),
+    }
+    return [
+        {"role": "system", "content": REVIEW_SYSTEM_PROMPT},
         {"role": "user", "content": json.dumps(payload, indent=2)},
     ]
 
@@ -426,3 +535,169 @@ def recommend(
         except Exception as exc:  # noqa: BLE001 - fall back rather than break the dashboard
             reason = f"{type(exc).__name__}: {exc}"
     return fallback_recommendation(spec, results, reason=reason, context=context)
+
+
+# ------------------------------------------------- second-opinion reviewer
+@dataclass(frozen=True)
+class ReviewResult:
+    """Outcome of the second-opinion check on a recommendation card.
+
+    ``verdict`` is the reviewer's call ("pass", "revise") or "unavailable"
+    when the review call failed. ``recommendation`` is always the card to show:
+    the revised card when it was adopted, otherwise the original. ``source``
+    says which happened: "passed" (original kept, reviewer approved),
+    "revised" (revised card adopted), "kept" (reviewer asked for changes but
+    the rewrite was missing or failed our checks) or "unavailable" (model or
+    parse error; ``reason`` says why).
+    """
+
+    verdict: str
+    issues: list[str] = field(default_factory=list)
+    recommendation: Recommendation | None = None
+    source: str = "unavailable"
+    reason: str | None = None
+
+
+def parse_review(payload: Any, allowed_designs: Sequence[str]) -> dict[str, Any]:
+    """Validate a reviewer reply.
+
+    An invalid or missing ``revised`` card is reported in ``revised_error``
+    rather than raised: the review itself succeeded, we just keep the original
+    card. Issues are capped at 3, shortened and dropped if they use jargon
+    outside parentheses, since the page shows them in plain language.
+    """
+    if not isinstance(payload, Mapping):
+        raise ValueError("review payload must be a JSON object")
+    verdict = payload.get("verdict")
+    if verdict not in ("pass", "revise"):
+        raise ValueError(f"verdict must be 'pass' or 'revise', got {verdict!r}")
+
+    raw_issues = payload.get("issues")
+    if isinstance(raw_issues, str):
+        raw_issues = [raw_issues]
+    elif not isinstance(raw_issues, list):
+        raw_issues = []
+    issues: list[str] = []
+    for item in raw_issues:
+        if not isinstance(item, str) or not item.strip():
+            continue
+        text = " ".join(item.split())
+        if len(text) > 200:
+            text = text[:197].rstrip() + "..."
+        if _JARGON.search(_outside_parentheses(text)):
+            continue
+        issues.append(text)
+        if len(issues) >= 3:
+            break
+
+    revised: dict[str, Any] | None = None
+    revised_error: str | None = None
+    if verdict == "revise":
+        raw_revised = payload.get("revised")
+        if raw_revised is None:
+            revised_error = "no revised card returned"
+        else:
+            try:
+                revised = parse_recommendation(raw_revised, allowed_designs)
+            except ValueError as exc:
+                revised_error = str(exc)
+
+    return {
+        "verdict": verdict,
+        "issues": issues,
+        "revised": revised,
+        "revised_error": revised_error,
+    }
+
+
+def review_recommendation(
+    recommendation: Recommendation,
+    spec: Mapping[str, Any],
+    designs: Sequence[str],
+    failures: Sequence[str],
+    results: pd.DataFrame,
+    *,
+    nexus: Any = None,
+    log: Any = None,
+    preferred_design: str | None = None,
+    context: Mapping[str, Any] | None = None,
+    sweep_summary: Sequence[Mapping[str, Any]] | None = None,
+) -> ReviewResult:
+    """Second-opinion check of a recommendation card against rules R0-R13.
+
+    Makes ONE Nexus Auto call logged as step "Review". A revised card is
+    adopted only when the verdict is "revise" AND the card passes the same
+    validation and plain-language checks as Recommend. Any model or parse
+    error returns an "unavailable" result that keeps the original card, so the
+    reviewer never crashes or blocks the results page.
+    """
+    if nexus is None:
+        return ReviewResult(
+            verdict="unavailable",
+            recommendation=recommendation,
+            source="unavailable",
+            reason="no model available",
+        )
+    try:
+        response = nexus.complete(
+            build_review_messages(
+                recommendation,
+                spec,
+                designs,
+                failures,
+                results,
+                preferred_design,
+                context,
+                sweep_summary,
+            ),
+            log=log,
+            step="Review",
+            # Same roomy cap as Recommend: reasoning models spend hidden
+            # tokens before the JSON, and a revised card needs the full card.
+            max_tokens=4096,
+            response_format=JSON_RESPONSE_FORMAT,
+        )
+        parsed = parse_review(extract_json(response.text), designs)
+    except Exception as exc:  # noqa: BLE001 - never break the results page
+        return ReviewResult(
+            verdict="unavailable",
+            recommendation=recommendation,
+            source="unavailable",
+            reason=f"{type(exc).__name__}: {exc}",
+        )
+
+    if parsed["verdict"] == "pass":
+        return ReviewResult(
+            verdict="pass",
+            issues=parsed["issues"],
+            recommendation=recommendation,
+            source="passed",
+        )
+    if parsed["revised"] is None:
+        return ReviewResult(
+            verdict="revise",
+            issues=parsed["issues"],
+            recommendation=recommendation,
+            source="kept",
+            reason=parsed["revised_error"],
+        )
+
+    revised = parsed["revised"]
+    risks = revised["remaining_risks"]
+    if not risks and revised["recommended_design"] == recommendation.design:
+        risks = list(recommendation.remaining_risks)
+    adopted = Recommendation(
+        design=revised["recommended_design"],
+        title=revised["title"],
+        why=revised["why"],
+        do=revised["do"],
+        check=revised["check"],
+        remaining_risks=risks,
+        source="model",
+    )
+    return ReviewResult(
+        verdict="revise",
+        issues=parsed["issues"],
+        recommendation=adopted,
+        source="revised",
+    )
