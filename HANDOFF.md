@@ -62,6 +62,10 @@ in the deployed app), then starts.
 
 **In progress**
 - Nothing mid-flight. Both agent sessions idle, worktrees cleaned up.
+- Known bug to fix later (Marc): the intake confirm card can appear while the
+  model still wants a turn to clarify something. `app_ui.py` shows the card
+  when `intake.complete() and not intake.conflicts` (all required fields
+  present), ignoring the model's `ready` flag and its question in the reply.
 
 **Tests**: CI green on `a0b0450`; 307 passing locally. Deployed app: S1, S2,
 S5 pass on the new code (pre-mockup page); S3, S4 not run; the new page has
