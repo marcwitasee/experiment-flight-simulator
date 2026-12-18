@@ -10,6 +10,7 @@ no client is passed (offline tests and CI).
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -17,6 +18,7 @@ from typing import Any
 import pandas as pd
 
 from experiment_flight_sim.intake import JSON_RESPONSE_FORMAT, extract_json
+from experiment_flight_sim.labels import design_title
 from experiment_flight_sim.validation import FPR_RANGE, MAX_ABS_BIAS_PCT
 
 DESIGN_LABELS: dict[str, str] = {
@@ -126,25 +128,70 @@ Style for the "recommendation" text — write for a smart non-statistician:
 
 Return ONLY a JSON object with these keys:
 - "recommended_design": one of the evaluated design names, exactly as given
-- "recommendation": a concise plain-English paragraph (2-4 sentences) naming
-  the design in plain words, the test duration the user should plan for (from
-  the spec's "days"), and the remaining risks
+- "title": short plain headline for the recommendation card (at most 10 words),
+  naming the design in the user's own words and the concrete plan, e.g.
+  "Take turns by city, switching every 7 days" or "Split people 50/50 for the
+  full 28 days". The app adds a check mark and the small print itself.
+- "why": ONE sentence saying why, with the key number from the crash test in
+  plain words, wrapping that number in **double asterisks** so the card shows
+  it in bold, e.g. "Riders in the same city compete for the same drivers, so
+  splitting people 50/50 would show only **about 70% of the real effect**,
+  while taking turns by city keeps the answer close."
+- "do": list of 2 to 3 short instructions (imperatives of at most 15 words,
+  without the word "Do:"), e.g. "fix the end date (day 28) in advance and
+  don't stop early".
+- "check": one short line (no "Check before trusting results:" prefix) tailored
+  to the case: an app change -> "old app versions can't get the change"; an
+  email change -> "spam filters don't block the emails"; a split of regions ->
+  "the split of cities is close to 50/50".
 - "remaining_risks": list of failure mode names exactly as given in
   "failures_evaluated" (e.g., ["spillover", "peeking"]), one per failure mode
   that still threatens the recommended design
 
+The card shows title, why, a catch-rate sentence the app adds itself, the "do"
+bullets and the "check" line. None of title, why, do or check may contain the
+words "bias", "coverage", "false-positive", "FPR", "p-value", "confidence
+interval", "power" or internal design IDs such as "user_level" or "geo".
+
 Keep the whole reply short. No markdown, no explanation — JSON only."""
+
+
+# Words the recommendation card must never show (docs/plain-language.md §6).
+_JARGON = re.compile(
+    r"\b(bias|biased|fpr|coverage|p-value|pvalue|p\s+value|false[- ]positive[s]?|"
+    r"confidence interval|user_level|geo|cuped|power)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
 class Recommendation:
-    """One recommendation: chosen design, plain-English text, remaining risks."""
+    """One recommendation, structured for the card (docs/plain-language.md §6).
+
+    ``title`` names the design in plain words, ``why`` is one sentence with the
+    key number, ``do`` holds 2-3 short instructions and ``check`` is the
+    "Check before trusting results" line. The catch-rate sentence is added by
+    the page from the crash test, not by the model. ``remaining_risks`` keeps
+    the internal failure names for the red team / logs.
+    """
 
     design: str
-    text: str
+    title: str
+    why: str
+    do: list[str] = field(default_factory=list)
+    check: str = ""
     remaining_risks: list[str] = field(default_factory=list)
     source: str = "model"  # "model" or "fallback"
     fallback_reason: str | None = None
+
+    @property
+    def text(self) -> str:
+        """Plain paragraph form (why + do + check) for logs and fallbacks."""
+        parts = [f"{self.title}. {self.why}"]
+        parts.extend(f"Do: {item}" for item in self.do)
+        if self.check:
+            parts.append(f"Check before trusting results: {self.check}")
+        return " ".join(parts)
 
 
 def results_rows(results: pd.DataFrame) -> list[dict[str, Any]]:
@@ -186,10 +233,17 @@ def build_messages(
     ]
 
 
+def _clean_text(payload: Mapping[str, Any], key: str) -> str:
+    value = payload.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{key} must be a non-empty string")
+    return value.strip()
+
+
 def parse_recommendation(
     payload: Any, allowed_designs: Sequence[str]
 ) -> dict[str, Any]:
-    """Keep only a valid recommendation; reject unknown designs or empty text."""
+    """Keep only a valid, jargon-free recommendation; reject anything else."""
     if not isinstance(payload, Mapping):
         raise ValueError("recommendation payload must be a JSON object")
 
@@ -199,9 +253,32 @@ def parse_recommendation(
             f"recommended_design must be one of {sorted(allowed_designs)}, got {design!r}"
         )
 
-    text = payload.get("recommendation")
-    if not isinstance(text, str) or not text.strip():
-        raise ValueError("recommendation text must be a non-empty string")
+    title = _clean_text(payload, "title")
+    why = _clean_text(payload, "why")
+    check = _clean_text(payload, "check")
+
+    do = payload.get("do")
+    if isinstance(do, str):
+        do = [do]
+    if not isinstance(do, list):
+        raise ValueError("do must be a list of 1-3 short instructions")
+    clean_do = [
+        item.strip().removeprefix("Do:").strip()
+        for item in do
+        if isinstance(item, str) and item.strip()
+    ][:3]
+    if not clean_do:
+        raise ValueError("do must contain at least one instruction")
+
+    for field_name, text in [
+        ("title", title),
+        ("why", why),
+        ("check", check),
+        *[("do", item) for item in clean_do],
+    ]:
+        match = _JARGON.search(text)
+        if match:
+            raise ValueError(f"{field_name} uses jargon {match.group(0)!r}: {text!r}")
 
     risks = payload.get("remaining_risks")
     if isinstance(risks, str):
@@ -211,7 +288,10 @@ def parse_recommendation(
     clean_risks = [r.strip() for r in risks if isinstance(r, str) and r.strip()]
     return {
         "recommended_design": design,
-        "recommendation": text.strip(),
+        "title": title,
+        "why": why,
+        "do": clean_do,
+        "check": check,
         "remaining_risks": clean_risks,
     }
 
@@ -238,32 +318,46 @@ def _remaining_risks(results: pd.DataFrame, design: str) -> list[str]:
     return [str(f) for f in risky["failure"] if str(f) != "none"]
 
 
+_RISK_FIXES: dict[str, str] = {
+    "peeking": "fix the end date in advance and don't stop early",
+    "spillover": "alternate whole groups over time instead of splitting people",
+    "carryover": "use longer turns and skip the first day of each turn",
+    "srm": "randomize only people who can get the change, then check the split",
+}
+
+
 def fallback_recommendation(
     spec: Mapping[str, Any],
     results: pd.DataFrame,
     reason: str | None = None,
+    context: Mapping[str, Any] | None = None,
 ) -> Recommendation:
-    """Deterministic recommendation when no model is available or the call fails."""
+    """Deterministic, plain-language recommendation when the model is unusable."""
     design, mean_abs_bias = _best_design(results)
-    label = DESIGN_LABELS.get(design, design)
+    group_label = str((context or {}).get("group_label") or "")
+    title = design_title(design, group_label)
     days = spec.get("days")
-    runtime = f" Plan for a {int(days)}-day test." if days else ""
+    runtime = f" for the full {int(days)} days" if days else ""
+    why = (
+        f"{title}{runtime} stays closest to the real effect across the problems "
+        f"we tested: on average it lands within about {mean_abs_bias:.0f}% of the "
+        "true effect."
+    )
     risks = _remaining_risks(results, design)
-    if risks:
-        risk_text = (
-            " Remaining risks: "
-            + ", ".join(FAILURE_LABELS.get(r, r) for r in risks)
-            + "."
-        )
-    else:
-        risk_text = " No failure mode pushes it outside the pass band."
-    text = (
-        f"**{label}** has the smallest average bias across the tested failure "
-        f"modes ({mean_abs_bias:.1f}% of the true effect).{runtime}{risk_text}"
+    do = [_RISK_FIXES[r] for r in risks if r in _RISK_FIXES][:2]
+    if not do:
+        do = [f"run the test for the full {int(days)} days and don't stop early"]
+    check = (
+        "the split of groups is close to 50/50 before reading results"
+        if design != "user_level"
+        else "both groups are the same size before reading results"
     )
     return Recommendation(
         design=design,
-        text=text,
+        title=title,
+        why=why,
+        do=do,
+        check=check,
         remaining_risks=risks,
         source="fallback",
         fallback_reason=reason,
@@ -311,10 +405,13 @@ def recommend(
             parsed = parse_recommendation(extract_json(response.text), designs)
             return Recommendation(
                 design=parsed["recommended_design"],
-                text=parsed["recommendation"],
+                title=parsed["title"],
+                why=parsed["why"],
+                do=parsed["do"],
+                check=parsed["check"],
                 remaining_risks=parsed["remaining_risks"],
                 source="model",
             )
         except Exception as exc:  # noqa: BLE001 - fall back rather than break the dashboard
             reason = f"{type(exc).__name__}: {exc}"
-    return fallback_recommendation(spec, results, reason=reason)
+    return fallback_recommendation(spec, results, reason=reason, context=context)

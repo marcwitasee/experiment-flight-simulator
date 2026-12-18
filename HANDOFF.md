@@ -9,6 +9,96 @@ in the deployed app), then starts.
 
 ---
 
+## 2026-12-17 · Eng lead · results mockups, risk ratings, geo live
+
+**Done** (all merged to `main`, pushed at `a0b0450`; CI green; 307 passing locally, ruff clean)
+- **Results page reworked to the mockups** (`docs/mockups/final-product-red-team.png`
+  for the full page, `docs/mockups/crash-test-breakeven.png` for the crash-test
+  section; `crash-test-accessible.png` ignored):
+  - Question summary line + 5-step bar (Understand, Plan, Simulate, Recommend,
+    Red team). The chat-transcript column is gone.
+  - Structured recommendation card: title with small print, why sentence with
+    bold numbers, catch-rate sentence, Do bullets, Check before trusting
+    results. Recommend returns structured JSON with a jargon check and a
+    plain fallback.
+  - Collapsed **Crash test** rendered from `summary.py` (break-even grid:
+    Works / Never breaks / Breaks past X + Fix / Breaks at the smallest
+    amount), two-line row labels, column subtitles from intake risk ratings
+    ("<why> · likely HIGH for you"), peeking and SRM as guardrail cards,
+    three-card legend. `matrix.py` removed.
+  - **Red team card** under the crash test: "N invented · M passed · K broke
+    the recommended design", damage in plain words, rejected greyed, Nexus
+    stage timing box; technical details collapsed.
+  - Collapsed **Show the math**: plan rationale, settings, raw grid, sweeps,
+    block-length table, full routing log.
+  - **Download pre-registration** button (markdown).
+- **Intake risk ratings** (`457c45b`): intake infers none/low/medium/high + a
+  short plain why for spillover, peeking, carryover, srm. Agent-only notes,
+  never asked of the user, default low. Live-checked on S1, S2, S7.
+- **Switchback guard** (`a0b0450`): Plan validation and the fallback drop
+  switchback when interference is shared account or social ties, or when
+  there are more than 50 groups. Found live on S5: switchback at 1,200
+  regions never finished (33,600 rows x 1,200 region dummies); user-level
+  and geo are fast at the same size.
+- **Geo verified live** (S5, ~2 min): intake 3 turns -> Plan user_level +
+  geo -> "Assign whole companies, not individual users (cluster test)";
+  crash test shows Split people breaks past 20% leak vs Split whole
+  companies never breaks (65/100 power).
+- **S1 live on the new page**: recommendation card, crash test (Split people
+  breaks at typical levels ~27% low; Take turns by city never breaks
+  spillover, breaks past 25% carryover), peeking/SRM cards. Red team live:
+  5 invented, 5 passed, 2 broke; Nexus timing box total 125.7 s.
+- **Stats lead's PR #6 merged** (`ce497cc`): real geo, noise-aware pass
+  limits, `summary.py`, plain-language/red-team/todo docs, mockups.
+  Contract change approved (`sd_estimate` column). `GEO_GATED_NOTE` deleted;
+  red-team sandbox `resource` import is optional (Windows).
+- **Deployed check** (`docs/deployed-check-2026-12-17.md`): Cloud is up,
+  S1 ~185 s, S2 ~52 s, S1/S2/S5 correct. **Reboot the app from Manage app
+  after every push** — the hot update keeps the old package modules loaded.
+- **Speed**: the stats lead's thread-fighting tip was checked; `_env.py`
+  already sets BLAS threads to 1 in workers. No change needed (S1 local:
+  grid 21.5 s, sweeps 91.5 s, block sweep 6.5 s).
+- Live red team harness kept in `scripts/live_redteam_harness.py`.
+
+**In progress**
+- Nothing mid-flight. Both agent sessions idle, worktrees cleaned up.
+- Known bug to fix later (Marc): the intake confirm card can appear while the
+  model still wants a turn to clarify something. `app_ui.py` shows the card
+  when `intake.complete() and not intake.conflicts` (all required fields
+  present), ignoring the model's `ready` flag and its question in the reply.
+
+**Tests**: CI green on `a0b0450`; 307 passing locally. Deployed app: S1, S2,
+S5 pass on the new code (pre-mockup page); S3, S4 not run; the new page has
+not been run on Cloud yet.
+
+**Decisions made** (and why)
+- `summary.py` replaces `matrix.py` for the crash test (one grid only; it
+  matches the break-even mockup).
+- Intake risk ratings are agent-only notes; default "low" when facts are
+  silent.
+- Switchback is limited to <= 50 groups and not used for shared-account or
+  social-ties tests.
+
+**Questions for you / blocked on**
+- `summary.py` wording (stats lead): geo carryover cell says "Can't run with
+  your setup" though carryover does not apply to geo; the SRM card is still
+  the generic old-phones/160% text even when the rating is low.
+- Red team: breaking attacks say "no fix suggested yet" (re-tune step not
+  built); default attack intensities are aggressive (~7608% bias) though
+  verdicts are right.
+- CUPED is still a placeholder (S9 expects it).
+- Open for Marc: per-transaction baseline period; cap on `n_users`.
+- Benchmark rules vs decisions (I2/P3, always include user_level, S6) still
+  with stats lead; benchmark answer key labels pending sign-off.
+
+**Start here next shift**
+- Reboot the Cloud app from Manage app, then run S1 on the new page and
+  golden S3-S5 on the deployed app; record pass/fail.
+- Read `docs/deployed-check-2026-12-17.md`.
+- Biggest remaining feature gaps: red team fix suggestions and CUPED.
+
+---
+
 ## 2026-12-17 · Stats lead · ~1.5 h (late shift) (branch `stats-tuesday`)
 
 **Done**

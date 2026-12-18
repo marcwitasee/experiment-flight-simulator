@@ -119,6 +119,30 @@ GROUP_FIELDS: tuple[str, ...] = ("n_groups", "group_label")
 # Optional context, never blocking.
 OPTIONAL_FIELDS: tuple[str, ...] = ("group_size", "interference_note")
 
+# Agent-only risk likelihood ratings (never part of the simulation contract).
+# Intake infers how likely each failure mode is for this user; the UI shows a
+# "likely HIGH/MEDIUM/LOW/NONE for you" subtitle per crash-test column.
+RISK_KEYS: tuple[str, ...] = ("spillover", "peeking", "carryover", "srm")
+RISK_LEVELS: tuple[str, ...] = ("none", "low", "medium", "high")
+# Conservative default when the facts say nothing either way: absence of a
+# mention is not absence of a risk, so an unrated risk is "low", never "none".
+DEFAULT_RISK_LEVEL = "low"
+_RISK_KEY_ALIASES: dict[str, str] = {
+    "spillover": "spillover",
+    "interference": "spillover",
+    "leakage": "spillover",
+    "peeking": "peeking",
+    "peek": "peeking",
+    "early_peeking": "peeking",
+    "carryover": "carryover",
+    "carry_over": "carryover",
+    "carry-over": "carryover",
+    "srm": "srm",
+    "sample_ratio_mismatch": "srm",
+    "sample ratio mismatch": "srm",
+}
+_RISK_WHY_MAX_CHARS = 80
+
 FALLBACK_QUESTIONS: dict[str, str] = {
     "business_type": "What kind of business is this for?",
     "change": "What change do you want to test?",
@@ -202,6 +226,20 @@ Return ONLY a single JSON object with these keys:
   when every required field is collected or declined, tell the user to confirm
   the setup below.
 - "ready": boolean, true only when every required field is collected or declined.
+- "risk_ratings": object rating how likely each of four problems is for THIS
+  experiment, inferred from the facts and conversation. Always include all four
+  keys, each {"level": "none" | "low" | "medium" | "high", "why": short plain
+  phrase for the user, a few words}:
+  - "spillover": treated users' effect leaks to control users who share a
+    resource — couriers, drivers, inventory, capacity, a location (e.g., why:
+    "couriers are shared within a city").
+  - "srm": sample ratio mismatch — some treated users never get the change
+    (old app versions, eligibility rules, broken logging) (e.g., why: "the
+    change only reaches users on the new app version").
+  - "peeking": someone reads results before the test ends and may stop at the
+    first win (e.g., why: "a manager checks the dashboard daily").
+  - "carryover": the effect lingers after treatment stops — promos, loyalty,
+    habits, pricing (e.g., why: "promo offers may keep customers coming back").
 
 Required fields (ask about every one unless the user declines it):
 __REQUIRED_FIELDS__.
@@ -249,6 +287,19 @@ Rules:
 - If the user says they don't know or cannot provide a value, put that field
   name in "declined" and leave it out of "fields". If they decline interference,
   record "interference" in "declined" — do not set it to ["none"].
+- Rate the four risks yourself from the facts and conversation. NEVER ask the
+  user to rate a risk or mention the ratings in your questions. Rate a risk
+  medium or high even when the user never mentioned it if the facts make it
+  plausible: shared couriers, drivers, inventory or locations suggest
+  spillover; a pricing, promo or loyalty change suggests carryover; an
+  app-version rollout, eligibility rule or messy logging suggests srm; a
+  manager checking a dashboard or a plan to stop at the first win suggests
+  peeking. Absence of a mention is NOT absence of a risk.
+- Use "none" only when the facts clearly rule the risk out (e.g., nothing is
+  shared, the change stops completely, results are read only once at the end).
+  When the facts say nothing either way, use "low" — never "none" by default.
+  Update the ratings as the conversation reveals new facts. Keep each "why" to
+  one short plain phrase with no statistics jargon.
 - Record numbers in the period the user stated them and set "baseline_period";
   do not convert periods yourself — the app converts the baseline to a daily
   value. For a binary baseline stated as a percent, store the share (10% -> 0.10).
@@ -437,6 +488,71 @@ def parse_extraction(payload: Any) -> dict[str, Any]:
     return out
 
 
+def _normalize_risk_key(value: Any) -> str | None:
+    text = _clean_text(value)
+    if text is None:
+        return None
+    lowered = text.lower().replace(" ", "_")
+    return _RISK_KEY_ALIASES.get(lowered) or _RISK_KEY_ALIASES.get(text.lower())
+
+
+def _normalize_risk_level(value: Any) -> str | None:
+    text = _clean_text(value)
+    if text is None:
+        return None
+    lowered = text.lower()
+    return lowered if lowered in RISK_LEVELS else None
+
+
+def _clean_risk_why(value: Any) -> str:
+    """One short plain line: collapse whitespace, drop a trailing period, cap length."""
+    text = _clean_text(value)
+    if text is None:
+        return ""
+    line = " ".join(text.split())
+    if line.endswith("."):
+        line = line[:-1].rstrip()
+    if len(line) > _RISK_WHY_MAX_CHARS:
+        cut = line[:_RISK_WHY_MAX_CHARS]
+        if " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
+        line = cut.rstrip(",;:") + "…"
+    return line
+
+
+def parse_risk_ratings(value: Any) -> dict[str, dict[str, str]]:
+    """Validate the agent-only risk ratings; drop unknown keys and bad levels.
+
+    Shape: {risk: {"level": "none"|"low"|"medium"|"high", "why": short phrase}}
+    for a subset of RISK_KEYS. Missing or invalid entries are dropped, never
+    defaulted here; callers that need a value use IntakeSession.risk_rating().
+    """
+    if not isinstance(value, Mapping):
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    for raw_key, raw_rating in value.items():
+        key = _normalize_risk_key(raw_key)
+        if key is None:
+            continue
+        if isinstance(raw_rating, Mapping):
+            level = _normalize_risk_level(raw_rating.get("level"))
+            why = _clean_risk_why(
+                raw_rating.get("why")
+                if raw_rating.get("why") is not None
+                else raw_rating.get("reason")
+            )
+        elif isinstance(raw_rating, str):
+            # Tolerate {"spillover": "high"} with no phrase.
+            level = _normalize_risk_level(raw_rating)
+            why = ""
+        else:
+            continue
+        if level is None:
+            continue
+        out[key] = {"level": level, "why": why}
+    return out
+
+
 def _clean_declined(value: Any, extracted: Mapping[str, Any]) -> list[str]:
     if isinstance(value, str):
         value = [value]
@@ -529,6 +645,8 @@ def parse_intake_response(payload: Any) -> dict[str, Any]:
         "conflicts": conflicts,
         "reply": _clean_text(payload.get("reply")) or "",
         "ready": bool(payload.get("ready")),
+        # Agent-only notes; never a required or declined field.
+        "risk_ratings": parse_risk_ratings(payload.get("risk_ratings")),
     }
 
 
@@ -557,6 +675,8 @@ def intake_messages(chat: list[dict[str, str]], session: IntakeSession) -> list[
             "declined": session.declined,
             "conflicts": session.conflicts,
             "missing_required": session.pending(),
+            # Agent-only notes the model refines as the conversation goes.
+            "risk_ratings": session.risk_ratings,
         },
         sort_keys=True,
     )
@@ -670,6 +790,8 @@ class IntakeSession:
     extracted: dict[str, Any] = field(default_factory=dict)
     declined: list[str] = field(default_factory=list)
     conflicts: list[dict[str, str]] = field(default_factory=list)
+    # Agent-only likelihood ratings {risk: {"level", "why"}}; see RISK_KEYS.
+    risk_ratings: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def update(self, result: Mapping[str, Any]) -> None:
         """Merge one parsed intake turn (see parse_intake_response) into the session."""
@@ -683,7 +805,7 @@ class IntakeSession:
         ]
         for conflict in conflicts:
             fields.pop(conflict["field"], None)
-        declined = list(result.get("declined") or [])
+        declined = [n for n in result.get("declined") or [] if n in FIELD_NAMES]
 
         self.extracted.update(fields)
         for name in declined:
@@ -697,6 +819,9 @@ class IntakeSession:
             self.conflicts = [c for c in self.conflicts if c["field"] != conflict["field"]]
             self.conflicts.append(conflict)
         self._check_count_consistency(fields)
+        # Risk ratings refine turn by turn: re-validate (update() may be called
+        # with a raw payload) and keep earlier ratings for risks not re-sent.
+        self.risk_ratings.update(parse_risk_ratings(result.get("risk_ratings")))
 
     def _check_count_consistency(self, new_fields: Mapping[str, Any]) -> None:
         """Reject contradictory n_users / n_groups / group_size (>20% apart).
@@ -783,6 +908,19 @@ class IntakeSession:
         """Required fields that will be filled from defaults, not the user."""
         return [n for n in self.required_fields() if n not in self.extracted]
 
+    def risk_rating(self, risk: str) -> dict[str, str]:
+        """Stored rating for one risk (see RISK_KEYS), else the conservative default.
+
+        Always returns {"level", "why"}. A risk the model never rated is "low"
+        with an empty phrase — absence of a mention is not absence of a risk.
+        """
+        if risk not in RISK_KEYS:
+            raise ValueError(f"unknown risk: {risk!r}")
+        rating = self.risk_ratings.get(risk)
+        if rating:
+            return dict(rating)
+        return {"level": DEFAULT_RISK_LEVEL, "why": ""}
+
 
 def to_daily(value: float, period_days: float, metric_type: str) -> float:
     """Convert a baseline stated over ``period_days`` to a per-day value.
@@ -860,7 +998,6 @@ def to_simulation_spec(values: Mapping[str, Any]) -> dict[str, Any]:
 # Plain code picks candidate designs from the intake facts. The intake model
 # never recommends a design; this step is logged as a local "Plan" step.
 
-GEO_GATED_NOTE = "A geo/cluster design also fits this setup; it isn't simulated yet."
 SOCIAL_NOTE = (
     "Friend-network spillover is only approximated: the spillover model leaks "
     "within regions."
@@ -875,6 +1012,14 @@ GLOBAL_NOTE = (
 )
 NEED_GROUPS_NOTE = (
     "Group-level designs need at least 2 groups; only user-level is runnable."
+)
+# Switchback alternates a handful of whole groups over time. Beyond this many
+# groups the design is not sensible and the simulation's per-group fixed
+# effects matrix gets very slow (e.g. 1,200 groups never finishes).
+SWITCHBACK_MAX_GROUPS = 50
+TOO_MANY_GROUPS_NOTE = (
+    f"Switchback is for a handful of whole groups; more than {SWITCHBACK_MAX_GROUPS} "
+    "groups is too many, so it is not offered."
 )
 
 
@@ -925,7 +1070,8 @@ def plan_designs(values: Mapping[str, Any]) -> Plan:
     days = int(values.get("duration_days") or 28)
     group_label = str(values.get("group_label") or "").strip()
     has_groups = n_groups >= 2
-    can_switchback = has_groups and days >= 2
+    too_many_groups = n_groups > SWITCHBACK_MAX_GROUPS
+    can_switchback = has_groups and days >= 2 and not too_many_groups
 
     # Local import: simulation imports intake, so a module-level import cycles.
     from experiment_flight_sim.simulation import is_simulated
@@ -938,12 +1084,8 @@ def plan_designs(values: Mapping[str, Any]) -> Plan:
         notes.append(SOCIAL_NOTE)
 
     def add_geo(designs: list[str], fits: bool) -> None:
-        if not fits:
-            return
-        if geo_available:
+        if fits and geo_available:
             designs.append("geo")
-        elif GEO_GATED_NOTE not in notes:
-            notes.append(GEO_GATED_NOTE)
 
     if target == "everyone":
         if not has_groups:
@@ -952,6 +1094,8 @@ def plan_designs(values: Mapping[str, Any]) -> Plan:
         designs: list[str] = []
         if can_switchback:
             designs.append("switchback")
+        elif too_many_groups:
+            notes.append(TOO_MANY_GROUPS_NOTE)
         add_geo(designs, has_groups)
         if not designs:
             notes.append(GLOBAL_NOTE)
@@ -972,6 +1116,8 @@ def plan_designs(values: Mapping[str, Any]) -> Plan:
                     designs.append("switchback")
                 elif not has_groups:
                     notes.append(NEED_GROUPS_NOTE)
+                elif too_many_groups:
+                    notes.append(TOO_MANY_GROUPS_NOTE)
             if "social_ties" in shared:
                 # Only a real, named grouping (cities, schools) justifies geo.
                 label = group_label.lower()
@@ -987,6 +1133,8 @@ def plan_designs(values: Mapping[str, Any]) -> Plan:
     allow_switchback = "shared_account" not in shared and "social_ties" not in shared
     if allow_switchback and can_switchback:
         designs.append("switchback")
+    elif allow_switchback and too_many_groups:
+        notes.append(TOO_MANY_GROUPS_NOTE)
     add_geo(designs, has_groups)
     if not designs:
         if not has_groups:
