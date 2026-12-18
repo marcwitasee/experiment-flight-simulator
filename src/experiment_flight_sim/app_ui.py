@@ -614,7 +614,8 @@ def main() -> None:
             table_col, timing_col = st.columns([2.2, 1])
             with table_col:
                 st.markdown(
-                    redteam_table_html(redteam_report), unsafe_allow_html=True
+                    redteam_table_html(redteam_report, group_label=group_label),
+                    unsafe_allow_html=True,
                 )
                 if redteam_report.skipped_designs:
                     st.caption(

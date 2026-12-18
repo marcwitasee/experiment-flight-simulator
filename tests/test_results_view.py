@@ -310,7 +310,10 @@ def test_redteam_table_html_verdict_reason_and_rejected_row():
     assert "Driver backlog lasts longer than a turn" in html
     # switchback, -12% bias and 90% coverage: broke on bias and coverage.
     assert "Broke: underestimates the lift by about 12% (bias)" in html
-    assert "❌ no fix suggested yet" in html
+    # The alternative design (user_level) held against this attack, so the
+    # note suggests switching to it instead of a placeholder.
+    assert "❌ Use Split people — it held against this attack" in html
+    assert "no fix suggested yet" not in html
     # rejected row is greyed and carries a plain reason
     assert 'class="attack-rejected"' in html
     assert "“Regional outage”" in html
@@ -332,6 +335,46 @@ def test_redteam_table_marks_a_holding_attack():
     assert "Held up" in html  # switchback, -2% bias
     assert "✅ —" in html
     assert "0 broke the recommended design" in redteam_headline(report)
+
+
+def test_redteam_table_says_when_no_design_held():
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", -20.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    html = redteam_table_html(report)
+    assert "❌ No simulated design held — treat as a remaining risk" in html
+    assert "no fix suggested yet" not in html
+
+
+def test_redteam_table_uses_group_label_in_the_fix():
+    report = _report()
+    report.designs = ["geo", "switchback"]
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("geo", 1.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    html = redteam_table_html(report, group_label="city")
+    assert "❌ Use Split whole cities — it held against this attack" in html
+
+
+def test_redteam_table_couldnt_score_keeps_its_note():
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 1.0),
+        {
+            "design": "switchback", "bias_pct": float("nan"),
+            "false_positive_rate": float("nan"), "ci_coverage": float("nan"),
+            "note": "MemoryError: unable to allocate array",
+        },
+    ]
+    html = redteam_table_html(report)
+    assert "⚠️ check the attack's code" in html
+    assert "Use Split people" not in html
 
 
 def test_redteam_timing_html_rows_and_total():

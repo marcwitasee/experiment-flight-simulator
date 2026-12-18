@@ -4,7 +4,12 @@ import math
 
 import pytest
 
-from experiment_flight_sim.redteam import AttackIdea, AttackResult, RedTeamReport
+from experiment_flight_sim.redteam import (
+    AttackIdea,
+    AttackResult,
+    RedTeamReport,
+    suggest_fix_for_attack,
+)
 from experiment_flight_sim.redteam_score import (
     BROKE,
     COULDN_T_SCORE,
@@ -334,3 +339,107 @@ def test_damage_score_and_passes_keep_their_one_argument_forms():
     assert not passes(biased) and damage_score(biased) == pytest.approx(5.0)
     assert not passes(leaky) and damage_score(leaky) > 0
     assert not passes(nan_row) and math.isnan(damage_score(nan_row))
+
+
+# ------------------------------------------------------------ fix suggestion
+def _fix_report(attack_rows, designs=None, baselines=None, recommended="switchback"):
+    idea = AttackIdea("backlog", "Backlog", "m", "k", 0.3, "b")
+    attack = AttackResult(idea, "valid", rows=attack_rows)
+    report = RedTeamReport(
+        status="ok",
+        recommended_design=recommended,
+        designs=designs or ["switchback", "user_level", "geo"],
+        attacks=[attack],
+        n_runs=200,
+        baseline_rows=baselines if baselines is not None else [row()],
+    )
+    return report, attack
+
+
+def test_fix_suggests_an_alternative_that_held_in_designs_order():
+    report, attack = _fix_report(
+        [
+            row(design="switchback", bias_pct=-30.0),
+            row(design="geo", bias_pct=1.0),
+            row(design="user_level", bias_pct=2.0),
+        ]
+    )
+    # report.designs order puts user_level before geo, so it wins.
+    assert suggest_fix_for_attack(report, attack) == (
+        "Use Split people — it held against this attack"
+    )
+    # group_label gives the user's word for groups.
+    assert suggest_fix_for_attack(report, attack, group_label="city") == (
+        "Use Split people — it held against this attack"
+    )
+    report.designs = ["switchback", "geo", "user_level"]
+    assert suggest_fix_for_attack(report, attack, group_label="city") == (
+        "Use Split whole cities — it held against this attack"
+    )
+
+
+def test_fix_is_honest_when_every_design_broke():
+    report, attack = _fix_report(
+        [
+            row(design="switchback", bias_pct=-30.0),
+            row(design="user_level", bias_pct=-25.0),
+            row(design="geo", bias_pct=-20.0),
+        ]
+    )
+    assert suggest_fix_for_attack(report, attack) == (
+        "No simulated design held — treat as a remaining risk"
+    )
+
+
+def test_fix_is_honest_when_only_the_recommended_design_was_simulated():
+    report, attack = _fix_report(
+        [row(design="switchback", bias_pct=-30.0)],
+        designs=["switchback"],
+    )
+    assert suggest_fix_for_attack(report, attack) == (
+        "No simulated design held — treat as a remaining risk"
+    )
+
+
+def test_fix_skips_alternatives_that_couldnt_score():
+    report, attack = _fix_report(
+        [
+            row(design="switchback", bias_pct=-30.0),
+            row(design="user_level", bias_pct=float("nan"), note="MemoryError: oom"),
+            row(design="geo", bias_pct=1.0),
+        ]
+    )
+    assert suggest_fix_for_attack(report, attack) == (
+        "Use Split whole regions — it held against this attack"
+    )
+
+
+def test_fix_scores_alternatives_against_their_own_baseline():
+    # user_level's no-failure baseline is already badly biased; the attack adds
+    # less than one more limit of excess there, so it held.
+    baselines = [
+        row(design="switchback", bias_pct=0.0),
+        row(design="user_level", bias_pct=-20.0),
+    ]
+    report, attack = _fix_report(
+        [
+            row(design="switchback", bias_pct=-30.0),
+            row(design="user_level", bias_pct=-21.0),
+        ],
+        designs=["switchback", "user_level"],
+        baselines=baselines,
+    )
+    assert suggest_fix_for_attack(report, attack) == (
+        "Use Split people — it held against this attack"
+    )
+
+
+def test_fix_is_none_for_held_couldnt_score_and_rejected_attacks():
+    held_report, held_attack = _fix_report([row(design="switchback", bias_pct=1.0)])
+    assert suggest_fix_for_attack(held_report, held_attack) is None
+    bad_report, bad_attack = _fix_report(
+        [row(design="switchback", bias_pct=float("nan"), note="MemoryError: oom")]
+    )
+    assert suggest_fix_for_attack(bad_report, bad_attack) is None
+    rejected = AttackResult(held_attack.idea, "rejected", error="moves_results: x")
+    assert suggest_fix_for_attack(held_report, rejected) is None
