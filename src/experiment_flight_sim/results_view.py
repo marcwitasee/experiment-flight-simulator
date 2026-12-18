@@ -437,8 +437,16 @@ def _verdict_phrase(verdict: Mapping[str, Any]) -> str:
     return f"Couldn't score: {verdict['reason']}"
 
 
-def redteam_table_html(report: RedTeamReport, group_label: str = "") -> str:
-    """Attack table: plain story, verdict + reason for the recommended design, fix or note."""
+def redteam_table_html(
+    report: RedTeamReport,
+    group_label: str = "",
+    crash_table: Any = None,
+) -> str:
+    """Attack table: plain story, verdict + reason for the recommended design, fix or note.
+
+    ``crash_table`` (the crash-test summary DataFrame) lets a fix suggestion
+    avoid recommending a design the crash test already flags as breaking.
+    """
     head = (
         '<tr><th style="text-align:left;padding:6px 8px;">What could go wrong</th>'
         '<th style="text-align:left;padding:6px 8px;">What it did to the recommended design</th>'
@@ -470,7 +478,9 @@ def redteam_table_html(report: RedTeamReport, group_label: str = "") -> str:
         verdict = score_row(row, baseline)
         icon = _verdict_icon(str(verdict["verdict"]))
         if verdict["verdict"] == BROKE:
-            note = suggest_fix_for_attack(report, attack, group_label) or (
+            note = suggest_fix_for_attack(
+                report, attack, group_label, crash_table=crash_table
+            ) or (
                 "No simulated design held — treat as a remaining risk"
             )
         elif verdict["verdict"] == COULDN_T_SCORE:

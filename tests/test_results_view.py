@@ -415,6 +415,66 @@ def test_redteam_table_uses_group_label_in_the_fix():
     assert "❌ Use Split whole cities — it held against this attack" in html
 
 
+def _crash_table(verdicts):
+    return pd.DataFrame([
+        {"design": design, "problem": "spillover", "verdict": verdict}
+        for design, verdict in verdicts.items()
+    ])
+
+
+def test_redteam_table_with_crash_table_prefers_a_healthy_survivor():
+    report = _report()
+    report.designs = ["user_level", "geo", "switchback"]
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 1.0),
+        _attack_row("geo", 1.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    crash = _crash_table({
+        "switchback": "works",
+        "user_level": "breaks_at_smallest",
+        "geo": "never_breaks",
+    })
+    html = redteam_table_html(report, crash_table=crash)
+    assert (
+        "❌ Use Split whole regions — it held against this attack and holds up "
+        "in the crash test" in html
+    )
+    assert "Use Split people" not in html
+
+
+def test_redteam_table_with_crash_table_caves_when_all_survivors_break_elsewhere():
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 1.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    crash = _crash_table({
+        "switchback": "works",
+        "user_level": "breaks_at_smallest",
+    })
+    html = redteam_table_html(report, crash_table=crash)
+    assert (
+        "❌ Use Split people — it held against this attack, but it breaks "
+        "elsewhere (see the crash test)" in html
+    )
+    assert "holds up in the crash test" not in html
+
+
+def test_redteam_table_without_crash_table_keeps_the_old_suggestion():
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 1.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    html = redteam_table_html(report)
+    assert "❌ Use Split people — it held against this attack" in html
+    assert "crash test" not in html
+
+
 def test_redteam_table_couldnt_score_keeps_its_note():
     report = _report()
     report.attacks = [report.attacks[0]]

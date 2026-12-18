@@ -832,6 +832,30 @@ def test_nan_results_render_cant_run(monkeypatch):
     assert "crash-cell red" in crash_html
 
 
+def test_redteam_table_receives_the_crash_table(monkeypatch, fake_nexus):
+    import experiment_flight_sim.app_ui as app_ui
+
+    seen = {}
+    real = app_ui.redteam_table_html
+
+    def spy(report, group_label="", crash_table=None):
+        seen["crash_table"] = crash_table
+        return real(report, group_label=group_label, crash_table=crash_table)
+
+    monkeypatch.setattr(app_ui, "redteam_table_html", spy)
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+    at.session_state["redteam_report"] = _fake_redteam_report()
+    at.session_state["redteam_log"] = _fake_redteam_log()
+    at.run()
+
+    assert not at.exception
+    table = seen.get("crash_table")
+    assert table is not None and not table.empty
+    assert {"design", "problem", "verdict"} <= set(table.columns)
+
+
 def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
