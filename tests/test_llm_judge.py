@@ -404,6 +404,20 @@ def test_build_report_has_tables_disagreements_and_usage(tmp_path):
     assert "45" in report  # 3 entries x 15 tokens
     assert "results.json" in report and "judge.json" in report
 
+    noted = judge.build_report(
+        scenarios, results, judged, Path("results.json"), Path("judge.json"),
+        note="Input note: test.",
+    )
+    assert "Input note: test." in noted
+    built = judge.build_report(
+        scenarios,
+        {"meta": {"label": "integration build", "branch": "b", "commit": "abc"}, **results},
+        judged,
+        Path("results.json"),
+        Path("judge.json"),
+    )
+    assert "Benchmark build graded: integration build (branch b, commit abc" in built
+
 
 def test_keyword_verdict_uses_the_benchmark_rubric():
     scenario = SCENARIOS["S1"]

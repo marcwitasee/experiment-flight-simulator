@@ -561,12 +561,14 @@ def build_report(
     judged: dict[str, Any],
     results_path: Path,
     judged_path: Path,
+    note: str = "",
 ) -> str:
     comparison = compare(scenarios, results, judged)
     headline = comparison["headline"]
     disagreements = comparison["disagreements"]
     usage = _usage_totals(judged)
     meta = judged.get("meta") or {}
+    results_meta = results.get("meta") or {}
     lines: list[str] = []
     add = lines.append
 
@@ -585,6 +587,16 @@ def build_report(
         f"generated {meta.get('generated_at')} · "
         f"benchmark results: `{results_path.name}` · raw judge JSON: `{judged_path.name}`"
     )
+    if results_meta.get("label") or results_meta.get("branch"):
+        add("")
+        add(
+            f"Benchmark build graded: {results_meta.get('label') or 'unspecified'} "
+            f"(branch {results_meta.get('branch')}, commit {results_meta.get('commit')}; "
+            f"generated {results_meta.get('generated_at')})."
+        )
+    if note:
+        add("")
+        add(note)
     add("")
     add("## Method")
     add("")
@@ -789,6 +801,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true", help="redo cached entries")
     parser.add_argument("--retry-errors", action="store_true", help="redo errored entries")
     parser.add_argument("--report-only", action="store_true")
+    parser.add_argument(
+        "--note", default="", help="optional note paragraph to include in the markdown report"
+    )
     args = parser.parse_args(argv)
 
     results_path = args.results or default_results_path()
@@ -857,7 +872,12 @@ def main(argv: list[str] | None = None) -> int:
         save_json(args.out, judged)
 
     report = build_report(
-        parse_scenarios(args.scenarios.read_text()), results, judged, results_path, args.out
+        parse_scenarios(args.scenarios.read_text()),
+        results,
+        judged,
+        results_path,
+        args.out,
+        note=args.note,
     )
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(report)

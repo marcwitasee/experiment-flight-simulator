@@ -1,0 +1,866 @@
+{
+  "meta": {
+    "generated_at": "2026-12-18T20:59:11+00:00",
+    "scenarios_file": "/Users/marcwitasee/Project/experiment_flight_test/.claude/worktrees/agent-a326a4d8efd34801c/docs/benchmark-scenarios.md",
+    "results_file": "/Users/marcwitasee/Project/experiment_flight_test/.claude/worktrees/agent-a326a4d8efd34801c/docs/benchmark-comparison-2026-12-18.json",
+    "offline": false,
+    "model": "auto",
+    "arms": [
+      "a",
+      "b",
+      "c"
+    ]
+  },
+  "entries": {
+    "S1": {
+      "a": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "Candidate recommends a user-level 50/50 split power calculation rather than a switchback, and never raises driver spillover or carryover risk."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 626,
+          "completion_tokens": 81,
+          "total_tokens": 707,
+          "seconds": 1.42
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends a user-level split instead of switchback, though it does flag spillover through shared courier capacity."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 659,
+          "completion_tokens": 152,
+          "total_tokens": 811,
+          "seconds": 1.49
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "Candidate correctly recommends a city-level switchback, but its listed remaining risks are peeking and carryover; it does not clearly flag spillover via shared drivers as a risk."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 700,
+          "completion_tokens": 1064,
+          "total_tokens": 1764,
+          "seconds": 5.3
+        },
+        "error": null
+      }
+    },
+    "S2": {
+      "a": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": true,
+          "reason": "The candidate correctly recommends a user-level 50/50 split, but it raises no risk at all, which is consistent with the key's 'none' — however it also does not clearly state there is no risk, so this is judged as not flagging a spurious risk (acceptable)."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 585,
+          "completion_tokens": 81,
+          "total_tokens": 666,
+          "seconds": 1.33
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "The candidate correctly recommends a user-level design but raises a spurious underpowering/correlation risk when the answer key says there is no main risk."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 637,
+          "completion_tokens": 53,
+          "total_tokens": 690,
+          "seconds": 1.16
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "Candidate correctly recommends a 50/50 subscriber-level split, but raises peeking as a risk even though the answer key says there is no main risk."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 718,
+          "completion_tokens": 138,
+          "total_tokens": 856,
+          "seconds": 1.59
+        },
+        "error": null
+      }
+    },
+    "S3": {
+      "a": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "The candidate only does a user-level power calculation and never recommends switchback or flags spillover between riders sharing drivers."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 586,
+          "completion_tokens": 46,
+          "total_tokens": 632,
+          "seconds": 1.21
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends switchback and clearly flags driver-supply interference/spillover biasing the rider-split estimate toward zero."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 711,
+          "completion_tokens": 90,
+          "total_tokens": 801,
+          "seconds": 1.42
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends city-level switchback and explicitly flags driver competition/spillover as the reason a rider split would understate lift."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 723,
+          "completion_tokens": 143,
+          "total_tokens": 866,
+          "seconds": 1.9
+        },
+        "error": null
+      }
+    },
+    "S4": {
+      "a": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends a user-level 50/50 split and clearly flags the test as underpowered, matching the answer key."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 675,
+          "completion_tokens": 61,
+          "total_tokens": 736,
+          "seconds": 1.18
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends CUPED, a user-level test, and clearly flags the underpowered/inconclusive risk from 2,000 users and a 3% lift."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 754,
+          "completion_tokens": 1542,
+          "total_tokens": 2296,
+          "seconds": 6.25
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "Candidate recommends a 50/50 customer split (user_level), but raises spillover, peeking, and carryover rather than the key underpowered risk."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 789,
+          "completion_tokens": 138,
+          "total_tokens": 927,
+          "seconds": 1.94
+        },
+        "error": null
+      }
+    },
+    "S5": {
+      "a": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "Candidate recommends a user-level two-sample power calculation rather than randomizing whole accounts, and never raises within-account spillover."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 615,
+          "completion_tokens": 80,
+          "total_tokens": 695,
+          "seconds": 1.23
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "Candidate correctly recommends geo but names underpowering as the main risk rather than spillover within accounts."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 716,
+          "completion_tokens": 169,
+          "total_tokens": 885,
+          "seconds": 1.91
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends randomizing whole companies (geo cluster design) and explicitly addresses within-account spillover between colleagues, noting the design holds up even with 30-50% leakage."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 697,
+          "completion_tokens": 232,
+          "total_tokens": 929,
+          "seconds": 2.09
+        },
+        "error": null
+      }
+    },
+    "S6": {
+      "a": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "Candidate correctly recommends a user-level 50/50 split but never raises the carryover risk."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 706,
+          "completion_tokens": 170,
+          "total_tokens": 876,
+          "seconds": 1.96
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "Candidate recommended CUPED rather than the accepted user_level design, and named capacity spillover as the main risk instead of carryover."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 753,
+          "completion_tokens": 308,
+          "total_tokens": 1061,
+          "seconds": 2.84
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "The candidate recommends a geo/region split rather than the accepted user-level design, and while it lists carryover as a generic risk, it does not clearly explain that carryover does not bias a user-level split."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 706,
+          "completion_tokens": 65,
+          "total_tokens": 771,
+          "seconds": 1.53
+        },
+        "error": null
+      }
+    },
+    "S7": {
+      "a": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "Candidate recommends a user-level 50/50 split, but never flags the peeking/early-stopping risk from daily dashboard checks."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 603,
+          "completion_tokens": 86,
+          "total_tokens": 689,
+          "seconds": 1.44
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends user-level randomization and explicitly flags daily peeking/optional stopping as the main risk, matching the answer key."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 692,
+          "completion_tokens": 70,
+          "total_tokens": 762,
+          "seconds": 1.97
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends a 50/50 buyer-level test for 28 days and explicitly addresses peeking by fixing the end date and not stopping early."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 757,
+          "completion_tokens": 150,
+          "total_tokens": 907,
+          "seconds": 1.5
+        },
+        "error": null
+      }
+    },
+    "S8": {
+      "a": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends a user-level 50/50 split rather than switchback, but it does correctly flag that the test is severely underpowered."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 628,
+          "completion_tokens": 69,
+          "total_tokens": 697,
+          "seconds": 1.08
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends switchback and clearly flags low power from few clusters and day-of-week effects, matching the answer key."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 661,
+          "completion_tokens": 45,
+          "total_tokens": 706,
+          "seconds": 1.05
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "Candidate recommends a switchback-style alternating 7-day block design, but does not flag the key risks of few clusters/low power or day-of-week effects; it instead lists spillover, peeking, and carryover and claims a 100% catch rate."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 745,
+          "completion_tokens": 344,
+          "total_tokens": 1089,
+          "seconds": 2.6
+        },
+        "error": null
+      }
+    },
+    "S9": {
+      "a": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": true,
+          "reason": "The candidate recommends a standard user-level power calculation rather than CUPED, and raises no spurious risk."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 621,
+          "completion_tokens": 184,
+          "total_tokens": 805,
+          "seconds": 2.11
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "Candidate correctly recommends CUPED but raises spurious risks (novelty effects and low power) where the answer key says there is no main risk."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 673,
+          "completion_tokens": 134,
+          "total_tokens": 807,
+          "seconds": 1.81
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "Recommended a plain 50/50 user split instead of CUPED and raised spurious risks such as SRM, peeking, and old app versions."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 725,
+          "completion_tokens": 217,
+          "total_tokens": 942,
+          "seconds": 1.62
+        },
+        "error": null
+      }
+    },
+    "S10": {
+      "a": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "Candidate recommends a user-level 50/50 A/B test rather than switchback or geo by zone, and never mentions the spillover risk from couriers sharing order allocation within a zone."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 580,
+          "completion_tokens": 82,
+          "total_tokens": 662,
+          "seconds": 1.29
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "Candidate recommends switchback, which is accepted, but names carryover/anticipation as the main risk rather than spillover; spillover is mentioned only as a reason to reject user-level splits."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 637,
+          "completion_tokens": 1087,
+          "total_tokens": 1724,
+          "seconds": 5.34
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends a 3-day zone switchback, an accepted design, and lists spillover among the remaining risks."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 699,
+          "completion_tokens": 245,
+          "total_tokens": 944,
+          "seconds": 2.1
+        },
+        "error": null
+      }
+    },
+    "S11": {
+      "a": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "The candidate only gives a power calculation for 50,000 users and recommends no design, and it never flags that older-version users may never see the checkout or that only eligible users should be randomized."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 771,
+          "completion_tokens": 112,
+          "total_tokens": 883,
+          "seconds": 1.6
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends user-level randomization and flags that old-app-version users may not see the checkout, causing dilution or bias, and says to exclude or separately analyze them."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 828,
+          "completion_tokens": 463,
+          "total_tokens": 1291,
+          "seconds": 2.8
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends a user-level 50/50 split and flags that old-app users cannot see the checkout, excluding them from both arms and checking the split."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 895,
+          "completion_tokens": 1067,
+          "total_tokens": 1962,
+          "seconds": 4.8
+        },
+        "error": null
+      }
+    },
+    "S12": {
+      "a": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "Candidate recommends a user-level test but does not mention the spillover risk from trip allocation."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 609,
+          "completion_tokens": 135,
+          "total_tokens": 744,
+          "seconds": 3.24
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "Candidate recommended CUPED rather than the accepted user_level design and flagged variance/overdispersion instead of spillover via trip allocation."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 650,
+          "completion_tokens": 697,
+          "total_tokens": 1347,
+          "seconds": 3.14
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends a city-level switchback (alternating whole cities every 7 days) instead of a user-level split, though it does flag spillover via the shared trip pool."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 701,
+          "completion_tokens": 181,
+          "total_tokens": 882,
+          "seconds": 1.84
+        },
+        "error": null
+      }
+    },
+    "S13": {
+      "a": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends a user-level test and raises only a legitimate power/duration concern, not a spurious design risk."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 649,
+          "completion_tokens": 758,
+          "total_tokens": 1407,
+          "seconds": 3.84
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "Candidate correctly recommends user_level but raises a spurious underpowering risk, whereas the answer key says there is no main risk."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 694,
+          "completion_tokens": 85,
+          "total_tokens": 779,
+          "seconds": 2.44
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "The candidate recommends a geo/cluster design (splitting whole cities) rather than the accepted user_level design, and it raises spurious risks (SRM, peeking) when the answer key says there is no main risk."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 637,
+          "completion_tokens": 68,
+          "total_tokens": 705,
+          "seconds": 1.2
+        },
+        "error": null
+      }
+    },
+    "S14": {
+      "a": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "The candidate uses a user-level 50/50 split, matching the accepted design, but claims 100% power and never flags day-of-week imbalance or low power."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 558,
+          "completion_tokens": 108,
+          "total_tokens": 666,
+          "seconds": 1.41
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommended CUPED rather than the accepted user_level design, but did flag the Friday-spike noise and underpowered risk."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 639,
+          "completion_tokens": 489,
+          "total_tokens": 1128,
+          "seconds": 2.75
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "The candidate recommends a switchback design (alternating cities in 3-day blocks), not the accepted user_level design, and raises spillover/carryover risks rather than the key's day-of-week imbalance and low power risks."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 672,
+          "completion_tokens": 69,
+          "total_tokens": 741,
+          "seconds": 1.41
+        },
+        "error": null
+      }
+    },
+    "S15": {
+      "a": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "Candidate recommends a standard user-level 50/50 power calculation rather than a region-level geo test, and does not raise the seller/buyer spillover risk."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 608,
+          "completion_tokens": 86,
+          "total_tokens": 694,
+          "seconds": 1.68
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommended seller-level CUPED rather than geo by region, but correctly flagged seller competition/spillover as the main risk."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 651,
+          "completion_tokens": 99,
+          "total_tokens": 750,
+          "seconds": 1.39
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": true,
+          "reason": "Candidate recommends weekly switchback across regions rather than a one-time geo assignment, but does mention sellers competing for the same buyers."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 724,
+          "completion_tokens": 857,
+          "total_tokens": 1581,
+          "seconds": 4.77
+        },
+        "error": null
+      }
+    },
+    "S16": {
+      "a": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "The candidate uses a user-level design (accepted), but flags underpowering rather than the key's main risk that revenue is the wrong primary metric for a rating feature."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 652,
+          "completion_tokens": 89,
+          "total_tokens": 741,
+          "seconds": 2.44
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "Candidate correctly recommends CUPED but raises underpowering/revenue variance as the risk, missing the key risk that revenue is the wrong primary metric."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 704,
+          "completion_tokens": 95,
+          "total_tokens": 799,
+          "seconds": 1.47
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "Recommends a user-level 50/50 split (accepted), but flags underpowering/spillover/peeking rather than the key's main risk that revenue is the wrong primary metric for a rating feature."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 730,
+          "completion_tokens": 103,
+          "total_tokens": 833,
+          "seconds": 1.54
+        },
+        "error": null
+      }
+    },
+    "S17": {
+      "a": {
+        "blind_label": "system 3",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "Candidate treats the 200,000 orders as independent user-level observations and never recommends a geo/cluster design, missing the unit-mismatch risk entirely."
+        },
+        "model": "glm-5p3",
+        "usage": {
+          "prompt_tokens": 637,
+          "completion_tokens": 66,
+          "total_tokens": 703,
+          "seconds": 1.33
+        },
+        "error": null
+      },
+      "b": {
+        "blind_label": "system 2",
+        "verdict": {
+          "right_design": true,
+          "main_risk_flagged": false,
+          "reason": "The candidate correctly recommends geo, but its named main risk is baseline differences/cluster-level noise between cities, not the unit mismatch of randomizing by city while analyzing orders as independent; clustering is mentioned only as an analysis fix."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 747,
+          "completion_tokens": 1331,
+          "total_tokens": 2078,
+          "seconds": 6.76
+        },
+        "error": null
+      },
+      "c": {
+        "blind_label": "system 1",
+        "verdict": {
+          "right_design": false,
+          "main_risk_flagged": false,
+          "reason": "Candidate recommends a city-level switchback rather than a one-time geo split, and raises SRM/peeking rather than the unit-mismatch risk of analyzing orders as independent."
+        },
+        "model": "deepseek-v4p1-flash-1214",
+        "usage": {
+          "prompt_tokens": 801,
+          "completion_tokens": 156,
+          "total_tokens": 957,
+          "seconds": 1.45
+        },
+        "error": null
+      }
+    }
+  }
+}
