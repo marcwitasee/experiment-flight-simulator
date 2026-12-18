@@ -48,6 +48,14 @@ in the deployed app), then starts.
 - `GEO_GATED_NOTE` in intake.py is now unused; delete it whenever you like.
 - FYI: redteam_sandbox.py imports `resource`, which doesn't exist on Windows,
   so the red-team tests can't run on my machine (fine on Linux/CI).
+- Geo design-effect test + analytic helper (for you): `tests/test_geo_design_effect.py`
+  confirms the generator's city-level effect (ANOVA ICC ~0.026 vs analytic 0.0269;
+  0 with `CLUSTER_SD=0`) and that Var(geo)/Var(user_level) matches
+  1 + (m̄ − 1)·ICC: 7.0 vs 7.6 predicted at 5k users / 20 cities, 65.9 vs 72.0 at
+  app defaults (50k / 20), both within ±25% (takes ~22 s). New
+  `analytic.geo_design_effect(spec)` returns the analytic design effect (71.8 at
+  app defaults, incl. k/(k−1) for the balanced city split); within 10% of the
+  empirical value at app defaults. Not wired into the UI.
 
 **Contract changes, need your OK**
 - New optional column `sd_estimate` in `run_simulation` results and sweep rows
