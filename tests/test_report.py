@@ -119,7 +119,7 @@ def test_english_report_has_all_sections_numbers_and_plain_names():
     assert "(switchback)" not in text and "(geo)" not in text
     # Guardrails and remaining risks.
     assert "1 in 6" in text and "160%" in text and "50/50" in text
-    assert "- Checking results early" in text
+    assert "- Stopping early when it looks good" in text
     assert "- Some people never get the change" in text
     _assert_no_raw_design_ids(text)
 
