@@ -59,8 +59,10 @@ Designs:
   (1, 2, 3 and 7-day blocks), not chosen by you.
 - "geo": whole groups are assigned to treatment or control once. Only usable
   when listed as available.
-- "cuped": user-level with a pre-period covariate adjustment. Only usable when
-  listed as available.
+- "cuped": user-level with a pre-period covariate adjustment (past behavior
+  predicts future behavior, so it gives more power at the same sample size).
+  Same feasibility as user_level: only feasible when the change can be assigned
+  per user (target_level == "user"). It does not fix interference.
 
 Failure modes (the grid):
 - "none": no failure. ALWAYS include it as the reference column that bias is
@@ -228,9 +230,10 @@ def parse_plan(payload: Any, values: Mapping[str, Any]) -> Plan:
         if not is_simulated(design, "none"):
             notes.append(f"Removed {design}: not simulated yet.")
             continue
-        if design == "user_level" and target != "user":
+        if design in ("user_level", "cuped") and target != "user":
+            # CUPED is a user-level split, so it has user_level's feasibility.
             notes.append(
-                "Removed user_level: the change can't be assigned per user in this setup."
+                f"Removed {design}: the change can't be assigned per user in this setup."
             )
             continue
         if design == "switchback":
