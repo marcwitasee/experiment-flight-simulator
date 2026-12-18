@@ -113,3 +113,22 @@ def test_switchback_estimate_cant_tell_when_effect_is_not_identified():
     # From day 13 two blocks are present, so the effect is identified again.
     later = switchback.estimate(data[data["day"] <= 13], 0.05)
     assert math.isfinite(later["se"]) and later["se"] > 0
+
+
+def test_switchback_estimate_ignores_empty_cells():
+    """A cluster with zero units on a day is 0/0: drop it instead of NaN."""
+    import numpy as np
+    import pandas as pd
+
+    data = pd.DataFrame({
+        "cluster_id": [0, 0, 1, 1, 2, 2, 3, 3],
+        "day": [0, 1, 0, 1, 0, 1, 0, 1],
+        "n_units": [0, 10, 10, 10, 10, 10, 10, 10],
+        "outcome": [0, 4, 6, 5, 9, 8, 11, 10],
+        "treated": [0, 0, 0, 1, 1, 0, 1, 1],
+    })
+    result = switchback.estimate(data)
+    assert np.isfinite(result["effect"]) and np.isfinite(result["se"])
+    without = switchback.estimate(data[data["n_units"] > 0].reset_index(drop=True))
+    assert result["effect"] == pytest.approx(without["effect"])
+    assert result["se"] == pytest.approx(without["se"])
