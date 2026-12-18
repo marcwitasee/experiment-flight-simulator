@@ -150,10 +150,13 @@ def test_spanish_report_is_spanish_with_numbers_and_no_english_leakage():
         "## Riesgos restantes",
     ):
         assert heading in text
-    # Spanish design names and small print (group_label used where possible).
+    # Spanish design names and small print; the English group word is translated.
     assert "Dividir a las personas (prueba A/B estándar)" in text
-    assert "Alternar por city (switchback, turnos de 7 días)" in text
-    assert "Dividir city enteras (prueba por grupos (clústeres))" in text
+    assert "Alternar por ciudad (switchback, turnos de 7 días)" in text
+    assert "Dividir ciudades enteras (prueba por grupos (clústeres))" in text
+    assert "Grupos: 20 ciudades" in text
+    assert "por city" not in text
+    assert "city" not in text
     # Spanish verdicts, headlines and details.
     assert "✅ Funciona — detecta un efecto real de tu tamaño 95 veces de cada 100" in text
     assert "❌ Falla desde la cantidad más pequeña — incluso 5% de filtración" in text
@@ -162,10 +165,10 @@ def test_spanish_report_is_spanish_with_numbers_and_no_english_leakage():
     assert "Solución: cambia cada 7 días y salta el primer día de cada turno" in text
     assert "Solución: alternar por región o dividir regiones enteras" in text
     # Spanish recommendation generated from the crash table and guardrails.
-    assert "**Alternar por city** (switchback, turnos de 7 días)" in text
-    assert "Elegimos Alternar por city porque detecta un efecto real de tu tamaño 88" in text
+    assert "**Alternar por ciudad** (switchback, turnos de 7 días)" in text
+    assert "Elegimos Alternar por ciudad porque detecta un efecto real de tu tamaño 88" in text
     assert "Haz esto:" in text and "Antes de confiar en los resultados:" in text
-    assert "revisa que la división de city esté cerca de 50/50" in text
+    assert "revisa que la división de ciudades esté cerca de 50/50" in text
     # Spanish guardrails keep the numbers.
     assert "7 veces" in text and "1 en 20" in text and "1 en 6" in text
     assert "160%" in text and "50/50" in text and "chi-cuadrado" in text
@@ -248,10 +251,27 @@ def test_spanish_report_translates_low_and_none_srm_and_fallback_peeking():
             "trusting results"
         ],
     }
+    high_item = {
+        "problem": "srm", "title": "Some people never get the change",
+        "message": (
+            "Sample ratio mismatch isn't in the grid because it breaks every design "
+            "the same way. For your setup: old app versions. If even 5% of your "
+            "least-active treated users silently drop out (for example, the new "
+            "version crashes on old phones), the treated group looks better than it "
+            "is: the estimate is biased upward by about 160% and every design here "
+            "would call it a win. Check that the split is close to 50/50 (a "
+            "chi-square test) before trusting any result."
+        ),
+        "fixes": [
+            "check that the split is close to 50/50 (a chi-square test) before "
+            "trusting results"
+        ],
+    }
     text = plain_report_markdown(
         context, rec, table, [none_item], designs, best_block_days=7, lang="es"
     )
-    assert "no se espera que sea un problema aquí — everyone gets the update" in text
+    assert "no se espera que sea un problema aquí" in text
+    assert "everyone gets the update" not in text  # English why is dropped
     assert "160%" not in text
     assert "chi-cuadrado" in text
 
@@ -261,6 +281,15 @@ def test_spanish_report_translates_low_and_none_srm_and_fallback_peeking():
     assert "es poco probable aquí" in text
     assert "160%" not in text
     assert "chi-cuadrado" in text
+
+    text = plain_report_markdown(
+        context, rec, table, [high_item], designs, best_block_days=7, lang="es"
+    )
+    assert "old app versions" not in text  # English why is dropped
+    assert "Para tu configuración" not in text
+    assert "160%" in text and "5%" in text and "50/50" in text
+    assert "chi-cuadrado" in text
+    assert "For your setup" not in text
 
     # A peeking guardrail without the expected numbers still gets Spanish copy.
     odd = [{
@@ -272,6 +301,20 @@ def test_spanish_report_translates_low_and_none_srm_and_fallback_peeking():
     )
     assert "Detenerse temprano cuando se ve bien" in text
     assert "Something unexpected" not in text
+
+
+def test_spanish_report_formats_large_counts_and_keeps_unknown_group_words():
+    context, rec, table, guards, designs = _inputs()
+    context = {**context, "n_users": 50000, "n_groups": 1200, "group_label": "pod"}
+    text = plain_report_markdown(
+        context, rec, table, guards, designs, best_block_days=7, lang="es"
+    )
+    assert "- Personas en la prueba: 50.000" in text
+    assert "- Grupos: 1.200 pod" in text
+    assert "Alternar por pod" in text
+    # Small numbers and other fields are left as-is.
+    assert "- Duración: 21 días" in text
+    assert "- Línea base: 2.1 por semana" in text
 
 
 def test_report_rejects_unknown_language():

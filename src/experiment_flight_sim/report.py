@@ -71,6 +71,46 @@ _INTERFERENCE_ES: dict[str, str] = {
     "none": "no se comparte nada",
 }
 
+_GROUP_WORDS_ES: dict[str, tuple[str, str]] = {
+    # English group word -> (singular, plural) in Spanish.
+    "city": ("ciudad", "ciudades"),
+    "cities": ("ciudad", "ciudades"),
+    "region": ("región", "regiones"),
+    "regions": ("región", "regiones"),
+    "store": ("tienda", "tiendas"),
+    "stores": ("tienda", "tiendas"),
+    "company": ("empresa", "empresas"),
+    "companies": ("empresa", "empresas"),
+    "account": ("cuenta", "cuentas"),
+    "accounts": ("cuenta", "cuentas"),
+    "team": ("equipo", "equipos"),
+    "teams": ("equipo", "equipos"),
+    "restaurant": ("restaurante", "restaurantes"),
+    "restaurants": ("restaurante", "restaurantes"),
+    "neighborhood": ("barrio", "barrios"),
+    "neighborhoods": ("barrio", "barrios"),
+    "zone": ("zona", "zonas"),
+    "zones": ("zona", "zonas"),
+    "school": ("escuela", "escuelas"),
+    "schools": ("escuela", "escuelas"),
+    "group": ("grupo", "grupos"),
+    "groups": ("grupo", "grupos"),
+    "warehouse": ("almacén", "almacenes"),
+    "warehouses": ("almacén", "almacenes"),
+    "market": ("mercado", "mercados"),
+    "markets": ("mercado", "mercados"),
+    "country": ("país", "países"),
+    "countries": ("país", "países"),
+    "state": ("estado", "estados"),
+    "states": ("estado", "estados"),
+    "office": ("oficina", "oficinas"),
+    "offices": ("oficina", "oficinas"),
+    "branch": ("sucursal", "sucursales"),
+    "branches": ("sucursal", "sucursales"),
+    "clinic": ("clínica", "clínicas"),
+    "clinics": ("clínica", "clínicas"),
+}
+
 _PERIOD_ES: dict[str, str] = {
     "day": "día",
     "days": "días",
@@ -117,12 +157,39 @@ def _normalize_lang(lang: str) -> str:
 
 
 # --------------------------------------------------------------- design names
-def _design_title_es(design: str, group_label: str = "") -> str:
+def _group_word_es(group_label: str, plural: bool = False) -> str:
+    """Spanish word for a group label; common English words are translated.
+
+    Unknown words are kept as given.
+    """
     groups = group_label.strip()
-    if design == "switchback" and groups:
-        return f"Alternar por {groups}"
-    if design == "geo" and groups:
-        return f"Dividir {groups} enteras"
+    if not groups:
+        return ""
+    pair = _GROUP_WORDS_ES.get(groups.lower())
+    if pair is None:
+        return groups
+    return pair[1] if plural else pair[0]
+
+
+def _count_es(value: object) -> str:
+    """Large counts with Spanish thousands separators ('50.000'), else as given."""
+    text = _text(value)
+    if not text:
+        return text
+    try:
+        number = float(text.replace(",", ""))
+    except ValueError:
+        return text
+    if not math.isfinite(number) or number != int(number) or abs(number) < 1000:
+        return text
+    return f"{int(number):,}".replace(",", ".")
+
+
+def _design_title_es(design: str, group_label: str = "") -> str:
+    if design == "switchback" and group_label.strip():
+        return f"Alternar por {_group_word_es(group_label)}"
+    if design == "geo" and group_label.strip():
+        return f"Dividir {_group_word_es(group_label, plural=True)} enteras"
     return _DESIGN_TITLES_ES.get(design, design)
 
 
@@ -367,31 +434,27 @@ def _peeking_fix_es(fix: str) -> str:
 
 def _srm_message_es(message: str) -> str:
     text = message.strip()
+    # The intake's "why" phrase is model-written English, so it is never
+    # embedded in the Spanish message; only the numbers and the split check stay.
     if "isn't expected to be a problem here" in text:
-        why = re.search(r"problem here — (.+?)\. It is still worth", text)
-        reason = f" — {why.group(1)}" if why else ""
         return (
             "El desajuste en la proporción de la muestra no se espera que sea un "
-            f"problema aquí{reason}. Aun así vale la pena revisar que la división "
-            "esté cerca de 50/50 (una prueba de chi-cuadrado) antes de confiar en "
-            "los resultados."
+            "problema aquí. Aun así vale la pena revisar que la división esté "
+            "cerca de 50/50 (una prueba de chi-cuadrado) antes de confiar en los "
+            "resultados."
         )
     if "unlikely here" in text:
-        why = re.search(r"unlikely here: (.+?)\. Still check", text)
-        reason = f": {why.group(1)}" if why else ""
         return (
-            "El desajuste en la proporción de la muestra es poco probable aquí"
-            f"{reason}. Aun así, revisa que la división esté cerca de 50/50 (una "
-            "prueba de chi-cuadrado) antes de confiar en los resultados."
+            "El desajuste en la proporción de la muestra es poco probable aquí. "
+            "Aun así, revisa que la división esté cerca de 50/50 (una prueba de "
+            "chi-cuadrado) antes de confiar en los resultados."
         )
     loss = re.search(r"If even (\d+)%", text)
     loss_pct = loss.group(1) if loss else "5"
-    flagged = re.search(r"For your setup: (.+?)\. If even", text)
-    prefix = f" Para tu configuración: {flagged.group(1)}." if flagged else ""
     return (
         "El desajuste en la proporción de la muestra no está en la cuadrícula "
-        "porque afecta a todos los diseños por igual."
-        f"{prefix} Si aunque sea {loss_pct}% de tus usuarios tratados menos "
+        "porque afecta a todos los diseños por igual. "
+        f"Si aunque sea {loss_pct}% de tus usuarios tratados menos "
         "activos desaparecen sin aviso (por ejemplo, la nueva versión falla en "
         "teléfonos viejos), el grupo tratado se ve mejor de lo que es: la "
         "estimación está sesgada hacia arriba alrededor de un 160% y todos los "
@@ -451,9 +514,12 @@ def _experiment_lines(context: Mapping[str, Any], designs: Sequence[str],
         )
         days = _text(context.get("duration_days"))
         lines.append(f"- Duración: {days} días" if days else "- Duración: no indicada")
-        lines.append(f"- Personas en la prueba: {_text(context.get('n_users'))}")
-        groups = _text(context.get("n_groups"))
-        lines.append(f"- Grupos: {groups} {group_label}".rstrip())
+        lines.append(
+            f"- Personas en la prueba: {_count_es(context.get('n_users'))}"
+        )
+        groups = _count_es(context.get("n_groups"))
+        group_word = _group_word_es(group_label, plural=True)
+        lines.append(f"- Grupos: {groups} {group_word}".rstrip())
         lines.append(
             "- Qué se comparte: "
             + _interference_text(context.get("interference"), lang)
@@ -531,9 +597,9 @@ def _recommendation_lines_es(
     guardrails: Sequence[Mapping[str, Any]],
     best_block_days: int | None,
 ) -> list[str]:
-    group_label = _text(context.get("group_label"))
+    group_word = _group_word_es(_text(context.get("group_label")), plural=True)
     design = _text(rec.get("design"))
-    title = _design_title_es(design, group_label)
+    title = _design_title_es(design, _text(context.get("group_label")))
     small = _design_small_print_es(
         design, best_block_days if design == "switchback" else None
     )
@@ -610,9 +676,9 @@ def _recommendation_lines_es(
     if not do:
         do = ["ejecuta la prueba durante todos los días planeados y no te detengas antes"]
 
-    if group_label:
+    if group_word:
         check = (
-            f"revisa que la división de {group_label} esté cerca de 50/50 antes de "
+            f"revisa que la división de {group_word} esté cerca de 50/50 antes de "
             "leer los resultados"
         )
     else:
