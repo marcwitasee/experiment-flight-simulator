@@ -24,7 +24,7 @@ from experiment_flight_sim.labels import (
     design_small_print,
     design_title,
 )
-from experiment_flight_sim.redteam import RedTeamReport
+from experiment_flight_sim.redteam import RedTeamReport, suggest_fix_for_attack
 from experiment_flight_sim.redteam_score import BROKE, COULDN_T_SCORE, HELD, score_row
 
 # verdict -> colour key (same pastel family as the old matrix)
@@ -408,7 +408,7 @@ def _verdict_phrase(verdict: Mapping[str, Any]) -> str:
     return f"Couldn't score: {verdict['reason']}"
 
 
-def redteam_table_html(report: RedTeamReport) -> str:
+def redteam_table_html(report: RedTeamReport, group_label: str = "") -> str:
     """Attack table: plain story, verdict + reason for the recommended design, fix or note."""
     head = (
         '<tr><th style="text-align:left;padding:6px 8px;">What could go wrong</th>'
@@ -441,7 +441,9 @@ def redteam_table_html(report: RedTeamReport) -> str:
         verdict = score_row(row, baseline)
         icon = _verdict_icon(str(verdict["verdict"]))
         if verdict["verdict"] == BROKE:
-            note = "no fix suggested yet"
+            note = suggest_fix_for_attack(report, attack, group_label) or (
+                "No simulated design held — treat as a remaining risk"
+            )
         elif verdict["verdict"] == COULDN_T_SCORE:
             note = "check the attack's code"
         else:

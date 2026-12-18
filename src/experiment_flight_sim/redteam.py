@@ -42,6 +42,7 @@ import pandas as pd
 
 from experiment_flight_sim.failures import carryover, peeking, spillover, srm
 from experiment_flight_sim.intake import JSON_RESPONSE_FORMAT, SIMULATION_DEFAULTS, extract_json
+from experiment_flight_sim.labels import design_title
 from experiment_flight_sim.recommend import FAILURE_LABELS
 from experiment_flight_sim.redteam_score import (
     BROKE,
@@ -395,6 +396,48 @@ class RedTeamReport:
             ["_order", "_damage_key", "attack"], ascending=[True, False, True]
         )
         return frame.drop(columns=["_order", "_damage_key"]).reset_index(drop=True)
+
+
+def suggest_fix_for_attack(
+    report: RedTeamReport,
+    attack: AttackResult,
+    group_label: str = "",
+) -> str | None:
+    """Plain-language fix for a valid attack that broke the recommended design.
+
+    Uses the same attack's rows on the other designs simulated, each scored
+    against that design's own no-failure baseline (``report.baseline_for``):
+
+    - the first alternative design (in ``report.designs`` order) that HELD is
+      suggested: "Use Split whole regions — it held against this attack";
+    - when no alternative held (or only the recommended design was simulated),
+      says so honestly: "No simulated design held — treat as a remaining risk";
+    - returns None when the attack is not a valid break of the recommended
+      design (held, couldn't score, rejected, or not scored there).
+    """
+    if attack.status != "valid":
+        return None
+    recommended = report.recommended_design
+    row = next((r for r in attack.rows if r.get("design") == recommended), None)
+    if row is None:
+        return None
+    if score_row(row, report.baseline_for(recommended))["verdict"] != BROKE:
+        return None
+    rows_by_design = {r.get("design"): r for r in attack.rows}
+    candidates = [design for design in report.designs if design != recommended]
+    candidates += [
+        design
+        for design in rows_by_design
+        if design not in candidates and design != recommended
+    ]
+    for design in candidates:
+        alt_row = rows_by_design.get(design)
+        if alt_row is None:
+            continue
+        if score_row(alt_row, report.baseline_for(design))["verdict"] == HELD:
+            title = design_title(str(design), group_label)
+            return f"Use {title} — it held against this attack"
+    return "No simulated design held — treat as a remaining risk"
 
 
 # --------------------------------------------------------------------- propose

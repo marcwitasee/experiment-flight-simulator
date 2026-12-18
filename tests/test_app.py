@@ -765,7 +765,7 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     assert 'class="redteam-table"' in markdown_html
     assert "Courier backlog" in markdown_html
     assert "Broke: underestimates the lift by about 30% (bias)" in markdown_html
-    assert "no fix suggested yet" in markdown_html
+    assert "No simulated design held — treat as a remaining risk" in markdown_html
     # Rejected attack is greyed out with a plain reason.
     assert 'class="attack-rejected"' in markdown_html
     assert "“Regional outage”" in markdown_html
