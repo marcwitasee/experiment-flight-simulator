@@ -97,6 +97,27 @@ INTRO = (
 )
 
 
+def _reply_asks_question(text: str) -> bool:
+    """True if the model's reply still asks the user something."""
+    return "?" in text or "？" in text
+
+
+def _confirm_card_ready(intake: IntakeSession, chat: list[dict[str, str]]) -> bool:
+    """True when the setup can be confirmed.
+
+    Every required field is resolved (extracted or declined), there is no
+    unresolved conflict, and the model's last turn said it was ready and did
+    not ask a question. Without the last two checks the confirm card could
+    appear while the model still wants a turn to clarify something.
+    """
+    if not intake.complete() or intake.conflicts or not intake.ready:
+        return False
+    last = chat[-1] if chat else {}
+    if last.get("role") != "assistant":
+        return False
+    return not _reply_asks_question(str(last.get("content") or ""))
+
+
 @st.cache_data(show_spinner=False)
 def _run(spec: dict, designs: tuple[str, ...], failures: tuple[str, ...],
          n_runs: int, seed: int) -> pd.DataFrame:
@@ -182,8 +203,7 @@ def main() -> None:
 
     st.title("Experiment Flight Simulator")
     st.caption(
-        "Crash-test an A/B test design against simulated failure scenarios. "
-        "Designs without a plug-in yet (geo, CUPED) still show placeholder numbers."
+        "Crash-test an A/B test design against simulated failure scenarios."
     )
 
     st.session_state.setdefault("stage", "intake")
@@ -238,6 +258,11 @@ def main() -> None:
                 intake.update(result)
                 reply = result["reply"].strip()
                 if intake.complete():
+                    if not reply and not intake.ready:
+                        # Every required field is in and the model gave no
+                        # question: nothing is left to clarify, so the confirm
+                        # card can show below.
+                        intake.ready = True
                     reply = reply or "I have everything I need — confirm the setup below."
                 else:
                     reply = reply or fallback_question(intake.pending()[0])
@@ -257,7 +282,7 @@ def main() -> None:
             st.session_state["chat"].append({"role": "assistant", "content": reply})
             st.rerun()
 
-        if intake.complete() and not intake.conflicts:
+        if _confirm_card_ready(intake, st.session_state["chat"]):
             values = intake.values()
             defaulted = intake.defaults_used()
             with st.form("confirm_intake"):

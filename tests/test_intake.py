@@ -222,6 +222,12 @@ def test_session_pending_order_and_completion():
     assert session.complete()
     assert session.complete()
     assert session.pending() == []
+    assert session.ready is False  # no "ready" flag in the result yet
+
+    session.update({"fields": {}, "ready": True})
+    assert session.ready is True
+    session.update({"fields": {}, "ready": False})
+    assert session.ready is False  # per turn: the latest flag wins
 
 
 def test_declined_fields_resolve_the_interview_with_defaults():

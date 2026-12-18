@@ -509,6 +509,89 @@ def test_ready_with_missing_field_keeps_asking(monkeypatch):
     assert not any(b.label == "Run simulation" for b in at.button)
 
 
+def test_confirm_card_waits_when_model_is_not_ready(monkeypatch):
+    # Every required field is stored, but the model still wants a turn to
+    # clarify something: the confirm card must wait for the answer.
+    _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=[
+        {
+            "fields": FULL_FIELDS,
+            "declined": [],
+            "conflicts": [],
+            "reply": "One last check: will you look at results daily?",
+            "ready": False,
+        },
+        {
+            "fields": {},
+            "declined": [],
+            "conflicts": [],
+            "reply": "I have everything I need — confirm the setup below.",
+            "ready": True,
+        },
+    ]))
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    at.chat_input[0].set_value("Here are all the details.").run()
+
+    assert not at.exception
+    assert at.session_state["intake"].complete()
+    assert at.session_state["chat"][-1]["content"].startswith("One last check")
+    assert not any(b.label == "Run simulation" for b in at.button)
+
+    at.chat_input[0].set_value("No, only at the end.").run()
+    assert not at.exception
+    assert any(b.label == "Run simulation" for b in at.button)
+
+
+def test_confirm_card_waits_when_ready_reply_still_asks_a_question(monkeypatch):
+    # The model set ready but its reply still asks something: the card waits.
+    _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=[
+        {
+            "fields": FULL_FIELDS,
+            "declined": [],
+            "conflicts": [],
+            "reply": "Almost there — should the metric be orders or purchases?",
+            "ready": True,
+        },
+        {
+            "fields": {},
+            "declined": [],
+            "conflicts": [],
+            "reply": "I have everything I need — confirm the setup below.",
+            "ready": True,
+        },
+    ]))
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    at.chat_input[0].set_value("Here are all the details.").run()
+
+    assert not at.exception
+    assert at.session_state["intake"].complete()
+    assert not any(b.label == "Run simulation" for b in at.button)
+
+    at.chat_input[0].set_value("Orders.").run()
+    assert not at.exception
+    assert any(b.label == "Run simulation" for b in at.button)
+
+
+def test_confirm_card_shows_when_model_is_silent_and_fields_complete(monkeypatch):
+    # No question and no reply to wait on: the card must not dead-end.
+    _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=[{
+        "fields": FULL_FIELDS,
+        "declined": [],
+        "conflicts": [],
+        "reply": "",
+        "ready": False,
+    }]))
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    at.chat_input[0].set_value("Here are all the details.").run()
+
+    assert not at.exception
+    assert at.session_state["intake"].complete()
+    assert at.session_state["chat"][-1]["content"].startswith("I have everything I need")
+    assert any(b.label == "Run simulation" for b in at.button)
+
+
 def test_edit_setup_returns_to_intake_with_chat_intact(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()

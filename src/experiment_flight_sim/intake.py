@@ -792,6 +792,11 @@ class IntakeSession:
     conflicts: list[dict[str, str]] = field(default_factory=list)
     # Agent-only likelihood ratings {risk: {"level", "why"}}; see RISK_KEYS.
     risk_ratings: dict[str, dict[str, str]] = field(default_factory=dict)
+    # The last model turn's "ready" flag: True only when the model says every
+    # required field is collected or declined. The app waits for it (and for a
+    # reply with no question) before showing the confirm card, so the card does
+    # not jump ahead of a turn the model still wants to clarify something on.
+    ready: bool = False
 
     def update(self, result: Mapping[str, Any]) -> None:
         """Merge one parsed intake turn (see parse_intake_response) into the session."""
@@ -822,6 +827,8 @@ class IntakeSession:
         # Risk ratings refine turn by turn: re-validate (update() may be called
         # with a raw payload) and keep earlier ratings for risks not re-sent.
         self.risk_ratings.update(parse_risk_ratings(result.get("risk_ratings")))
+        # Readiness is per turn, not cumulative: the latest turn's flag wins.
+        self.ready = bool(result.get("ready"))
 
     def _check_count_consistency(self, new_fields: Mapping[str, Any]) -> None:
         """Reject contradictory n_users / n_groups / group_size (>20% apart).
