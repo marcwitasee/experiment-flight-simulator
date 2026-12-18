@@ -708,13 +708,17 @@ def main() -> None:
                     str(redteam_report.recommended_design or ""), group_label
                 )
                 st.markdown(f"**{plain_summary(redteam_report, rec_label)}**")
+                baseline = redteam_report.baseline_for(redteam_report.recommended_design)
                 overview = pd.DataFrame(
                     [
                         {
                             "Attack": attack.idea.title,
                             "What it tries": attack.idea.mechanism,
                             "Result": plain_attack_status(
-                                attack, redteam_report.recommended_design, rec_label
+                                attack,
+                                redteam_report.recommended_design,
+                                rec_label,
+                                baseline=baseline,
                             ),
                         }
                         for attack in redteam_report.attacks
@@ -740,10 +744,14 @@ def main() -> None:
                 with st.expander("Technical details", expanded=False):
                     ranked = redteam_report.ranked()
                     if not ranked.empty:
-                        st.markdown("**Ranked attacks (damage to the recommended design)**")
+                        st.markdown("**Ranked attacks (result on the recommended design)**")
                         st.caption(
-                            "Damage is a placeholder score: the worst excess over the pass "
-                            "band (|bias| ≥ 5%, false-positive rate > 7%, coverage < 93%)."
+                            "Each attack is scored against the same design with no failure, "
+                            "using the noise-aware pass limits from the sweeps. Verdicts: "
+                            "broke (outside a limit by more than the baseline already was), "
+                            "held, or couldn't score (the attack misbehaved or the design "
+                            "can't run this setup). Damage is the largest excess over the "
+                            "limits as a multiple of the limit; it only orders the table."
                         )
                         ranked_table = ranked[
                             [
@@ -753,7 +761,8 @@ def main() -> None:
                                 "bias_pct",
                                 "false_positive_rate",
                                 "ci_coverage",
-                                "passes",
+                                "verdict",
+                                "reason",
                                 "damage",
                             ]
                         ].copy()
@@ -765,7 +774,8 @@ def main() -> None:
                             "Bias %",
                             "False-positive rate",
                             "Coverage",
-                            "Survives",
+                            "Verdict",
+                            "Reason",
                             "Damage",
                         ]
                         st.dataframe(ranked_table, width="stretch", hide_index=True)

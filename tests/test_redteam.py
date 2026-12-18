@@ -4,7 +4,6 @@ import json
 from types import SimpleNamespace
 
 import pandas as pd
-import pytest
 
 from experiment_flight_sim import RoutingLog
 from experiment_flight_sim.nexus import NexusClient
@@ -19,7 +18,6 @@ from experiment_flight_sim.redteam import (
     parse_attacks,
     run_red_team,
 )
-from experiment_flight_sim.redteam_score import damage_score, passes
 
 SPEC = {
     "n_users": 1_000,
@@ -406,6 +404,7 @@ def test_happy_path_validates_scores_and_ranks():
     assert set(ranked["attack"]) == {"courier_backlog", "warehouse_stockout"}
     assert list(ranked["damage"]) == sorted(ranked["damage"], reverse=True)
     assert ranked["breaks_recommended"].all()
+    assert set(ranked["verdict"]) == {"broke"}
     assert (ranked["damage"] > 0).all()
     # Propose + one write per attack; every call went through the routing log.
     steps = [call["step"] for call in nexus.calls]
@@ -660,7 +659,7 @@ def test_plain_status_for_broken_held_up_and_failed_attacks():
     )
     assert (
         plain_attack_status(low, "switchback", "Alternate cities over time")
-        == "Broke the design: alternate cities over time reads ~30% low"
+        == "Broke the design: underestimates the lift by about 30% (bias)"
     )
     high = AttackResult(
         idea,
@@ -668,8 +667,8 @@ def test_plain_status_for_broken_held_up_and_failed_attacks():
         rows=[{"design": "switchback", "bias_pct": 22.0, "false_positive_rate": 0.05,
                "ci_coverage": 0.95, "power": 0.4, "note": ""}],
     )
-    assert plain_attack_status(high, "switchback").startswith(
-        "Broke the design: switchback reads ~22% high"
+    assert plain_attack_status(high, "switchback") == (
+        "Broke the design: overestimates the lift by about 22% (bias)"
     )
     held = AttackResult(
         idea,
@@ -683,9 +682,11 @@ def test_plain_status_for_broken_held_up_and_failed_attacks():
         "valid",
         rows=[{"design": "switchback", "bias_pct": float("nan"),
                "false_positive_rate": float("nan"), "ci_coverage": float("nan"),
-               "power": float("nan"), "note": "boom"}],
+               "power": float("nan"), "note": "MemoryError: out of memory"}],
     )
-    assert "no result" in plain_attack_status(nan_attack, "switchback")
+    assert plain_attack_status(nan_attack, "switchback") == (
+        "Couldn't be scored — couldn't run (MemoryError, e.g. ran out of memory)"
+    )
     leaky = AttackResult(
         idea,
         "valid",
@@ -693,7 +694,10 @@ def test_plain_status_for_broken_held_up_and_failed_attacks():
                "ci_coverage": 0.95, "power": 0.4, "note": ""}],
     )
     status = plain_attack_status(leaky, "switchback")
-    assert status.startswith("Broke the design:") and "calls a win too often" in status
+    assert status == (
+        "Broke the design: shows wins that aren't real: calls a win ~14% of the "
+        "time when there's no effect (false positives)"
+    )
     assert plain_failure_status("moves_results: no change") == "Attack didn't change anything"
     rejected = AttackResult(idea, "rejected", error="no ```python code block found")
     assert plain_attack_status(rejected, "switchback") == (
@@ -705,20 +709,4 @@ def test_plain_status_for_broken_held_up_and_failed_attacks():
     report.recommended_design = "switchback"
     report.attacks = [low, held, rejected]
     assert plain_summary(report) == "1 of 3 attacks broke the recommended design (switchback)."
-
-
-# ------------------------------------------------------------------- scoring
-def test_placeholder_score_matches_pass_band():
-    clean = {"bias_pct": 1.0, "false_positive_rate": 0.05, "ci_coverage": 0.95}
-    biased = {"bias_pct": 30.0, "false_positive_rate": 0.05, "ci_coverage": 0.95}
-    leaky = {"bias_pct": 0.0, "false_positive_rate": 0.12, "ci_coverage": 0.95}
-    nan_row = {
-        "bias_pct": float("nan"),
-        "false_positive_rate": float("nan"),
-        "ci_coverage": float("nan"),
-    }
-
-    assert passes(clean) and damage_score(clean) == 0.0
-    assert not passes(biased) and damage_score(biased) == pytest.approx(5.0)
-    assert not passes(leaky) and damage_score(leaky) > 0
-    assert passes(nan_row) and damage_score(nan_row) == 0.0
+    # Scoring itself is covered in tests/test_redteam_score.py.

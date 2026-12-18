@@ -140,6 +140,8 @@ def test_run_isolated_accepts_valid_attack_and_scores_designs():
     assert by_design["user_level"]["bias_pct"] < -10
     assert by_design["switchback"]["bias_pct"] < -10
     assert by_design["user_level"]["n_runs"] == 8
+    # Needed by the noise-aware pass limits in redteam_score.
+    assert by_design["user_level"]["sd_estimate"] > 0
 
 
 def test_run_isolated_rejects_module_that_changes_data_at_zero():

@@ -1,6 +1,7 @@
 """UI tests for app.py using Streamlit's AppTest (offline, fake Nexus)."""
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -134,7 +135,23 @@ def _fake_redteam_report():
             "false_positive_rate": 0.05,
             "power": 0.4,
             "ci_coverage": 0.7,
+            "sd_estimate": 0.0,
             "runtime_s": 1.0,
+            "note": "",
+        }
+        for design in ("user_level", "switchback")
+    ]
+    baseline_rows = [
+        {
+            "design": design,
+            "failure": "none",
+            "n_runs": 100,
+            "true_effect": 0.03,
+            "bias_pct": 0.0,
+            "false_positive_rate": 0.05,
+            "power": 0.8,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.0,
             "note": "",
         }
         for design in ("user_level", "switchback")
@@ -143,6 +160,7 @@ def _fake_redteam_report():
         status="ok",
         recommended_design="switchback",
         designs=["user_level", "switchback"],
+        baseline_rows=baseline_rows,
         ideas=[valid_idea, rejected_idea],
         attacks=[
             AttackResult(valid_idea, "valid", attempts=1, checks={"runs": True}, rows=rows),
@@ -596,18 +614,21 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     assert len(overview) == 1
     assert list(overview[0]["Attack"]) == ["Courier backlog", "Regional outage"]
     assert overview[0]["Result"].iloc[0].startswith("Broke the design:")
-    assert "reads ~30% low" in overview[0]["Result"].iloc[0]
+    assert "underestimates the lift by about 30% (bias)" in overview[0]["Result"].iloc[0]
     assert overview[0]["Result"].iloc[1] == "Attack didn't change anything"
     main_text = " ".join(overview[0]["Result"]).lower()
+    # Plain words first; the formal term appears only in parentheses.
+    plain_text = re.sub(r"\([^)]*\)", "", main_text)
     for jargon in ("bias", "fpr", "coverage", "gate"):
-        assert jargon not in main_text
+        assert jargon not in plain_text
     # Technical details (ranked table, raw metrics, rejected errors, timing) are
     # tucked into a collapsed expander.
     details = [e for e in at.expander if e.label == "Technical details"][0]
     assert details.proto.expanded is False
     ranked = [df.value for df in details.dataframe if "Damage" in df.value.columns]
     assert len(ranked) == 1
-    assert ranked[0]["Survives"].iloc[0] == False  # noqa: E712 - pandas bool column
+    assert ranked[0]["Verdict"].iloc[0] == "broke"
+    assert "underestimates the lift by about 30% (bias)" in ranked[0]["Reason"].iloc[0]
     rejected = [df.value for df in details.dataframe if "Attempts" in df.value.columns]
     assert len(rejected) == 1
     assert "moves_results" in rejected[0]["Reason"].iloc[0]
@@ -617,7 +638,7 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     assert timing[0]["Calls"].sum() == 3
     captions = [c.value for c in details.caption]
     assert any("Observational only" in c for c in captions)
-    assert any("placeholder score" in c for c in captions)
+    assert any("noise-aware pass limits" in c for c in captions)
     # The red team log is merged into the routing log panel.
     agent_steps = [e for e in at.expander if e.label == "Agent steps"][0]
     log_table = agent_steps.dataframe[0].value

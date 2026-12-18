@@ -459,6 +459,7 @@ def _run_module_work(
                 "false_positive_rate": round(float(metrics["false_positive_rate"]), 4),
                 "power": round(float(metrics["power"]), 4),
                 "ci_coverage": round(float(metrics["ci_coverage"]), 4),
+                "sd_estimate": round(float(metrics["sd_estimate"]), 6),
                 "note": "",
             }
         except Exception as exc:  # attack can fail on a design/spec; report, don't crash
@@ -471,6 +472,7 @@ def _run_module_work(
                 "false_positive_rate": float("nan"),
                 "power": float("nan"),
                 "ci_coverage": float("nan"),
+                "sd_estimate": float("nan"),
                 "note": f"{type(exc).__name__}: {exc}",
             }
         row["runtime_s"] = round(time.perf_counter() - start, 2)
