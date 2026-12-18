@@ -59,6 +59,11 @@ in the deployed app), then starts.
   already sets BLAS threads to 1 in workers. No change needed (S1 local:
   grid 21.5 s, sweeps 91.5 s, block sweep 6.5 s).
 - Live red team harness kept in `scripts/live_redteam_harness.py`.
+- **Stats lead note (2026-12-18):** `recommend.py`'s jargon check now ignores
+  text inside parentheses (still rejects jargon outside), so the Recommend
+  prompt and benchmark rule R13 allow a formal term after the plain words
+  (e.g. "underestimates the lift (bias)"). Tests added in
+  `tests/test_recommend.py`.
 
 **In progress**
 - Nothing mid-flight. Both agent sessions idle, worktrees cleaned up.
