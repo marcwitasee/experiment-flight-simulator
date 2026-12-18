@@ -466,10 +466,14 @@ def test_ours_arm_runs_scripted_intake_and_recommend():
     assert scored["right_design"] is True
     assert scored["main_risk_flagged"] is True
     assert scored["wrong_decision"] is False
-    assert result["usage"]["steps"] >= 3  # Parse x2 + Plan + Recommend
+    assert result["usage"]["steps"] >= 4  # Parse x2 + Plan + Recommend + Review
+    assert result["review"]["verdict"] == "pass"
+    assert result["review"]["source"] == "passed"
+    assert result["review"]["card_changed"] is False
+    assert "Review" in [step for step, _ in fake.inner.calls]
 
 
-def test_ours_arm_with_no_runnable_design_is_recorded():
+def test_ours_arm_keeps_cuped_plan():
     fake = bb.RecordingNexus(
         bb.FakeNexus(
             turns=[
@@ -485,7 +489,30 @@ def test_ours_arm_with_no_runnable_design_is_recorded():
         )
     )
     result = bb.run_ours_arm(BY_ID["S2"], fake, n_runs=5, seed=42)
-    # cuped is not simulated yet, so the plan falls back to the deterministic rules.
+    # CUPED is a real design on the integration build: the plan keeps it.
+    assert result["plan"]["designs"] == ["cuped"]
+    assert result["design"] == "cuped"
+
+
+def test_ours_arm_with_no_runnable_design_is_recorded():
+    fake = bb.RecordingNexus(
+        bb.FakeNexus(
+            turns=[
+                {
+                    "fields": bb.offline_fields_for(BY_ID["S2"]),
+                    "declined": [],
+                    "conflicts": [],
+                    "reply": "I have everything I need — confirm the setup below.",
+                    "ready": True,
+                }
+            ],
+            # S2 has 1 group and user targeting, so switchback is removed and the
+            # plan falls back to the deterministic rules.
+            plan={"designs": ["switchback"], "failures": ["none"], "notes": []},
+        )
+    )
+    result = bb.run_ours_arm(BY_ID["S2"], fake, n_runs=5, seed=42)
+    assert result["plan"]["source"] == "fallback"
     assert result["plan"]["designs"] == ["user_level"]
     assert result["design"] == "user_level"
 
@@ -667,3 +694,174 @@ def test_catch_sentence_for_powered_result():
         "sweeps": [],
     }
     assert "90 times out of 100" in bb.catch_sentence_for(raw)
+
+
+def _ours_turns():
+    return [
+        {
+            "fields": {
+                "business_type": "food delivery marketplace",
+                "change": "lower the delivery fee",
+                "metric": "orders per customer",
+                "metric_unit": "orders per customer per week",
+                "metric_type": "count",
+                "baseline": 0.8,
+                "baseline_period": "week",
+                "minimum_effect_pct": 3,
+                "interference": ["shared_supply"],
+                "target_level": "user",
+                "n_users": 50_000,
+                "n_groups": 20,
+                "group_label": "city",
+                "duration_days": 28,
+            },
+            "declined": [],
+            "conflicts": [],
+            "reply": "I have everything I need — confirm the setup below.",
+            "ready": True,
+        }
+    ]
+
+
+def test_review_revises_card_and_revised_card_is_scored():
+    plan = {
+        "designs": ["user_level", "switchback"],
+        "failures": ["none", "spillover"],
+        "rationale": {"designs": "Shared drivers make spillover likely."},
+        "notes": [],
+    }
+    recommendation = {
+        "recommended_design": "user_level",
+        "title": "Split customers 50/50 for 28 days",
+        "why": "A plain 50/50 split is easy to run.",
+        "do": ["run the test for 28 days"],
+        "check": "the split is even",
+        "remaining_risks": [],
+    }
+    review = {
+        "verdict": "revise",
+        "issues": ["shared drivers mean a user split leaks"],
+        "revised": {
+            "recommended_design": "switchback",
+            "title": "Take turns by city, switching every 7 days",
+            "why": "Customers share drivers (spillover), so splitting people 50/50 would "
+            "underestimate the lift; alternating whole cities keeps it close.",
+            "do": ["fix the end date in advance and don't stop early"],
+            "check": "the split of cities is close to 50/50",
+            "remaining_risks": [],
+        },
+    }
+    fake = bb.RecordingNexus(
+        bb.FakeNexus(turns=_ours_turns(), plan=plan, recommendation=recommendation, review=review)
+    )
+    result = bb.run_ours_arm(BY_ID["S1"], fake, n_runs=5, seed=42)
+    assert result["design"] == "switchback"
+    assert result["title"] == "Take turns by city, switching every 7 days"
+    assert result["review"]["verdict"] == "revise"
+    assert result["review"]["source"] == "revised"
+    assert result["review"]["design_before"] == "user_level"
+    assert result["review"]["design_after"] == "switchback"
+    assert result["review"]["card_changed"] is True
+    assert result["review"]["issues"] == ["shared drivers mean a user split leaks"]
+    scored = bb.score_scenario(BY_ID["S1"], result)
+    assert scored["right_design"] is True
+    assert scored["main_risk_flagged"] is True
+    assert scored["wrong_decision"] is False
+    # The catch-rate sentence and power follow the adopted (revised) design.
+    assert result["power_at_none"] is not None
+
+
+def test_review_kept_when_revised_card_missing():
+    recommendation = {
+        "recommended_design": "user_level",
+        "title": "Split customers 50/50",
+        "why": "Plain split.",
+        "do": ["run the test"],
+        "check": "the split is even",
+        "remaining_risks": [],
+    }
+    review = {"verdict": "revise", "issues": ["something"], "revised": None}
+    fake = bb.RecordingNexus(
+        bb.FakeNexus(
+            turns=_ours_turns(),
+            plan={"designs": ["user_level"], "failures": ["none"], "notes": []},
+            recommendation=recommendation,
+            review=review,
+        )
+    )
+    result = bb.run_ours_arm(BY_ID["S1"], fake, n_runs=5, seed=42)
+    assert result["design"] == "user_level"
+    assert result["review"]["verdict"] == "revise"
+    assert result["review"]["source"] == "kept"
+    assert result["review"]["reason"]
+    assert result["review"]["card_changed"] is False
+
+
+def test_report_includes_review_and_compare_to_section():
+    scenario = BY_ID["S1"]
+    prev = {
+        "meta": {"label": "first", "branch": "b1", "commit": "abc", "generated_at": "t0"},
+        "scenarios": {
+            "S1": {
+                "a": bb.run_power_arm(scenario),
+                "c": {
+                    "design": "user_level",
+                    "title": "Split customers 50/50",
+                    "why": "Plain split.",
+                    "do": ["run the test"],
+                    "check": "the split is even",
+                    "remaining_risks": [],
+                    "risk_text": "Plain split.",
+                    "review": None,
+                    "usage": {},
+                },
+            }
+        },
+    }
+    cur = {
+        "meta": {
+            "label": "integration",
+            "branch": "b2",
+            "commit": "def",
+            "generated_at": "t1",
+            "n_runs": 200,
+            "seed": 42,
+            "offline": False,
+        },
+        "scenarios": {
+            "S1": {
+                "a": bb.run_power_arm(scenario),
+                "c": {
+                    "design": "switchback",
+                    "title": "Take turns by city",
+                    "why": "Customers share drivers (spillover), so split users 50/50 leaks.",
+                    "do": ["switch weekly"],
+                    "check": "the split of cities is even",
+                    "remaining_risks": [],
+                    "risk_text": "Customers share drivers (spillover).",
+                    "review": {
+                        "verdict": "revise",
+                        "source": "revised",
+                        "issues": ["missed spillover"],
+                        "design_before": "user_level",
+                        "design_after": "switchback",
+                        "title_before": "Split customers 50/50",
+                        "title_after": "Take turns by city",
+                        "card_changed": True,
+                    },
+                    "usage": {"models": ["test-model"]},
+                },
+            }
+        },
+    }
+    report = bb.build_report(
+        cur, [scenario], Path("cur.json"), compare_to=prev, compare_to_path=Path("prev.json")
+    )
+    assert "(integration)" in report
+    assert "branch=b2" in report
+    assert "test-model" in report
+    assert "## What changed vs the previous run" in report
+    assert "S1 (arm c): design user_level → switchback" in report
+    assert "Review outcomes (arm c):** revised=1" in report
+    assert "cards changed by the reviewer: S1 (user_level -> switchback)" in report
+    assert "review: verdict=revise, source=revised, design user_level -> switchback" in report
