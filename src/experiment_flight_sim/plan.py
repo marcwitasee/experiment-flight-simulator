@@ -22,7 +22,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from experiment_flight_sim.intake import JSON_RESPONSE_FORMAT, extract_json, plan_designs
+from experiment_flight_sim.intake import (
+    JSON_RESPONSE_FORMAT,
+    SWITCHBACK_MAX_GROUPS,
+    extract_json,
+    plan_designs,
+)
 from experiment_flight_sim.simulation import (
     DESIGNS,
     GRID_FAILURES,
@@ -47,9 +52,11 @@ The library is FIXED. Use only these names; never invent designs or failures.
 Designs:
 - "user_level": individual users are split 50/50. Only feasible when the change
   can be assigned per user (target_level == "user").
-- "switchback": whole groups alternate treatment over time. Needs n_groups >= 2.
-  Its block length is tested separately (1, 2, 3 and 7-day blocks), not chosen
-  by you.
+- "switchback": whole groups alternate treatment over time. Needs n_groups >= 2
+  and at most 50 groups (it is for a handful of whole regions).
+  Do not pick it when teammates share an account or friends are tied to each
+  other (shared_account, social_ties). Its block length is tested separately
+  (1, 2, 3 and 7-day blocks), not chosen by you.
 - "geo": whole groups are assigned to treatment or control once. Only usable
   when listed as available.
 - "cuped": user-level with a pre-period covariate adjustment. Only usable when
@@ -203,6 +210,10 @@ def parse_plan(payload: Any, values: Mapping[str, Any]) -> Plan:
     days = int(values.get("duration_days") or 28)
     n_groups = int(values.get("n_groups") or 1)
     target = values.get("target_level") or "user"
+    raw_interference = values.get("interference")
+    if isinstance(raw_interference, str):
+        raw_interference = [raw_interference]
+    shared = {str(v) for v in (raw_interference or [])}
 
     notes = _clean_notes(payload.get("notes"))
     rationale = _clean_rationale(payload.get("rationale"))
@@ -222,11 +233,24 @@ def parse_plan(payload: Any, values: Mapping[str, Any]) -> Plan:
                 "Removed user_level: the change can't be assigned per user in this setup."
             )
             continue
-        if design == "switchback" and (n_groups < 2 or days < 2):
-            notes.append(
-                "Removed switchback: it needs at least 2 groups and at least 2 days."
-            )
-            continue
+        if design == "switchback":
+            if n_groups < 2 or days < 2:
+                notes.append(
+                    "Removed switchback: it needs at least 2 groups and at least 2 days."
+                )
+                continue
+            if "shared_account" in shared or "social_ties" in shared:
+                notes.append(
+                    "Removed switchback: teammates on one account or friends tied to "
+                    "each other cannot take turns by group."
+                )
+                continue
+            if n_groups > SWITCHBACK_MAX_GROUPS:
+                notes.append(
+                    "Removed switchback: it is for a handful of whole groups "
+                    f"(more than {SWITCHBACK_MAX_GROUPS} groups is too many)."
+                )
+                continue
         feasible.append(design)
     if not feasible:
         return _fallback(values, "no feasible designs in model plan")

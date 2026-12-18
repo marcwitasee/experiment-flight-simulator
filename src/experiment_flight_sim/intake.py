@@ -1013,6 +1013,14 @@ GLOBAL_NOTE = (
 NEED_GROUPS_NOTE = (
     "Group-level designs need at least 2 groups; only user-level is runnable."
 )
+# Switchback alternates a handful of whole groups over time. Beyond this many
+# groups the design is not sensible and the simulation's per-group fixed
+# effects matrix gets very slow (e.g. 1,200 groups never finishes).
+SWITCHBACK_MAX_GROUPS = 50
+TOO_MANY_GROUPS_NOTE = (
+    f"Switchback is for a handful of whole groups; more than {SWITCHBACK_MAX_GROUPS} "
+    "groups is too many, so it is not offered."
+)
 
 
 @dataclass(frozen=True)
@@ -1062,7 +1070,8 @@ def plan_designs(values: Mapping[str, Any]) -> Plan:
     days = int(values.get("duration_days") or 28)
     group_label = str(values.get("group_label") or "").strip()
     has_groups = n_groups >= 2
-    can_switchback = has_groups and days >= 2
+    too_many_groups = n_groups > SWITCHBACK_MAX_GROUPS
+    can_switchback = has_groups and days >= 2 and not too_many_groups
 
     # Local import: simulation imports intake, so a module-level import cycles.
     from experiment_flight_sim.simulation import is_simulated
@@ -1085,6 +1094,8 @@ def plan_designs(values: Mapping[str, Any]) -> Plan:
         designs: list[str] = []
         if can_switchback:
             designs.append("switchback")
+        elif too_many_groups:
+            notes.append(TOO_MANY_GROUPS_NOTE)
         add_geo(designs, has_groups)
         if not designs:
             notes.append(GLOBAL_NOTE)
@@ -1105,6 +1116,8 @@ def plan_designs(values: Mapping[str, Any]) -> Plan:
                     designs.append("switchback")
                 elif not has_groups:
                     notes.append(NEED_GROUPS_NOTE)
+                elif too_many_groups:
+                    notes.append(TOO_MANY_GROUPS_NOTE)
             if "social_ties" in shared:
                 # Only a real, named grouping (cities, schools) justifies geo.
                 label = group_label.lower()
@@ -1120,6 +1133,8 @@ def plan_designs(values: Mapping[str, Any]) -> Plan:
     allow_switchback = "shared_account" not in shared and "social_ties" not in shared
     if allow_switchback and can_switchback:
         designs.append("switchback")
+    elif allow_switchback and too_many_groups:
+        notes.append(TOO_MANY_GROUPS_NOTE)
     add_geo(designs, has_groups)
     if not designs:
         if not has_groups:

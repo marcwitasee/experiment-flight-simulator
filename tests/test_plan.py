@@ -219,3 +219,34 @@ def test_plan_accepts_srm_as_a_failure_mode():
     prompt = " ".join(build_messages(FACTS)[0]["content"].split())
     assert "sample ratio mismatch" in prompt
     assert "app versions, eligibility rules, bugs" in prompt
+
+
+def test_switchback_dropped_for_shared_accounts_and_social_ties():
+    payload = {**MODEL_PLAN, "designs": ["user_level", "switchback", "geo"]}
+    # B2B SaaS bug: teammates share an account, so taking turns by company is
+    # not a real design and the model's choice must be removed.
+    account = parse_plan(
+        payload,
+        {**FACTS, "interference": ["shared_account"], "n_groups": 20, "group_label": "company"},
+    )
+    assert account.designs == ["user_level", "geo"]
+    assert any("Removed switchback" in note for note in account.notes)
+    ties = parse_plan(
+        payload, {**FACTS, "interference": ["social_ties"], "n_groups": 20}
+    )
+    assert ties.designs == ["user_level", "geo"]
+    assert any("Removed switchback" in note for note in ties.notes)
+
+
+def test_switchback_dropped_above_group_cap():
+    payload = {**MODEL_PLAN, "designs": ["user_level", "switchback", "geo"]}
+    capped = parse_plan(payload, {**FACTS, "n_groups": 60})
+    assert capped.designs == ["user_level", "geo"]
+    assert any("Removed switchback" in note for note in capped.notes)
+    # 20 groups with shared supply is the sensible switchback case: kept.
+    kept = parse_plan(payload, {**FACTS, "n_groups": 20, "interference": ["shared_supply"]})
+    assert kept.designs == ["user_level", "switchback", "geo"]
+    assert not any("Removed switchback" in note for note in kept.notes)
+    # The cap itself is allowed; one more group is not.
+    assert "switchback" in parse_plan(payload, {**FACTS, "n_groups": 50}).designs
+    assert "switchback" not in parse_plan(payload, {**FACTS, "n_groups": 51}).designs

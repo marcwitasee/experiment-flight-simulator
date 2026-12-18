@@ -875,3 +875,17 @@ def test_intake_prompt_counts_people_not_events():
     assert "Never compute or derive a count yourself" in prompt
     assert "do not multiply rates by days, stores or users" in prompt
     assert "ask how many unique customers that is, or record n_users in declined" in prompt
+
+
+def test_plan_designs_caps_switchback_groups():
+    from experiment_flight_sim.intake import SWITCHBACK_MAX_GROUPS, TOO_MANY_GROUPS_NOTE
+
+    kept = _plan(interference=["shared_supply"], n_groups=SWITCHBACK_MAX_GROUPS)
+    assert "switchback" in kept.designs
+    capped = _plan(interference=["shared_supply"], n_groups=SWITCHBACK_MAX_GROUPS + 1)
+    assert "switchback" not in capped.designs
+    assert capped.designs == ["user_level", "geo"]
+    assert TOO_MANY_GROUPS_NOTE in capped.notes
+    everyone = _plan(interference=["shared_supply"], target_level="everyone", n_groups=1_200)
+    assert everyone.designs == ["geo"]
+    assert TOO_MANY_GROUPS_NOTE in everyone.notes

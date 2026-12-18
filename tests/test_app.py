@@ -746,3 +746,20 @@ def test_peeking_sweep_heading_uses_plain_words(monkeypatch):
         in math_markdown
     )
     assert "peek_daily" not in math_markdown
+
+
+def test_llm_switchback_dropped_above_group_cap_skips_block_sweep(monkeypatch):
+    fake = _FakeNexus(parse_turns=[{**FULL_TURN, "fields": {**FULL_FIELDS, "n_groups": 60}}])
+    fake.plan_text = json.dumps(PLAN)  # model still asks for switchback
+    _use_fake_nexus(monkeypatch, fake)
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+
+    assert not at.exception
+    plan_result = at.session_state["plan"]
+    assert plan_result.designs == ["user_level"]  # PLAN asked for user_level + switchback
+    assert any("Removed switchback" in note for note in plan_result.notes)
+    math = [e for e in at.expander if e.label.startswith("Show the math")]
+    assert math
+    assert not any("Switchback block length" in m.value for m in math[0].markdown)
