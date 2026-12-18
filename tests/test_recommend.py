@@ -9,11 +9,16 @@ import pytest
 from experiment_flight_sim import RoutingLog
 from experiment_flight_sim.nexus import NexusClient
 from experiment_flight_sim.recommend import (
+    REVIEW_SYSTEM_PROMPT,
     Recommendation,
+    ReviewResult,
     build_messages,
+    build_review_messages,
     fallback_recommendation,
     parse_recommendation,
+    parse_review,
     recommend,
+    review_recommendation,
 )
 
 SPEC = {"days": 28, "true_effect": 0.03, "n_users": 50_000}
@@ -309,6 +314,194 @@ def test_recommend_prompt_explains_sweep_labels():
     assert "2 looks" in prompt
     assert "never \"2 peeks per day\"" in prompt
     assert "block_days is the length of one block in days" in prompt
+
+
+# ------------------------------------------------- second-opinion reviewer
+DESIGNS = ["user_level", "switchback"]
+FAILURES = ["none", "spillover"]
+
+
+def _card(**overrides) -> Recommendation:
+    return Recommendation(
+        design="switchback",
+        title=VALID["title"],
+        why=VALID["why"],
+        do=list(VALID["do"]),
+        check=VALID["check"],
+        remaining_risks=["carryover"],
+        source="model",
+        **overrides,
+    )
+
+
+def test_review_messages_reuse_recommend_payload_plus_the_card():
+    messages = build_review_messages(
+        _card(), SPEC, DESIGNS, FAILURES, _results(),
+        preferred_design="user_level",
+        context={"business_type": "e-commerce"},
+        sweep_summary=[{"design": "user_level", "breaks_at": 0.1}],
+    )
+
+    assert messages[0]["content"] == REVIEW_SYSTEM_PROMPT
+    payload = json.loads(messages[1]["content"])
+    # Same payload as Recommend, not a second copy of everything.
+    assert payload["designs_evaluated"] == DESIGNS
+    assert len(payload["results"]) == 4
+    assert payload["preferred_design"] == "user_level"
+    assert payload["experiment_context"]["business_type"] == "e-commerce"
+    assert payload["sweep_summary"][0]["breaks_at"] == 0.1
+    card = payload["recommendation_card"]
+    assert card["recommended_design"] == "switchback"
+    assert card["title"] == VALID["title"]
+    assert card["do"] == VALID["do"]
+    assert card["remaining_risks"] == ["carryover"]
+
+
+def test_review_prompt_covers_r0_to_r13_and_plain_language():
+    prompt = " ".join(REVIEW_SYSTEM_PROMPT.split())
+    for number in range(13):
+        assert f"R{number}." in prompt
+    assert "R13." in prompt
+    assert '"verdict"' in prompt and '"issues"' in prompt and '"revised"' in prompt
+    assert "pass" in prompt and "revise" in prompt
+    assert 'Do NOT use' not in prompt  # reviewer prompt uses its own wording
+    assert 'never use the words "bias"' in prompt.lower()
+    assert "recommendation_card" in prompt
+
+
+def test_review_pass_keeps_the_original_card_and_logs_step():
+    content = json.dumps({"verdict": "pass", "issues": [], "revised": None})
+    log = RoutingLog()
+    original = _card()
+    result = review_recommendation(
+        original, SPEC, DESIGNS, FAILURES, _results(),
+        nexus=_fake_nexus(content), log=log,
+    )
+
+    assert isinstance(result, ReviewResult)
+    assert result.verdict == "pass"
+    assert result.source == "passed"
+    assert result.issues == []
+    assert result.recommendation == original
+    assert len(log) == 1
+    assert log.records[0].step == "Review"
+    assert log.records[0].model == "strong-model"
+
+
+def test_review_revise_with_valid_card_adopts_it():
+    revised = {
+        **VALID,
+        "title": "Take turns by city, switching every 5 days",
+        "why": "Taking turns keeps **about 95% of the real effect**.",
+    }
+    content = json.dumps(
+        {"verdict": "revise", "issues": ["the why line lacks the key number"], "revised": revised}
+    )
+    original = _card()
+    result = review_recommendation(
+        original, SPEC, DESIGNS, FAILURES, _results(), nexus=_fake_nexus(content),
+    )
+
+    assert result.verdict == "revise"
+    assert result.source == "revised"
+    assert result.issues == ["the why line lacks the key number"]
+    assert result.recommendation is not original
+    assert result.recommendation.title == revised["title"]
+    assert result.recommendation.why == revised["why"]
+    assert result.recommendation.design == "switchback"
+    # Missing remaining_risks in the rewrite inherits the original's when the
+    # design is unchanged.
+    assert result.recommendation.remaining_risks == ["carryover"]
+
+
+def test_review_revise_with_invalid_cards_keeps_the_original():
+    original = _card()
+    for bad in (
+        {**VALID, "recommended_design": "geo"},  # design not evaluated
+        {**VALID, "why": "This has a large bias."},  # jargon outside parens
+        {**VALID, "why": ""},  # empty field
+        {k: v for k, v in VALID.items() if k != "check"},  # missing field
+    ):
+        content = json.dumps(
+            {"verdict": "revise", "issues": ["quote the key number"], "revised": bad}
+        )
+        result = review_recommendation(
+            original, SPEC, DESIGNS, FAILURES, _results(), nexus=_fake_nexus(content),
+        )
+        assert result.verdict == "revise"
+        assert result.source == "kept"
+        assert result.recommendation == original
+        assert result.issues == ["quote the key number"]
+        assert result.reason  # says why the rewrite was not adopted
+
+
+def test_review_pass_with_a_revised_card_does_not_adopt_it():
+    revised = {**VALID, "title": "A different title entirely"}
+    content = json.dumps({"verdict": "pass", "issues": [], "revised": revised})
+    original = _card()
+    result = review_recommendation(
+        original, SPEC, DESIGNS, FAILURES, _results(), nexus=_fake_nexus(content),
+    )
+
+    assert result.verdict == "pass"
+    assert result.source == "passed"
+    assert result.recommendation == original
+
+
+def test_review_revise_without_revised_card_keeps_the_original():
+    content = json.dumps({"verdict": "revise", "issues": ["wrong design"], "revised": None})
+    original = _card()
+    result = review_recommendation(
+        original, SPEC, DESIGNS, FAILURES, _results(), nexus=_fake_nexus(content),
+    )
+
+    assert result.source == "kept"
+    assert result.recommendation == original
+    assert "no revised card" in (result.reason or "")
+
+
+def test_review_error_returns_unavailable_and_keeps_the_original():
+    original = _card()
+
+    class _BoomNexus:
+        def complete(self, *args, **kwargs):
+            raise RuntimeError("nexus down")
+
+    for nexus in (_BoomNexus(), _fake_nexus("not json at all"), _fake_nexus("{}"), None):
+        result = review_recommendation(
+            original, SPEC, DESIGNS, FAILURES, _results(), nexus=nexus,
+        )
+        assert result.verdict == "unavailable"
+        assert result.source == "unavailable"
+        assert result.recommendation == original
+        assert result.reason
+
+
+def test_parse_review_rejects_unknown_verdict_and_cleans_issues():
+    with pytest.raises(ValueError, match="verdict"):
+        parse_review({"verdict": "maybe", "issues": []}, DESIGNS)
+    with pytest.raises(ValueError, match="object"):
+        parse_review(["pass"], DESIGNS)
+
+    parsed = parse_review(
+        {
+            "verdict": "revise",
+            "issues": [
+                "the bias is too high",  # jargon outside parentheses -> dropped
+                "the why line uses (bias) without a number",  # in parentheses -> kept
+                "  short   and   plain  ",
+                "third issue",
+                "fourth issue",
+            ],
+            "revised": None,
+        },
+        DESIGNS,
+    )
+    assert parsed["issues"] == [
+        "the why line uses (bias) without a number",
+        "short and plain",
+        "third issue",
+    ]
 
 
 def test_recommend_prompt_has_rules_and_plain_language_style():

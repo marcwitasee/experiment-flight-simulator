@@ -26,6 +26,7 @@ from experiment_flight_sim.results_view import (
     redteam_n_written,
     redteam_table_html,
     redteam_timing_html,
+    review_note_html,
     risk_subtitle,
     step_bar_html,
 )
@@ -263,6 +264,38 @@ def test_recommendation_html_renders_the_structured_card():
     assert "<b>Do:</b> fix the end date (day 28) in advance and don't stop early" in html
     assert "<b>Do:</b> skip day 1" in html
     assert "<b>Check before trusting results:</b> the split of cities is close to 50/50." in html
+
+
+def test_review_note_html_variants_are_small_and_plain():
+    from experiment_flight_sim.recommend import ReviewResult
+
+    assert review_note_html(None) == ""
+
+    passed = review_note_html(ReviewResult("pass", [], None, "passed"))
+    assert "Second-opinion check: passed." in passed
+    assert 'class="review-note"' in passed
+
+    revised = review_note_html(
+        ReviewResult("revise", ["missing the key number"], None, "revised")
+    )
+    assert "Second-opinion check: revised" in revised
+    assert "missing the key number" in revised
+
+    revised_no_issue = review_note_html(ReviewResult("revise", [], None, "revised"))
+    assert "Second-opinion check: revised." in revised_no_issue
+
+    kept = review_note_html(
+        ReviewResult("revise", ["wrong design"], None, "kept", reason="ValueError: x")
+    )
+    assert "original card kept" in kept
+    assert "wrong design" in kept
+
+    unavailable = review_note_html(
+        ReviewResult("unavailable", [], None, "unavailable", reason="RuntimeError: x")
+    )
+    assert "Second-opinion check unavailable." in unavailable
+    for html in (passed, revised, kept, unavailable):
+        assert "<script>" not in html
 
 
 # ------------------------------------------------------------------ step bar

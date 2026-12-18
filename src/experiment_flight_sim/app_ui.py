@@ -35,7 +35,12 @@ from experiment_flight_sim.intake import (
 from experiment_flight_sim.labels import PROBLEM_TITLES, design_title
 from experiment_flight_sim.nexus import NexusClient
 from experiment_flight_sim.plan import plan as run_plan
-from experiment_flight_sim.recommend import DESIGN_LABELS, FAILURE_LABELS, recommend
+from experiment_flight_sim.recommend import (
+    DESIGN_LABELS,
+    FAILURE_LABELS,
+    recommend,
+    review_recommendation,
+)
 from experiment_flight_sim.redteam import (
     attack_writing_timing,
     redteam_timings,
@@ -52,6 +57,7 @@ from experiment_flight_sim.results_view import (
     redteam_n_written,
     redteam_table_html,
     redteam_timing_html,
+    review_note_html,
     step_bar_html,
 )
 from experiment_flight_sim.summary import crash_test_summary, guardrails
@@ -186,6 +192,7 @@ def _reset_experiment() -> None:
         "plan_log",
         "recommendation",
         "recommend_log",
+        "review",
         "redteam_report",
         "redteam_log",
         "intake_context",
@@ -409,6 +416,7 @@ def main() -> None:
                         "plan_notes",
                         "recommendation",
                         "recommend_log",
+                        "review",
                         "redteam_report",
                         "redteam_log",
                     ):
@@ -489,8 +497,16 @@ def main() -> None:
     )
 
     recommendation = st.session_state.get("recommendation")
+    review = st.session_state.get("review")
     if recommendation is None:
         recommend_log = RoutingLog()
+        recommend_context = {
+            **intake_context,
+            "plan_notes": plan_notes,
+            "plan_rationale": plan_result.rationale,
+            "block_sweep": block_sweep_context,
+        }
+        sweep_rows = sweep_summary(sweeps) if not sweeps.empty else None
         with st.spinner("Writing recommendation…"):
             recommendation = recommend(
                 spec,
@@ -500,16 +516,27 @@ def main() -> None:
                 nexus=nexus,
                 log=recommend_log,
                 preferred_design=preferred_design,
-                context={
-                    **intake_context,
-                    "plan_notes": plan_notes,
-                    "plan_rationale": plan_result.rationale,
-                    "block_sweep": block_sweep_context,
-                },
-                sweep_summary=sweep_summary(sweeps) if not sweeps.empty else None,
+                context=recommend_context,
+                sweep_summary=sweep_rows,
             )
+        if recommendation.source == "model":
+            with st.spinner("Second-opinion check…"):
+                review = review_recommendation(
+                    recommendation,
+                    spec,
+                    list(designs),
+                    list(failures),
+                    results,
+                    nexus=nexus,
+                    log=recommend_log,
+                    preferred_design=preferred_design,
+                    context=recommend_context,
+                    sweep_summary=sweep_rows,
+                )
+            recommendation = review.recommendation or recommendation
         st.session_state["recommendation"] = recommendation
         st.session_state["recommend_log"] = recommend_log
+        st.session_state["review"] = review
 
     # Crash test (break-even grid + guardrails) and the recommendation card.
     crash = crash_test_summary(
@@ -564,6 +591,7 @@ def main() -> None:
     if nav1.button("Edit setup", width="stretch"):
         st.session_state["stage"] = "intake"
         st.session_state.pop("recommendation", None)
+        st.session_state.pop("review", None)
         st.session_state.pop("redteam_report", None)
         st.session_state.pop("redteam_log", None)
         st.rerun()
@@ -588,6 +616,8 @@ def main() -> None:
         ),
         unsafe_allow_html=True,
     )
+    if review is not None:
+        st.markdown(review_note_html(review), unsafe_allow_html=True)
     if recommendation.source == "fallback":
         reason = recommendation.fallback_reason or "model unavailable"
         st.caption(f"Deterministic fallback — {reason}")
