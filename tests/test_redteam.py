@@ -1,6 +1,7 @@
 """Offline tests for the red team loop (no network, fake OpenAI-style client)."""
 
 import json
+import math
 from types import SimpleNamespace
 
 import pandas as pd
@@ -49,6 +50,46 @@ def apply(data: pd.DataFrame, spec: dict, rng: np.random.Generator) -> pd.DataFr
 BAD_ZERO_ATTACK = VALID_ATTACK.replace(
     "strength = float(spec.get(INTENSITY_KEY, 0.3))", "strength = 0.3"
 )
+
+
+def _dilution_attack(strength: float) -> str:
+    """VALID_ATTACK with a different default intensity.
+
+    The 0.3 default cuts the treated rate by 30% (about -1000% bias), past the
+    300% plausibility limit, so it scores as "couldn't score". The happy path
+    uses a moderate attack (a believable break) and a near-zero one (held).
+    """
+    return VALID_ATTACK.replace(
+        "strength = float(spec.get(INTENSITY_KEY, 0.3))",
+        f"strength = float(spec.get(INTENSITY_KEY, {strength}))",
+    )
+
+
+BROKE_ATTACK = _dilution_attack(0.06)
+HELD_ATTACK = _dilution_attack(0.0005)
+
+
+def _no_failure_grid(n_runs: int) -> pd.DataFrame:
+    """Grid rows for the no-failure baseline (the 'none' column)."""
+    return pd.DataFrame(
+        [
+            {
+                "design": design,
+                "failure": "none",
+                "n_runs": n_runs,
+                "true_effect": 0.03,
+                "mean_estimate": 0.03,
+                "bias_pct": 0.0,
+                "false_positive_rate": 0.05,
+                "power": 0.8,
+                "ci_coverage": 0.95,
+                "sd_estimate": 0.03,
+                "runtime_s": 0.0,
+                "note": "",
+            }
+            for design in ("user_level", "switchback")
+        ]
+    )
 
 # Rejected by the AST gate.
 BANNED_ATTACK = "import os\nINTENSITY_KEY = 'x'\ndef apply(data, spec, rng):\n    return data\n"
@@ -383,16 +424,24 @@ def test_writer_retry_also_bad_is_rejected():
 # --------------------------------------------------------------- main loop
 def test_happy_path_validates_scores_and_ranks():
     stockout = _idea("warehouse_stockout", "Stock runs out mid-block.", "stockout")
-    nexus = _nexus(_proposal(_idea("courier_backlog"), stockout), [_fenced(VALID_ATTACK)])
+    replies = {
+        "courier_backlog": _fenced(BROKE_ATTACK),
+        "warehouse_stockout": _fenced(HELD_ATTACK),
+    }
+    nexus = _nexus(
+        _proposal(_idea("courier_backlog"), stockout),
+        lambda slug, index: replies[slug],
+    )
     log = RoutingLog()
+    n_runs = 12
     report = run_red_team(
         SPEC,
         "switchback",
         ["user_level", "switchback"],
-        None,
+        _no_failure_grid(n_runs),
         nexus=nexus,
         log=log,
-        n_runs=6,
+        n_runs=n_runs,
     )
     assert report.status == "ok"
     assert [a.status for a in report.attacks] == ["valid", "valid"]
@@ -400,12 +449,22 @@ def test_happy_path_validates_scores_and_ranks():
     metrics = report.metrics()
     assert set(metrics["design"]) == {"user_level", "switchback"}
     assert len(metrics) == 4
+    assert metrics["sd_estimate"].notna().all()
+    assert {row["design"] for row in report.baseline_rows} == {"user_level", "switchback"}
     ranked = report.ranked()
-    assert set(ranked["attack"]) == {"courier_backlog", "warehouse_stockout"}
+    # Recommended design only, real verdicts: the moderate attack breaks it
+    # (numeric damage), the near-zero attack holds (damage 0.0).
+    assert list(ranked["attack"]) == ["courier_backlog", "warehouse_stockout"]
+    assert list(ranked["design"]) == ["switchback", "switchback"]
+    assert list(ranked["verdict"]) == ["broke", "held"]
+    assert list(ranked["breaks_recommended"]) == [True, False]
+    assert "underestimates the lift by about" in ranked["reason"].iloc[0]
+    assert ranked["reason"].iloc[1] == "held up"
+    broke_damage, held_damage = ranked["damage"]
+    assert not math.isnan(broke_damage) and broke_damage > 0
+    assert held_damage == 0.0
+    # No NaN left, so the ordering comparison is safe as-is.
     assert list(ranked["damage"]) == sorted(ranked["damage"], reverse=True)
-    assert ranked["breaks_recommended"].all()
-    assert set(ranked["verdict"]) == {"broke"}
-    assert (ranked["damage"] > 0).all()
     # Propose + one write per attack; every call went through the routing log.
     steps = [call["step"] for call in nexus.calls]
     assert steps[0] == "Red team: propose"
