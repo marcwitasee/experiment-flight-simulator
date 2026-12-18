@@ -36,6 +36,7 @@ _VERDICT_COLOR: dict[str, str] = {
     "needs_turns": "amber",
     "breaks_at_smallest": "red",
     "cant_run": "red",
+    "not_applicable": "grey",
 }
 _COLORS: dict[str, tuple[str, str, str]] = {
     # (background, text, border)

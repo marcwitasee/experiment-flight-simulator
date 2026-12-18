@@ -154,13 +154,20 @@ def test_crash_test_html_has_verdict_colours_fixes_and_legend():
     assert 'class="crash-cell amber"' in html
     assert "Breaks past 50%" in html
     assert "<b>Fix:</b> switch every 7 days and skip the first day of each turn" in html
+    # user_level never switches arms -> carryover doesn't apply (grey, neutral icon).
+    assert 'class="crash-cell grey"' in html
+    assert "➖ Doesn't apply" in html
+    assert (
+        "everyone stays in the same group for the whole test, so a lingering "
+        "effect cannot cross between groups" in html
+    )
     # works cell carries the power sentence.
     assert "Works" in html
     assert "catches a real effect of your size 95 times out of 100" in html
     # guardrail cards instead of columns.
     assert 'class="guardrail-card peeking"' in html
     assert 'class="guardrail-card srm"' in html
-    assert "Checking results early — affects every design the same way" in html
+    assert "Stopping early when it looks good — affects every design the same way" in html
     assert "Some people never get the change — affects every design the same way" in html
     assert "1 in 7" in html  # 1/0.145 rounded
     # legend
@@ -190,6 +197,20 @@ def test_crash_test_html_shows_risk_ratings_in_columns_and_cards():
     assert "old app versions · likely HIGH for you" in html
     # The facts subtitle is replaced by the rating when a rating exists.
     assert "people share couriers, inventory or capacity" not in html
+
+
+def test_crash_test_html_renders_the_srm_message_for_the_rating():
+    table = _summary()
+    _, sweeps = _frames()
+    ratings = {"srm": {"level": "low", "why": "the app is on one platform"}}
+    guards = guardrails(
+        dict(SIMULATION_DEFAULTS), sweeps, N_RUNS, risk_ratings=ratings
+    )
+    html = crash_test_html(table, guards, risk_ratings=ratings)
+    assert "Sample ratio mismatch is unlikely here" in html
+    assert "160%" not in html
+    # The rating subtitle line is still rendered under the card.
+    assert "the app is on one platform · likely LOW for you" in html
 
 
 def test_crash_test_html_escapes_text():

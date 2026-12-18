@@ -19,7 +19,7 @@ Stats lead owns the wording and the verdict rules; eng lead owns the layout.
 | cuped | Split people + use past behavior | CUPED, fewer people needed |
 | none | Nothing goes wrong | |
 | spillover | People influence each other | case-specific, e.g. "riders compete for the same drivers" |
-| peeking | Checking results early | "you look once a week" |
+| peeking | Stopping early when it looks good | "you look once a week" |
 | carryover | Effect lingers after switching | "habits carry over" |
 | srm | Some people never get the change | guardrail note, not in the grid |
 
