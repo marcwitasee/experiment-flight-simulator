@@ -46,6 +46,7 @@ from experiment_flight_sim.redteam import (
     redteam_timings,
     run_red_team,
 )
+from experiment_flight_sim.report import plain_report_markdown
 from experiment_flight_sim.results_view import (
     catch_rate_sentence,
     crash_test_caption,
@@ -1030,6 +1031,43 @@ def main() -> None:
         file_name="pre-registration.md",
         mime="text/markdown",
         width="stretch",
+    )
+
+    # ---- 6. Plain-language report download (English or Spanish)
+    report_language = st.radio(
+        "Report language / Idioma del informe",
+        options=["English", "Español"],
+        horizontal=True,
+        key="report_language",
+    )
+    report_lang = "es" if report_language == "Español" else "en"
+    report_text = plain_report_markdown(
+        intake_context,
+        {
+            "design": recommendation.design,
+            "title": recommendation.title,
+            "why": recommendation.why,
+            "do": list(recommendation.do),
+            "check": recommendation.check,
+            "remaining_risks": list(recommendation.remaining_risks),
+        },
+        crash,
+        guards,
+        list(designs),
+        best_block_days=rec_block_days,
+        lang=report_lang,
+    )
+    st.download_button(
+        "⬇ Download plain-language report — share the results with your team",
+        data=report_text,
+        file_name=(
+            "informe-del-experimento.md"
+            if report_lang == "es"
+            else "experiment-report.md"
+        ),
+        mime="text/markdown",
+        width="stretch",
+        key="download_plain_report",
     )
 
 

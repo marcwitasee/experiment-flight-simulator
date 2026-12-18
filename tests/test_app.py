@@ -341,6 +341,13 @@ def test_confirm_moves_to_results_page(fake_nexus):
         "Download pre-registration" in str(el.proto.label)
         for el in at.get("download_button")
     )
+    # Plain-language report download (English/Spanish) is offered too.
+    assert any(
+        "Download plain-language report" in str(el.proto.label)
+        for el in at.get("download_button")
+    )
+    assert any(r.label == "Report language / Idioma del informe" for r in at.radio)
+    assert list(at.radio[0].options) == ["English", "Español"]
 
     # The Plan step chose the designs, failures and sweeps (validated by code).
     plan_result = at.session_state["plan"]
@@ -746,6 +753,21 @@ def test_srm_guardrail_card_follows_the_intake_risk_rating(fake_nexus):
     assert "For your setup: old app versions." in crash_html
     assert "160%" in crash_html
     assert "old app versions · likely HIGH for you" in crash_html
+
+
+def test_plain_report_download_switches_to_spanish(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+
+    at.radio[0].set_value("Español").run()
+    assert not at.exception
+    buttons = at.get("download_button")
+    report_buttons = [
+        el for el in buttons if "Download plain-language report" in str(el.proto.label)
+    ]
+    assert report_buttons
+    assert at.radio[0].value == "Español"
 
 
 def test_srm_is_a_guardrail_card_not_a_crash_test_column(monkeypatch):
