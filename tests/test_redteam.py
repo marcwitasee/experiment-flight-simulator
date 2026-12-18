@@ -624,7 +624,12 @@ def test_propose_retries_once_when_no_usable_attacks_then_succeeds():
     assert "None of those attacks were usable" in retry_prompt
 
 
-def test_placeholder_designs_are_skipped_and_noted():
+def test_placeholder_designs_are_skipped_and_noted(monkeypatch):
+    from experiment_flight_sim import simulation
+
+    # All four designs are real now; simulate a missing plug-in to keep the
+    # skip-and-note path covered.
+    monkeypatch.delitem(simulation.REAL_DESIGNS, "cuped")
     nexus = _nexus(_proposal(_idea("courier_backlog")), [_fenced(VALID_ATTACK)])
     report = run_red_team(
         SPEC,
@@ -634,9 +639,22 @@ def test_placeholder_designs_are_skipped_and_noted():
         nexus=nexus,
         n_runs=5,
     )
-    assert report.skipped_designs == ["cuped"]  # cuped is still a placeholder
+    assert report.skipped_designs == ["cuped"]
     assert set(report.metrics()["design"]) == {"user_level", "switchback", "geo"}
-    assert "geo" not in report.skipped_designs  # geo is a real design now
+
+
+def test_all_real_designs_including_cuped_run_in_red_team():
+    nexus = _nexus(_proposal(_idea("courier_backlog")), [_fenced(VALID_ATTACK)])
+    report = run_red_team(
+        SPEC,
+        "switchback",
+        ["user_level", "switchback", "geo", "cuped"],
+        None,
+        nexus=nexus,
+        n_runs=5,
+    )
+    assert report.skipped_designs == []
+    assert set(report.metrics()["design"]) == {"user_level", "switchback", "geo", "cuped"}
 
 
 def test_routing_log_records_model_seconds_and_tokens():

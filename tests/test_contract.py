@@ -37,7 +37,10 @@ def test_sd_estimate_column_on_grid_rows():
     assert "sd_estimate" in result.columns
     by_design = result.set_index("design")["sd_estimate"]
     assert by_design.loc["user_level"] > 0
-    assert np.isnan(by_design.loc["cuped"])
+    assert by_design.loc["cuped"] > 0  # cuped is a real plug-in now
+    # Placeholder path (novelty is a cut failure with no plug-in) stays NaN.
+    stub = run_simulation(SPEC, ["cuped"], ["novelty"], n_runs=10)
+    assert np.isnan(stub.loc[0, "sd_estimate"])
 
 
 def test_deterministic_for_a_seed():
@@ -77,8 +80,13 @@ def test_null_effect_with_stub_designs_does_not_crash():
     )
     assert len(result) == 3
     by_design = result.set_index("design")["bias_pct"]
-    assert np.isnan(by_design.loc["cuped"])  # still a placeholder cell
-    assert by_design.loc["geo"] == 0.0  # geo is real now: bias is defined as 0
+    assert (by_design == 0.0).all()  # all three run the real engine now
+
+    # The stub path (novelty has no plug-in) still returns NaN bias, not a crash.
+    stub = run_simulation(
+        {**SPEC, "true_effect": 0.0}, ["cuped"], ["novelty"], n_runs=5
+    )
+    assert np.isnan(stub.loc[0, "bias_pct"])
 
 
 def test_switchback_with_one_day_returns_note_instead_of_crashing():

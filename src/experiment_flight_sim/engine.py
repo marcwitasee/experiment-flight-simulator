@@ -57,7 +57,11 @@ def _data_at_looks(data: pd.DataFrame, looks: list[int], collapse: bool):
 
     present = np.bincount(key, minlength=n_keys) > 0
     static = {}
-    for col in ("unit_id", "cluster_id", "n_units", "treated"):
+    static_cols = ["unit_id", "cluster_id", "n_units", "treated"]
+    if "pre_outcome" in data.columns:
+        # Pre-period covariate (CUPED): constant within a unit, kept per unit.
+        static_cols.append("pre_outcome")
+    for col in static_cols:
         arr = np.zeros(n_keys, dtype=data[col].dtype)
         arr[key] = data[col].to_numpy()
         static[col] = arr[present]

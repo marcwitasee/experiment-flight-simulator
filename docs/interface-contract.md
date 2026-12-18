@@ -19,9 +19,12 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 
 `n_users`, `n_regions`, `days`, `baseline`, `true_effect`, `split`,
 `spillover_leak`, `srm_loss`, `peek_daily`, `novelty_mult`,
-`novelty_half_life`, `carryover`, `block_days`, `metric_type`
+`novelty_half_life`, `carryover`, `block_days`, `metric_type`, `pre_days`
 
 - `block_days` — switchback block length in days (optional, default 1).
+- `pre_days` — CUPED pre-period length in days (optional, default = test
+  length `days`). The pre-period covariate is drawn per unit before treatment
+  from the unit's own heterogeneity, so treatment and failures cannot affect it.
 - `metric_type` — `count` | `binary` | `amount` (optional; MVP is `count` only).
 - `baseline` is per unit per day (intake converts the user's stated period via
   `to_daily`; see `HANDOFF.md`).
@@ -30,10 +33,11 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 
 ### Real vs placeholder cells
 
-`user_level`, `switchback`, and `geo` run the real engine for `none`,
-`spillover`, `srm`, `peeking`, and `carryover`. `cuped` and `novelty` still
-return the stub's placeholder numbers. `is_simulated(design, failure)` in
-`simulation.py` reports which is which.
+`user_level`, `switchback`, `geo`, and `cuped` run the real engine for `none`,
+`spillover`, `srm`, `peeking`, and `carryover`. `novelty` (a cut failure mode,
+not in `PLAN_FAILURES` or `GRID_FAILURES`) still returns the stub's placeholder
+numbers. `is_simulated(design, failure)` in `simulation.py` reports which is
+which.
 
 The app runs the failure modes the Plan step chose. `PLAN_FAILURES` in
 `plan.py` = `none`, `spillover`, `srm`, `peeking`, `carryover`; `GRID_FAILURES`

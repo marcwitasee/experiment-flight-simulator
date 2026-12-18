@@ -20,7 +20,7 @@ from concurrent.futures.process import BrokenProcessPool
 import numpy as np
 import pandas as pd
 
-from experiment_flight_sim.designs import geo, switchback, user_level
+from experiment_flight_sim.designs import cuped, geo, switchback, user_level
 from experiment_flight_sim.engine import cell_metrics
 from experiment_flight_sim.failures import carryover, peeking, spillover, srm
 from experiment_flight_sim.intake import SIMULATION_DEFAULTS
@@ -207,7 +207,12 @@ def _cell_row(
 
 # Cells the real engine can simulate. Everything else still returns the stub's
 # placeholder numbers until its plug-in lands; see ``is_simulated``.
-REAL_DESIGNS = {"user_level": user_level, "switchback": switchback, "geo": geo}
+REAL_DESIGNS = {
+    "user_level": user_level,
+    "switchback": switchback,
+    "geo": geo,
+    "cuped": cuped,
+}
 REAL_FAILURES: dict[str, object] = {
     "none": None,
     "spillover": spillover,
@@ -282,7 +287,8 @@ def run_simulation(
         Experiment settings. Recognised keys: ``n_users``, ``n_regions``,
         ``days``, ``baseline``, ``true_effect``, ``split``, ``spillover_leak``,
         ``srm_loss``, ``peek_daily``, ``novelty_mult``, ``novelty_half_life``,
-        ``carryover``. Missing keys fall back to the spec defaults.
+        ``carryover``, ``pre_days``. Missing keys fall back to the spec
+        defaults.
     designs:
         Any of ``user_level``, ``switchback``, ``geo``, ``cuped``.
     failures:

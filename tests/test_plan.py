@@ -95,6 +95,7 @@ def test_build_messages_includes_facts_and_fixed_library():
     designs = {d["name"]: d["available"] for d in payload["designs"]}
     assert designs["user_level"] is True and designs["switchback"] is True
     assert designs["geo"] is True  # real plug-in is registered now
+    assert designs["cuped"] is True  # cuped is a real plug-in now
     assert payload["failures"] == list(PLAN_FAILURES)
     assert "srm" in payload["failures"]
     assert set(payload["swept_automatically"]) == {"spillover", "peeking", "carryover"}
@@ -109,16 +110,20 @@ def test_build_messages_includes_facts_and_fixed_library():
 
 def test_infeasible_designs_are_removed():
     payload = {**MODEL_PLAN, "designs": ["user_level", "switchback", "geo", "cuped"]}
-    # Location targeting: user_level is impossible; geo is real, cuped is a placeholder.
+    # Location targeting: user_level and cuped (a user-level split) are impossible;
+    # geo is real.
     result = parse_plan(payload, {**FACTS, "target_level": "location", "n_groups": 6})
     assert result.designs == ["switchback", "geo"]
     assert result.preferred_design is None
     assert any("Removed user_level" in note for note in result.notes)
-    assert any("Removed cuped" in note for note in result.notes)
+    assert (
+        "Removed cuped: the change can't be assigned per user in this setup."
+        in result.notes
+    )
 
-    # Switchback needs >= 2 groups.
+    # Switchback needs >= 2 groups; user_level, geo and cuped stay feasible.
     single = parse_plan(payload, {**FACTS, "n_groups": 1, "interference": ["none"]})
-    assert single.designs == ["user_level", "geo"]
+    assert single.designs == ["user_level", "geo", "cuped"]
     assert any("Removed switchback" in note for note in single.notes)
 
 
