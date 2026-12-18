@@ -582,7 +582,7 @@ def preregistration_markdown(
         f"- Duration: {context.get('duration_days', '')} days",
         f"- People in the test: {context.get('n_users', '')}",
         f"- Groups: {context.get('n_groups', '')} {group_label}".rstrip(),
-        f"- What is shared: {', '.join(context.get('interference') or [])}",
+        f"- What is shared: {_interference_subtitle(context.get('interference'))}",
         "",
         "## Design",
         f"- Chosen design: {rec.get('title', '')} "

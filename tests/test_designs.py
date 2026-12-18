@@ -132,3 +132,23 @@ def test_switchback_estimate_ignores_empty_cells():
     without = switchback.estimate(data[data["n_units"] > 0].reset_index(drop=True))
     assert result["effect"] == pytest.approx(without["effect"])
     assert result["se"] == pytest.approx(without["se"])
+
+
+def test_relative_lift_empty_arm_returns_nan_without_warning():
+    """A failure module can leave one arm empty (seen in red-team scoring):
+    return no estimate instead of numpy's 'Mean of empty slice' warning."""
+    import warnings
+
+    import numpy as np
+
+    from experiment_flight_sim.designs.user_level import relative_lift
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for y_t, y_c in (
+            (np.array([]), np.array([1.0, 2.0])),
+            (np.array([1.0, 2.0]), np.array([])),
+        ):
+            effect, se = relative_lift(y_t, y_c)
+            assert math.isnan(effect)
+            assert math.isinf(se) and se > 0

@@ -255,3 +255,25 @@ def test_switchback_dropped_above_group_cap():
     # The cap itself is allowed; one more group is not.
     assert "switchback" in parse_plan(payload, {**FACTS, "n_groups": 50}).designs
     assert "switchback" not in parse_plan(payload, {**FACTS, "n_groups": 51}).designs
+
+
+def test_plan_retries_once_when_cut_off_by_token_cap():
+    """A reasoning model can spend the whole budget on hidden reasoning and
+    return no JSON (seen live on S5 at 4,096 completion tokens)."""
+    budgets = []
+
+    class _CutoffNexus:
+        def complete(self, messages, *, log=None, step="agent", **kwargs):
+            budgets.append(kwargs.get("max_tokens"))
+            if len(budgets) == 1:
+                return SimpleNamespace(
+                    text="", finish_reason="length", completion_tokens=kwargs.get("max_tokens")
+                )
+            return SimpleNamespace(
+                text=json.dumps(MODEL_PLAN), finish_reason="stop", completion_tokens=500
+            )
+
+    result = plan(FACTS, nexus=_CutoffNexus())
+    assert result.source == "model"
+    assert result.designs == ["user_level", "switchback"]
+    assert budgets == [8192, 16384]

@@ -518,3 +518,42 @@ def test_recommend_prompt_has_rules_and_plain_language_style():
     assert "recommended_design" in prompt
     for key in ('"title"', '"why"', '"do"', '"check"'):
         assert key in prompt
+
+
+def _cutoff_then_valid_nexus(content: str) -> tuple[NexusClient, list[int]]:
+    """First reply is cut off at the token cap (no JSON), the retry succeeds."""
+    budgets: list[int] = []
+
+    def _create(**kwargs):
+        budgets.append(kwargs["max_tokens"])
+        response = _FakeResponse("" if len(budgets) == 1 else content)
+        if len(budgets) == 1:
+            response.choices[0].finish_reason = "length"
+        else:
+            response.choices[0].finish_reason = "stop"
+        return response
+
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=_create))
+    )
+    return NexusClient("fw-test", client=client), budgets
+
+
+def test_recommend_retries_once_when_cut_off_by_token_cap():
+    nexus, budgets = _cutoff_then_valid_nexus(json.dumps(VALID))
+    result = recommend(SPEC, DESIGNS, FAILURES, _results(), nexus=nexus)
+    assert result.source == "model" and result.design == "switchback"
+    assert budgets == [8192, 16384]
+
+
+def test_review_retries_once_when_cut_off_by_token_cap():
+    """Seen live on S1: Review cut off at 4,096 completion tokens, no JSON."""
+    payload = json.dumps({"verdict": "pass", "issues": [], "revised": None})
+    nexus, budgets = _cutoff_then_valid_nexus(payload)
+    original = Recommendation(design="switchback", title="t", why="w", do=["d"], check="c")
+    log = RoutingLog()
+    result = review_recommendation(
+        original, SPEC, DESIGNS, FAILURES, _results(), nexus=nexus, log=log
+    )
+    assert result.verdict == "pass" and result.source == "passed"
+    assert budgets == [8192, 16384]

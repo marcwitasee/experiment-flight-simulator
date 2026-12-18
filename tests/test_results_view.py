@@ -503,3 +503,6 @@ def test_preregistration_markdown_has_setup_design_and_checks():
     assert "Check before trusting results: the split of cities is close to 50/50" in text
     assert "Split people (standard A/B test)" in text
     assert "Take turns by city (switchback, turns of several days)" in text
+    # What is shared is plain words, not the raw intake code.
+    assert "What is shared: people share couriers, inventory or capacity" in text
+    assert "shared_supply" not in text

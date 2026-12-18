@@ -484,6 +484,40 @@ def fallback_recommendation(
     )
 
 
+# Roomy cap for Recommend and Review: routed reasoning models can spend
+# thousands of hidden tokens before the JSON. Seen live: Review cut off at
+# 4,096 completion tokens returned no JSON at all.
+AGENT_MAX_TOKENS = 8192
+
+
+def _was_cut_off(response: Any, max_tokens: int) -> bool:
+    """True when the reply stopped at the token cap (reasoning models)."""
+    if getattr(response, "finish_reason", None) == "length":
+        return True
+    completion = getattr(response, "completion_tokens", None)
+    return completion is not None and completion >= max_tokens
+
+
+def _complete_json(
+    nexus: Any,
+    messages: list[dict[str, str]],
+    *,
+    log: Any,
+    step: str,
+    max_tokens: int = AGENT_MAX_TOKENS,
+) -> Any:
+    """One JSON-mode call, retried once with double the cap if cut off."""
+    kwargs: dict[str, Any] = {
+        "log": log,
+        "step": step,
+        "response_format": JSON_RESPONSE_FORMAT,
+    }
+    response = nexus.complete(messages, max_tokens=max_tokens, **kwargs)
+    if _was_cut_off(response, max_tokens):
+        response = nexus.complete(messages, max_tokens=max_tokens * 2, **kwargs)
+    return response
+
+
 def recommend(
     spec: Mapping[str, Any],
     designs: Sequence[str],
@@ -505,7 +539,8 @@ def recommend(
     reason = "no model available"
     if nexus is not None:
         try:
-            response = nexus.complete(
+            response = _complete_json(
+                nexus,
                 build_messages(
                     spec,
                     designs,
@@ -517,10 +552,6 @@ def recommend(
                 ),
                 log=log,
                 step="Recommend",
-                # Roomy cap: routed reasoning models can spend 1,000+ hidden
-                # tokens before the JSON (see nexus.DEFAULT_MAX_TOKENS).
-                max_tokens=4096,
-                response_format=JSON_RESPONSE_FORMAT,
             )
             parsed = parse_recommendation(extract_json(response.text), designs)
             return Recommendation(
@@ -639,7 +670,8 @@ def review_recommendation(
             reason="no model available",
         )
     try:
-        response = nexus.complete(
+        response = _complete_json(
+            nexus,
             build_review_messages(
                 recommendation,
                 spec,
@@ -652,10 +684,6 @@ def review_recommendation(
             ),
             log=log,
             step="Review",
-            # Same roomy cap as Recommend: reasoning models spend hidden
-            # tokens before the JSON, and a revised card needs the full card.
-            max_tokens=4096,
-            response_format=JSON_RESPONSE_FORMAT,
         )
         parsed = parse_review(extract_json(response.text), designs)
     except Exception as exc:  # noqa: BLE001 - never break the results page

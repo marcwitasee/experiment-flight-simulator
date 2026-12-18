@@ -35,7 +35,18 @@ from experiment_flight_sim.simulation import (
 )
 from experiment_flight_sim.sweeps import FAILURE_SWEEPS
 
-PLAN_MAX_TOKENS = 4096
+# Roomy cap: routed reasoning models can spend the whole budget on hidden
+# reasoning before the JSON (seen live: Plan cut off at 4,096 completion
+# tokens returned no JSON and fell back to the deterministic plan).
+PLAN_MAX_TOKENS = 8192
+
+
+def _was_cut_off(response: Any, max_tokens: int) -> bool:
+    """True when the reply stopped at the token cap (reasoning models)."""
+    if getattr(response, "finish_reason", None) == "length":
+        return True
+    completion = getattr(response, "completion_tokens", None)
+    return completion is not None and completion >= max_tokens
 
 # Failures the Plan step may choose: the grid failures plus srm (P4: some
 # treated users never receive the change — eligibility, app versions, bugs).
@@ -329,14 +340,25 @@ def plan(values: Mapping[str, Any], nexus: Any = None, log: Any = None) -> Plan:
     if nexus is None:
         return _fallback(values, "no model available")
     try:
+        messages = build_messages(values)
         response = nexus.complete(
-            build_messages(values),
+            messages,
             log=log,
             step="Plan",
             response_format=JSON_RESPONSE_FORMAT,
             max_tokens=PLAN_MAX_TOKENS,
             temperature=0.0,
         )
+        if _was_cut_off(response, PLAN_MAX_TOKENS):
+            # Retry once with double the budget, like intake_turn.
+            response = nexus.complete(
+                messages,
+                log=log,
+                step="Plan",
+                response_format=JSON_RESPONSE_FORMAT,
+                max_tokens=PLAN_MAX_TOKENS * 2,
+                temperature=0.0,
+            )
         return parse_plan(extract_json(response.text), values)
     except Exception as exc:  # noqa: BLE001 - fall back rather than break the app
         return _fallback(values, f"{type(exc).__name__}: {exc}")
