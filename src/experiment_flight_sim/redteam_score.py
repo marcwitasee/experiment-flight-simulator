@@ -6,10 +6,12 @@ design's no-failure baseline (the grid's ``none`` row):
 - Pass/fail uses ``validation.pass_limits(n_runs, sd_estimate, true_effect)``,
   the same noise-aware rule the sweeps use, read from the row itself.
 - The verdict compares the attack's excess over those limits with the
-  baseline's excess (incremental rule): an attack *breaks* a design when it
-  pushes the design further outside a limit than the baseline already was.
-  Otherwise the design *held*. A row that cannot be scored (error note,
-  missing/NaN metric, or an implausible |bias| > 300%) is *couldn't score*.
+  baseline's excess (incremental rule): where the baseline is inside a limit,
+  any excess over it breaks the design; where the baseline is already over a
+  limit, the attack breaks it only by adding at least one more full limit of
+  excess (relative excess >= 1). Otherwise the design *held*. A row that
+  cannot be scored (error note, missing/NaN metric, or an implausible
+  |bias| > 300%) is *couldn't score*.
 - ``damage`` is the largest excess over the limits as a multiple of the limit
   (e.g. 30% bias with a 5% limit -> (30 - 5) / 5 = 5.0), relative to the
   baseline. It is used only for ranking: broke first (highest damage first),
@@ -149,24 +151,61 @@ def _unscorable_reason(
     return None
 
 
-def _reason_text(metrics: Mapping[str, object], reasons: list[str]) -> str:
+def _reason_text(
+    metrics: Mapping[str, object],
+    reasons: list[str],
+    baseline: Mapping[str, object] | None = None,
+    existing: list[str] | None = None,
+) -> str:
+    """Plain-language reason for each broken metric.
+
+    Metrics in ``existing`` were already over their limit with no attack; their
+    wording compares the attack's value with the no-failure baseline.
+    """
+    existing = existing or []
     parts: list[str] = []
     bias = _finite(metrics.get("bias_pct"))
     fpr = _finite(metrics.get("false_positive_rate"))
     coverage = _finite(metrics.get("ci_coverage"))
+    base_bias = _finite(baseline.get("bias_pct")) if baseline is not None else None
+    base_fpr = (
+        _finite(baseline.get("false_positive_rate")) if baseline is not None else None
+    )
+    base_coverage = _finite(baseline.get("ci_coverage")) if baseline is not None else None
     if "bias" in reasons and bias is not None:
         direction = "underestimates" if bias < 0 else "overestimates"
-        parts.append(f"{direction} the lift by about {abs(bias):.0f}% (bias)")
+        if "bias" in existing and base_bias is not None:
+            parts.append(
+                "makes an existing problem worse: "
+                f"{direction} the lift by about {abs(bias):.0f}% vs "
+                f"{abs(base_bias):.0f}% with no attack (bias)"
+            )
+        else:
+            parts.append(f"{direction} the lift by about {abs(bias):.0f}% (bias)")
     if "false positives" in reasons and fpr is not None:
-        parts.append(
-            "shows wins that aren't real: calls a win "
-            f"~{fpr * 100:.0f}% of the time when there's no effect (false positives)"
-        )
+        if "false positives" in existing and base_fpr is not None:
+            parts.append(
+                "makes an existing problem worse: shows wins that aren't real: "
+                f"calls a win ~{fpr * 100:.0f}% of the time vs "
+                f"~{base_fpr * 100:.0f}% with no attack (false positives)"
+            )
+        else:
+            parts.append(
+                "shows wins that aren't real: calls a win "
+                f"~{fpr * 100:.0f}% of the time when there's no effect (false positives)"
+            )
     if "coverage" in reasons and coverage is not None:
-        parts.append(
-            "its 95% range misses the true effect too often — holds only "
-            f"~{coverage * 100:.0f}% of the time (coverage)"
-        )
+        if "coverage" in existing and base_coverage is not None:
+            parts.append(
+                "makes an existing problem worse: its 95% range misses the true "
+                f"effect too often — holds only ~{coverage * 100:.0f}% of the time "
+                f"vs ~{base_coverage * 100:.0f}% with no attack (coverage)"
+            )
+        else:
+            parts.append(
+                "its 95% range misses the true effect too often — holds only "
+                f"~{coverage * 100:.0f}% of the time (coverage)"
+            )
     return "; ".join(parts)
 
 
@@ -178,6 +217,12 @@ def score_row(
 
     ``baseline`` is the same design's no-failure row (the grid's ``none`` row).
     When it is missing, the row is scored against the absolute pass limits.
+
+    Incremental rule: a metric the baseline is already over (baseline excess
+    > 0) only counts as broken when the attack adds at least one more full
+    limit of excess (relative excess >= 1); otherwise the design held on that
+    metric. A metric the baseline is inside keeps the plain rule: any excess
+    over the limit breaks it.
     """
     unscorable = _unscorable_reason(metrics, baseline)
     if unscorable is not None:
@@ -193,17 +238,23 @@ def score_row(
     baseline_excess = (
         _excess(baseline, _limits(baseline)) if baseline is not None else {}
     )
-    relative = {
-        name: max(0.0, value - baseline_excess.get(name, 0.0))
-        for name, value in attack_excess.items()
-    }
-    reasons = [name for name, value in relative.items() if value > 0]
-    damage = round(max(relative.values()), 4)
+    counted: dict[str, float] = {}
+    existing: list[str] = []
+    for name, value in attack_excess.items():
+        base = baseline_excess.get(name, 0.0)
+        relative = max(0.0, value - base)
+        if base > 0:
+            if relative >= 1.0:
+                counted[name] = relative
+                existing.append(name)
+        elif relative > 0:
+            counted[name] = relative
+    reasons = list(counted)
     if reasons:
         return {
             "verdict": BROKE,
-            "reason": _reason_text(metrics, reasons),
-            "damage": damage,
+            "reason": _reason_text(metrics, reasons, baseline, existing),
+            "damage": round(max(counted.values()), 4),
             "passes": False,
             "reasons": reasons,
         }

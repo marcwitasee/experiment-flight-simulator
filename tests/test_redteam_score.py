@@ -188,11 +188,40 @@ def test_baseline_already_outside_limit_is_not_blamed_on_the_attack():
     # Same or smaller bias than the baseline: the design held.
     assert score_row(row(bias_pct=-19.0), baseline)["verdict"] == HELD
     assert score_row(row(bias_pct=-20.0), baseline)["verdict"] == HELD
-    # Worse than the baseline: broke, and damage is the extra excess only.
-    worse = score_row(row(bias_pct=-21.0), baseline)
+    # Slightly worse than a baseline that already fails: still held, because
+    # the attack added less than one more full limit of excess.
+    slightly = score_row(row(bias_pct=-21.0), baseline)
+    assert slightly["verdict"] == HELD
+    assert slightly["reason"] == "held up"
+    assert slightly["damage"] == 0.0
+    # -24% is 0.8 of a limit worse than -20%: still held.
+    assert score_row(row(bias_pct=-24.0), baseline)["verdict"] == HELD
+    # One full limit worse (-25% vs -20%: excess 4 vs 3): broke.
+    boundary = score_row(row(bias_pct=-25.0), baseline)
+    assert boundary["verdict"] == BROKE
+    assert boundary["damage"] == pytest.approx(1.0, abs=1e-4)
+
+
+def test_baseline_already_outside_limit_breaks_with_new_wording():
+    baseline = row(bias_pct=-20.0)
+    worse = score_row(row(bias_pct=-30.0), baseline)
     assert worse["verdict"] == BROKE
+    assert worse["reason"] == (
+        "makes an existing problem worse: underestimates the lift by about "
+        "30% vs 20% with no attack (bias)"
+    )
     limit = pass_limits(200, 0.0, 0.03)["bias_max_pct"]
-    assert worse["damage"] == pytest.approx((21.0 - 20.0) / limit, abs=1e-4)
+    assert worse["damage"] == pytest.approx((30.0 - 20.0) / limit, abs=1e-4)
+
+
+def test_baseline_already_over_fpr_limit_uses_new_wording():
+    # 200-run false-positive limit is ~0.0808; the baseline is already at 0.12.
+    baseline = row(false_positive_rate=0.12)
+    assert score_row(row(false_positive_rate=0.15), baseline)["verdict"] == HELD
+    worse = score_row(row(false_positive_rate=0.25), baseline)
+    assert worse["verdict"] == BROKE
+    assert worse["reason"].startswith("makes an existing problem worse: shows wins")
+    assert "25% of the time vs ~12% with no attack (false positives)" in worse["reason"]
 
 
 def test_missing_baseline_scores_against_absolute_limits():
@@ -275,10 +304,21 @@ def test_custom_score_fn_still_overrides_damage():
 
 def test_ranked_against_baseline_rows():
     baseline = row(bias_pct=-20.0)
-    report = _report({"worse": [row(bias_pct=-21.0)]}, baseline_rows=[baseline])
-    ranked = report.ranked()
-    assert ranked["verdict"].iloc[0] == BROKE
-    assert ranked["reason"].iloc[0] == "underestimates the lift by about 21% (bias)"
+    report = _report(
+        {
+            "slightly_worse": [row(bias_pct=-21.0)],
+            "much_worse": [row(bias_pct=-30.0)],
+        },
+        baseline_rows=[baseline],
+    )
+    ranked = report.ranked().set_index("attack")
+    assert ranked.loc["slightly_worse", "verdict"] == HELD
+    assert ranked.loc["much_worse", "verdict"] == BROKE
+    assert ranked.loc["much_worse", "reason"] == (
+        "makes an existing problem worse: underestimates the lift by about "
+        "30% vs 20% with no attack (bias)"
+    )
+    assert list(report.ranked()["attack"]) == ["much_worse", "slightly_worse"]
 
 
 def test_damage_score_and_passes_keep_their_one_argument_forms():
