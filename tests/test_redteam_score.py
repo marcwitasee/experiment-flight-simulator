@@ -443,3 +443,105 @@ def test_fix_is_none_for_held_couldnt_score_and_rejected_attacks():
     assert suggest_fix_for_attack(bad_report, bad_attack) is None
     rejected = AttackResult(held_attack.idea, "rejected", error="moves_results: x")
     assert suggest_fix_for_attack(held_report, rejected) is None
+
+
+def _crash_table(verdicts):
+    import pandas as pd
+
+    return pd.DataFrame(
+        [
+            {"design": design, "problem": "spillover", "verdict": verdict}
+            for design, verdict in verdicts.items()
+        ]
+    )
+
+
+def test_fix_with_crash_table_prefers_a_survivor_that_holds_up():
+    # Both alternatives survive the attack, but the crash test flags Split
+    # people (spillover) and only Split whole regions holds up.
+    report, attack = _fix_report(
+        [
+            row(design="switchback", bias_pct=-30.0),
+            row(design="user_level", bias_pct=2.0),
+            row(design="geo", bias_pct=1.0),
+        ]
+    )
+    crash = _crash_table({
+        "switchback": "works",
+        "user_level": "breaks_at_smallest",
+        "geo": "never_breaks",
+    })
+    assert suggest_fix_for_attack(report, attack, crash_table=crash) == (
+        "Use Split whole regions — it held against this attack and holds up in "
+        "the crash test"
+    )
+    assert suggest_fix_for_attack(
+        report, attack, group_label="city", crash_table=crash
+    ) == (
+        "Use Split whole cities — it held against this attack and holds up in "
+        "the crash test"
+    )
+
+
+def test_fix_with_crash_table_allows_non_breaking_verdicts():
+    for verdict in ("works", "never_breaks", "underpowered", "not_applicable",
+                    "needs_turns"):
+        report, attack = _fix_report(
+            [
+                row(design="switchback", bias_pct=-30.0),
+                row(design="user_level", bias_pct=2.0),
+            ],
+            designs=["switchback", "user_level"],
+        )
+        crash = _crash_table({"switchback": "works", "user_level": verdict})
+        assert suggest_fix_for_attack(report, attack, crash_table=crash) == (
+            "Use Split people — it held against this attack and holds up in the "
+            "crash test"
+        ), verdict
+
+
+def test_fix_with_crash_table_is_honest_when_every_survivor_breaks_elsewhere():
+    report, attack = _fix_report(
+        [
+            row(design="switchback", bias_pct=-30.0),
+            row(design="user_level", bias_pct=2.0),
+            row(design="geo", bias_pct=1.0),
+        ]
+    )
+    for verdict in ("breaks_at_smallest", "breaks_past", "cant_run"):
+        crash = _crash_table({
+            "switchback": "works",
+            "user_level": verdict,
+            "geo": "breaks_past",
+        })
+        assert suggest_fix_for_attack(report, attack, crash_table=crash) == (
+            "Use Split people — it held against this attack, but it breaks "
+            "elsewhere (see the crash test)"
+        ), verdict
+
+
+def test_fix_with_crash_table_keeps_honest_message_when_no_survivor():
+    report, attack = _fix_report(
+        [
+            row(design="switchback", bias_pct=-30.0),
+            row(design="user_level", bias_pct=-25.0),
+        ],
+        designs=["switchback", "user_level"],
+    )
+    crash = _crash_table({"switchback": "works", "user_level": "never_breaks"})
+    assert suggest_fix_for_attack(report, attack, crash_table=crash) == (
+        "No simulated design held — treat as a remaining risk"
+    )
+
+
+def test_fix_without_crash_table_keeps_the_old_behavior():
+    report, attack = _fix_report(
+        [
+            row(design="switchback", bias_pct=-30.0),
+            row(design="user_level", bias_pct=2.0),
+        ],
+        designs=["switchback", "user_level"],
+    )
+    assert suggest_fix_for_attack(report, attack, crash_table=None) == (
+        "Use Split people — it held against this attack"
+    )

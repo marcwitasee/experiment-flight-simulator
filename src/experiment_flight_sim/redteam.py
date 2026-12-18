@@ -398,10 +398,25 @@ class RedTeamReport:
         return frame.drop(columns=["_order", "_damage_key"]).reset_index(drop=True)
 
 
+# Crash-test verdicts that flag a design as breaking under some problem.
+_CRASH_BREAKING_VERDICTS = frozenset({"breaks_at_smallest", "breaks_past", "cant_run"})
+
+
+def _crash_test_breaks(crash_table: Any, design: str) -> bool:
+    """True when the crash test flags ``design`` as breaking anywhere."""
+    if crash_table is None or getattr(crash_table, "empty", True):
+        return False
+    if "design" not in crash_table.columns or "verdict" not in crash_table.columns:
+        return False
+    rows = crash_table[crash_table["design"] == design]
+    return any(str(verdict) in _CRASH_BREAKING_VERDICTS for verdict in rows["verdict"])
+
+
 def suggest_fix_for_attack(
     report: RedTeamReport,
     attack: AttackResult,
     group_label: str = "",
+    crash_table: Any = None,
 ) -> str | None:
     """Plain-language fix for a valid attack that broke the recommended design.
 
@@ -410,10 +425,17 @@ def suggest_fix_for_attack(
 
     - the first alternative design (in ``report.designs`` order) that HELD is
       suggested: "Use Split whole regions — it held against this attack";
+    - with ``crash_table`` (the ``crash_test_summary`` DataFrame), prefer an
+      attack survivor the crash test does not flag as breaking ("... — it held
+      against this attack and holds up in the crash test"); if every survivor
+      breaks somewhere in the crash test, say so: "... — it held against this
+      attack, but it breaks elsewhere (see the crash test)";
     - when no alternative held (or only the recommended design was simulated),
       says so honestly: "No simulated design held — treat as a remaining risk";
     - returns None when the attack is not a valid break of the recommended
       design (held, couldn't score, rejected, or not scored there).
+
+    ``crash_table=None`` keeps the earlier behavior (no crash-test check).
     """
     if attack.status != "valid":
         return None
@@ -430,14 +452,28 @@ def suggest_fix_for_attack(
         for design in rows_by_design
         if design not in candidates and design != recommended
     ]
+    survivors: list[str] = []
     for design in candidates:
         alt_row = rows_by_design.get(design)
         if alt_row is None:
             continue
         if score_row(alt_row, report.baseline_for(design))["verdict"] == HELD:
-            title = design_title(str(design), group_label)
-            return f"Use {title} — it held against this attack"
-    return "No simulated design held — treat as a remaining risk"
+            survivors.append(str(design))
+    if not survivors:
+        return "No simulated design held — treat as a remaining risk"
+    if crash_table is None:
+        return f"Use {design_title(survivors[0], group_label)} — it held against this attack"
+    healthy = [d for d in survivors if not _crash_test_breaks(crash_table, d)]
+    if healthy:
+        title = design_title(healthy[0], group_label)
+        return (
+            f"Use {title} — it held against this attack and holds up in the crash test"
+        )
+    title = design_title(survivors[0], group_label)
+    return (
+        f"Use {title} — it held against this attack, but it breaks elsewhere "
+        "(see the crash test)"
+    )
 
 
 # --------------------------------------------------------------------- propose
