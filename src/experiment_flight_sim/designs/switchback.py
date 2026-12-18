@@ -71,6 +71,15 @@ def estimate(data: pd.DataFrame, alpha: float = 0.05) -> dict:
     control_mean = cells.loc[cells["treated"] == 0, "outcome"].mean()
     if cells["treated"].nunique() < 2 or not control_mean > 0:
         return summarize(0.0, float("inf"), alpha)
+    # The effect must be identified against the fixed effects. With fewer than
+    # two time blocks present (e.g. a 7-day-block test looked at on day 6),
+    # every cluster has one arm for the whole view, so treated is collinear
+    # with the cluster dummies: pinv would return a meaningless coefficient
+    # with a too-small SE. Report "can't tell" instead (p = 1).
+    if cells["day"].nunique() < 2 or bool(
+        (cells.groupby("cluster_id", sort=False)["treated"].nunique() <= 1).all()
+    ):
+        return summarize(0.0, float("inf"), alpha)
 
     coef, se_coef = _ols_hc1_first(cells)
     return summarize(coef / control_mean, se_coef / control_mean, alpha)

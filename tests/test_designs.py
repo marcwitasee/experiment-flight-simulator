@@ -4,6 +4,7 @@ No failure, fixed seed, 500 runs: bias < 5% of the true effect, CI coverage
 93–97%, false-positive rate under the null 3–7%.
 """
 
+import math
 import types
 
 import pytest
@@ -88,3 +89,27 @@ def test_switchback_rejects_days_under_two_blocks():
     data = generate_data(spec, rng)
     with pytest.raises(ValueError, match="switchback needs at least 2 time blocks"):
         switchback.assign(data, spec, rng)
+
+
+def test_switchback_estimate_cant_tell_when_effect_is_not_identified():
+    """A 7-day-block test looked at on day 6 has one time block: every cluster
+    has a single arm, so treated is collinear with the cluster fixed effects."""
+    import numpy as np
+
+    from experiment_flight_sim.data import apply_effect, draw_outcomes, generate_data
+    from experiment_flight_sim.validation import VALIDATION_SPEC
+
+    rng = np.random.default_rng(0)
+    spec = {**VALIDATION_SPEC, "days": 28, "block_days": 7}
+    data = generate_data(spec, rng, grain="cluster", bin_edges=range(1, 28))
+    data["treated"] = switchback.assign(data, spec, rng)
+    data = draw_outcomes(apply_effect(data, 0.0), rng)
+
+    early = switchback.estimate(data[data["day"] <= 6], 0.05)
+    assert early["p_value"] == 1.0
+    assert math.isinf(early["se"]) and early["se"] > 0
+    assert early["ci_low"] == float("-inf") and early["ci_high"] == float("inf")
+
+    # From day 13 two blocks are present, so the effect is identified again.
+    later = switchback.estimate(data[data["day"] <= 13], 0.05)
+    assert math.isfinite(later["se"]) and later["se"] > 0

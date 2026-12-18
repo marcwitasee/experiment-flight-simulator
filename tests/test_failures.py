@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from experiment_flight_sim.designs import switchback, user_level
-from experiment_flight_sim.engine import cell_metrics
+from experiment_flight_sim.engine import cell_metrics, simulate_runs
 from experiment_flight_sim.failures import carryover, peeking, spillover, srm
 from experiment_flight_sim.intake import SIMULATION_DEFAULTS
 from experiment_flight_sim.sweeps import sweep_block_days
@@ -46,6 +46,14 @@ def test_srm_biases_upward():
 
 def test_peeking_inflates_false_positives():
     assert _metrics(user_level, peeking, peek_daily=7)["false_positive_rate"] > 0.08
+
+
+def test_switchback_long_blocks_early_peek_is_not_a_false_win():
+    """7-day blocks checked at day 6 (2 looks) have one block at look 1, so
+    the effect is not identified: FPR must stay near 5%, not ~80%."""
+    spec = {**SPEC, "block_days": 7, "peek_daily": 2, "true_effect": 0.0}
+    runs = simulate_runs(switchback, peeking, spec, 0.0, 200, np.random.default_rng(5))
+    assert runs["significant"].mean() <= 0.12
 
 
 def test_carryover_biases_short_switchback_blocks_down():
