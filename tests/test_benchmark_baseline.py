@@ -485,7 +485,29 @@ def test_ours_arm_with_no_runnable_design_is_recorded():
         )
     )
     result = bb.run_ours_arm(BY_ID["S2"], fake, n_runs=5, seed=42)
-    # cuped is not simulated yet, so the plan falls back to the deterministic rules.
+    # cuped is a real design now, so the model's plan is kept as-is.
+    assert result["plan"]["designs"] == ["cuped"]
+    assert result["design"] == "cuped"
+
+
+def test_ours_arm_with_infeasible_plan_falls_back():
+    # S2 has one group, so switchback (>= 2 groups) is infeasible: the plan
+    # falls back to the deterministic rules.
+    fake = bb.RecordingNexus(
+        bb.FakeNexus(
+            turns=[
+                {
+                    "fields": bb.offline_fields_for(BY_ID["S2"]),
+                    "declined": [],
+                    "conflicts": [],
+                    "reply": "I have everything I need — confirm the setup below.",
+                    "ready": True,
+                }
+            ],
+            plan={"designs": ["switchback"], "failures": ["none"], "notes": []},
+        )
+    )
+    result = bb.run_ours_arm(BY_ID["S2"], fake, n_runs=5, seed=42)
     assert result["plan"]["designs"] == ["user_level"]
     assert result["design"] == "user_level"
 
