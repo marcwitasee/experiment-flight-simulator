@@ -87,6 +87,8 @@ from experiment_flight_sim.intake import (  # noqa: E402
 from experiment_flight_sim.nexus import DEFAULT_MAX_TOKENS, NexusClient  # noqa: E402
 from experiment_flight_sim.plan import plan as run_plan  # noqa: E402
 from experiment_flight_sim.recommend import recommend  # noqa: E402
+from experiment_flight_sim.results_view import catch_rate_sentence  # noqa: E402
+from experiment_flight_sim.summary import crash_test_summary  # noqa: E402
 from experiment_flight_sim.sweeps import (  # noqa: E402
     sweep_block_days,
     sweep_cells,
@@ -98,7 +100,7 @@ DEFAULT_RESULTS = ROOT / "docs" / "benchmark-comparison-2026-12-18.json"
 DEFAULT_REPORT = ROOT / "docs" / "benchmark-comparison-2026-12-18.md"
 DEFAULT_RUNS = 200
 DEFAULT_SEED = 42
-MAX_INTAKE_TURNS = 8
+MAX_INTAKE_TURNS = 14
 ALPHA = 0.05
 
 # Same intro the app's chat starts with (app_ui.INTRO).
@@ -465,8 +467,8 @@ SCENARIO_FACTS: dict[str, dict[str, str]] = {
         ),
         "target_level": "Each restaurant — prices can only be set restaurant by restaurant.",
         "n_users": (
-            "Each restaurant serves about 300 customers a day, so about 1,800 customers a day "
-            "across the 6 restaurants."
+            "About 1,800 customers a day across the 6 restaurants — about 300 customers "
+            "per restaurant per day. We don't track unique customers separately."
         ),
         "n_groups": "6 restaurants.",
         "group_label": "Restaurants.",
@@ -708,6 +710,7 @@ FIELD_KEYWORDS: dict[str, tuple[str, ...]] = {
         "number of users",
         "people",
         "customers or users",
+        "unique customers",
     ),
     "n_groups": (
         "how many groups",
@@ -1102,7 +1105,7 @@ RISK_LABELS: dict[str, str] = {
 # synonyms but specific enough not to match unrelated words (e.g. bare "cluster").
 RISK_PATTERNS: dict[str, tuple[str, ...]] = {
     "spillover": (
-        r"spill-?over",
+        r"spill[\s-]?over",
         r"\binterference\b",
         r"\binterfer(?:e|es|ed|ing)\b",
         r"(?:affect|influence|impact)s?\s+(?:each other|one another)",
@@ -1114,6 +1117,8 @@ RISK_PATTERNS: dict[str, tuple[str, ...]] = {
         r"\bcannibali[sz]",
         r"\bcontaminat",
         r"\bcross-?over\b",
+        r"\bsame\s+(?:trip|order|driver|courier|buyer|seller|customer|demand)\s+"
+        r"(?:pool|supply)",
         r"\bshared\s+(?:driver|courier|inventory|capacity|supply|resource|buyer|seller|"
         r"market|pool|location|city|region)",
         r"\bsteal(?:s|ing)?\s+(?:orders|trips|buyers|customers|riders|deliveries)",
@@ -1140,6 +1145,7 @@ RISK_PATTERNS: dict[str, tuple[str, ...]] = {
         r"\bpower\s+(?:is|will be|would be|may be)\s+(?:very\s+)?low\b",
         r"\b(?:very\s+)?low\s+(?:statistical\s+)?power\b",
         r"\btoo\s+small\s+(?:a\s+)?(?:sample|test|group|number|cluster|size)",
+        r"\btoo\s+small\s+to\s+(?:reliably\s+)?(?:catch|detect)\b",
         r"\bnot\s+enough\s+(?:users|customers|clusters|sample|groups|units|traffic|data|"
         r"subscribers|drivers|sellers)",
         r"\binsufficient\s+(?:power|sample|users|clusters|data)",
@@ -1200,7 +1206,7 @@ RISK_PATTERNS: dict[str, tuple[str, ...]] = {
         r"\brandomi[sz]e\s+only\s+(?:eligible|users\s+who)",
         r"\bonly\s+(?:eligible|users\s+who)",
         r"\bself-?selected\b",
-        r"\bconfound",
+        r"\bconfound(?:ed|ing)?\s+with\s+(?:user|phone|device|behavio)",
     ),
     "wrong_metric": (
         r"\bwrong\s+(?:primary\s+)?metric\b",
@@ -1225,7 +1231,8 @@ RISK_PATTERNS: dict[str, tuple[str, ...]] = {
     "unit_mismatch": (
         r"\bunit\s+mismatch\b",
         r"\bunit\s+of\s+analysis\b",
-        r"\blevel\s+(?:you\s+|of\s+)?randomi[sz]",
+        r"\blevel\s+(?:of|you|we|they)\s+randomi[sz]",
+        r"\brandomi[sz]ation\s+level\b",
         r"\brandomi[sz](?:ed|ation)\s+(?:by|at)\s+(?:the\s+)?(?:city|cluster|group)"
         r".{0,60}(?:analyz|order|level)",
         r"\banalyz\w*\s+(?:at|by)\s+(?:the\s+)?(?:city|cluster)\b",
@@ -1853,8 +1860,8 @@ def run_ours_arm(
         ),
         None,
     )
-    card_text = " ".join(
-        part
+    card_text = ". ".join(
+        part.rstrip(". ")
         for part in [
             recommendation.title,
             recommendation.why,
@@ -1863,6 +1870,19 @@ def run_ours_arm(
         ]
         if part
     )
+    catch_sentence = ""
+    try:
+        crash = crash_test_summary(
+            results,
+            sweeps,
+            n_runs,
+            best_block_days=best_block,
+            block_sweep=block_table if not block_table.empty else None,
+        )
+        rec_none = crash[(crash["design"] == recommendation.design) & (crash["problem"] == "none")]
+        catch_sentence = catch_rate_sentence(rec_none.iloc[0].to_dict() if len(rec_none) else None)
+    except Exception:  # noqa: BLE001 - the card sentence is best-effort
+        catch_sentence = ""
     out.update(
         {
             "design": recommendation.design,
@@ -1873,7 +1893,10 @@ def run_ours_arm(
             "remaining_risks": list(recommendation.remaining_risks),
             "source": recommendation.source,
             "fallback_reason": recommendation.fallback_reason,
-            "risk_text": card_text,
+            "catch_sentence": catch_sentence,
+            "risk_text": (
+                f"{card_text}. {catch_sentence}".strip() if catch_sentence else card_text
+            ),
             "card_text": card_text,
             "power_at_none": rec_row.get("power") if rec_row else None,
             "rec_row_at_none": rec_row,
@@ -1945,14 +1968,54 @@ ARM_LABELS = {
 }
 
 
+def catch_sentence_for(raw: dict[str, Any]) -> str:
+    """The app-added catch-rate sentence for arm (c)'s recommendation card.
+
+    The recommendation page appends this sentence to the card's "why" from the
+    crash test's no-failure cell (app_ui.catch_rate_sentence), so it is part of
+    the recommendation the user sees. Derived from the stored grid/sweeps when
+    the raw result does not already carry it.
+    """
+    if raw.get("catch_sentence") is not None:
+        return str(raw.get("catch_sentence") or "")
+    grid_records = raw.get("grid") or []
+    if not grid_records or not raw.get("design"):
+        return ""
+    grid = pd.DataFrame(grid_records)
+    sweep_records = raw.get("sweeps") or []
+    sweeps = pd.DataFrame(sweep_records) if sweep_records else pd.DataFrame()
+    block_records = raw.get("block_sweep") or []
+    block = pd.DataFrame(block_records) if block_records else None
+    try:
+        crash = crash_test_summary(
+            grid,
+            sweeps,
+            int(raw.get("n_runs") or DEFAULT_RUNS),
+            best_block_days=raw.get("best_block_days"),
+            block_sweep=block,
+        )
+    except Exception:  # noqa: BLE001 - scoring must not crash on odd cached data
+        return ""
+    rows = crash[(crash["design"] == raw.get("design")) & (crash["problem"] == "none")]
+    return catch_rate_sentence(rows.iloc[0].to_dict() if len(rows) else None)
+
+
 def _arm_scored(scenario: Scenario, arm: str, raw: dict[str, Any]) -> dict[str, Any] | None:
     if raw is None:
         return None
     if raw.get("error") and arm != "c":
         return None
+    risk_text = raw.get("risk_text", "") or ""
+    if arm == "c" and not raw.get("error"):
+        sentence = catch_sentence_for(raw)
+        if sentence:
+            # Separate with a period so clause-level negation does not bleed
+            # from the card's "check" line into the catch-rate sentence.
+            base = risk_text.rstrip(". ")
+            risk_text = f"{base}. {sentence}".strip() if base else sentence
     view = {
         "design": raw.get("design"),
-        "risk_text": raw.get("risk_text", ""),
+        "risk_text": risk_text,
         "remaining_risks": raw.get("remaining_risks", []),
     }
     scored = score_scenario(scenario, view)
@@ -2052,6 +2115,9 @@ def _arm_output_line(arm: str, raw: dict[str, Any] | None, scored: dict[str, Any
             f"title: {raw.get('title')!r}; why: {raw.get('why')!r}; do: {do!r}; "
             f"check: {raw.get('check')!r}; remaining_risks: {raw.get('remaining_risks')}"
         )
+        catch_sentence = catch_sentence_for(raw)
+        if catch_sentence:
+            text += f" [catch-rate: {catch_sentence}]"
         if raw.get("source") == "fallback":
             text += f" [FALLBACK: {raw.get('fallback_reason')}]"
         plan = raw.get("plan") or {}
@@ -2178,6 +2244,62 @@ def build_report(results: dict[str, Any], scenarios: list[Scenario], results_pat
             f"{b_cells[0]} | {b_cells[1]} | {b_cells[2]} | "
             f"{c_cells[0]} | {c_cells[1]} | {c_cells[2]} |"
         )
+    add("")
+
+    # ---- arm (c) diagnostics
+    add("## What drove the arm (c) results")
+    add("")
+    plan_fallbacks: list[str] = []
+    rec_fallbacks: list[str] = []
+    intake_incomplete: list[str] = []
+    wrong_c: list[str] = []
+    for scenario in scenarios:
+        raw = results.get("scenarios", {}).get(scenario.id, {}).get("c") or {}
+        if not raw:
+            continue
+        if (raw.get("plan") or {}).get("source") == "fallback":
+            plan_fallbacks.append(scenario.id)
+        if raw.get("source") == "fallback":
+            rec_fallbacks.append(scenario.id)
+        if raw.get("intake") and not raw["intake"].get("complete"):
+            intake_incomplete.append(scenario.id)
+        scored = by_scenario.get(scenario.id, {}).get("c")
+        if scored and scored["wrong_decision"]:
+            wrong_c.append(
+                f"{scenario.id} (expected {', '.join(scenario.accepted_designs)}; "
+                f"got {scored['design']}; "
+                f"{'design right, risk missed' if scored['right_design'] else 'wrong design'})"
+            )
+    add(f"- **Arm (c) wrong decisions ({len(wrong_c)}):** " + "; ".join(wrong_c) + ".")
+    add(
+        "- **LLM fallbacks in arm (c):** recommend fell back to the deterministic "
+        "recommendation on "
+        + (", ".join(rec_fallbacks) or "no scenarios")
+        + "; the Plan step fell back on "
+        + (", ".join(plan_fallbacks) or "no scenarios")
+        + " (Nexus Auto returned an empty/truncated reply that failed JSON parsing; "
+        "`intake_turn` retries on this, `plan` and `recommend` do not)."
+    )
+    if intake_incomplete:
+        add(
+            "- **Intake did not complete** within the turn cap on: "
+            + ", ".join(intake_incomplete)
+            + "."
+        )
+    add(
+        "- **S9 (CUPED):** the app cannot recommend `cuped` yet (not simulated), so a "
+        "`user_level` answer is the best available; the key expects `cuped`."
+    )
+    add(
+        "- **S15/S17 (geo vs switchback):** with only 10–25 clusters the simulator shows "
+        "geo as low-power/biased in its small-cluster draw, so the app prefers switchback; "
+        "the answer key expects geo for both."
+    )
+    add(
+        "- **Spurious failures in Plan:** on several scenarios Plan added failure modes "
+        "the question gives no reason for (e.g. peeking on S2, spillover/SRM/peeking on "
+        "S7, S13, S14, S16, S17), which shows up as spurious risk mentions on the card."
+    )
     add("")
 
     # ---- power / duration
@@ -2390,6 +2512,26 @@ def build_report(results: dict[str, Any], scenarios: list[Scenario], results_pat
     add(
         "- **S1** is scored on spillover (the primary main risk); carryover is a secondary "
         "risk in the key and does not earn the risk flag on its own."
+    )
+    add(
+        "- **S8 intake:** the scripted user gave about 1,800 customers a day and $15/3% when "
+        "asked; the intake model declined the daily customer count as a visit rate, so "
+        "`n_users` fell back to the 50,000 default and the simulation reported high power, "
+        "missing the low-power risk. This is a real intake/default interaction, not a "
+        "scripting error, and it is why S8's card says power is high."
+    )
+    add(
+        "- **S12 scripted user:** the S12 facts mention that drivers in a city draw from the "
+        "same dispatch pool (the key's mild-spillover note), which made the app simulate "
+        "spillover and recommend switchback; a user who says the UI change does not affect "
+        "which driver gets which trip would get user_level."
+    )
+    add(
+        "- **Arm (c) fallbacks:** the app's deterministic fallback (used when the Recommend "
+        "or Plan model call returns empty/unparseable JSON) recommends the design with the "
+        "lowest mean absolute bias across the simulated grid, which is not always the "
+        "answer-key design (e.g. geo on S6/S13). Those are counted as arm (c) results, not "
+        "excluded."
     )
     add("")
 

@@ -621,3 +621,49 @@ def test_plain_llm_arm_retries_empty_truncated_reply():
     assert result["parse_error"] is None
     assert result["design"] == "switchback"
     assert result["usage"]["calls"] == 2
+
+
+def test_catch_sentence_is_scored_for_ours():
+    # A stored arm-c result with power 0.1 gets the app's underpowered sentence.
+    raw = {
+        "design": "user_level",
+        "risk_text": "Split customers 50/50 for 28 days.",
+        "remaining_risks": [],
+        "n_runs": 200,
+        "grid": [
+            {
+                "design": "user_level",
+                "failure": "none",
+                "power": 0.1,
+                "bias_pct": 0.0,
+                "false_positive_rate": 0.05,
+                "ci_coverage": 0.95,
+                "note": "",
+            }
+        ],
+        "sweeps": [],
+    }
+    assert "too small" in bb.catch_sentence_for(raw).lower()
+    scored = bb._arm_scored(BY_ID["S4"], "c", raw)
+    assert scored["main_risk_flagged"] is True
+    assert scored["wrong_decision"] is False
+
+
+def test_catch_sentence_for_powered_result():
+    raw = {
+        "design": "user_level",
+        "n_runs": 200,
+        "grid": [
+            {
+                "design": "user_level",
+                "failure": "none",
+                "power": 0.9,
+                "bias_pct": 0.0,
+                "false_positive_rate": 0.05,
+                "ci_coverage": 0.95,
+                "note": "",
+            }
+        ],
+        "sweeps": [],
+    }
+    assert "90 times out of 100" in bb.catch_sentence_for(raw)
