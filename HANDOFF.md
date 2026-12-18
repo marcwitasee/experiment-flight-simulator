@@ -9,6 +9,69 @@ in the deployed app), then starts.
 
 ---
 
+## 2026-12-18 · Stats lead · ~2.5 h (late shift) (branch `stats-thursday`)
+
+**Done**
+- **Red team damage score:** `score_row` uses noise-aware `pass_limits` and a
+  baseline-relative rule. When the baseline already fails a metric, the attack
+  must be at least one full extra limit worse to count. Verdicts are
+  broke / held / couldn't score, each with a plain-language reason (formal
+  term in parentheses). There's a 300% plausibility cap. Ranking is against
+  the recommended design only.
+- His `results_view.py` red-team card now uses these verdicts (I edited it
+  during the merge).
+- **Geo design-effect test + `analytic.geo_design_effect`:** ~72× noisier than
+  splitting customers at app defaults. The ICC of 0.027 comes from our
+  `CLUSTER_SD = 0.15` assumption, not real data.
+- Merged `main` into `stats-thursday` (`422f246`), 334 tests passing.
+- **Benchmark rules:** his 4 conflicts resolved. S6 now expects `user_level`.
+  S11 is graded on the outcome, not on module choices. New R13 card format.
+- `recommend.py` jargon check now ignores formal terms in parentheses, with
+  tests. (His check: text inside parentheses is skipped; jargon outside is
+  still rejected, so the Recommend prompt and R13 allow e.g. "underestimates
+  the lift (bias)".)
+- **Switchback × peeking audit:** 1-day blocks match theory. 7-day blocks had
+  a bug: the first look (day 6) has only one block, so the effect isn't
+  identified and it gave 80% fake wins. Fixed with a can't-tell guard
+  (p = 1); now 7% at 2 looks. Rerun at 800 runs: day 6 is now 0%, and the
+  other looks are unchanged.
+- Caveat: 7-day switchback is slightly conservative, with end-only FPR ~3%
+  (vs 5%), likely because the SE is per city-day rather than per city-week.
+  Safe direction; recheck in Saturday's audit.
+
+**In progress**
+- Nothing mid-flight; branch `stats-thursday` is ready for review and merge.
+
+**Tests**: 338 passing locally (full suite on `39f4294`, ~6 min); ruff clean.
+CI on `39f4294` (newest commit): green (ruff + pytest).
+
+**Decisions made** (and why)
+- The benchmark answer key grades what a good statistician concludes, never
+  internal module choices.
+- Plan 3–5 held-out scenarios after the freeze, reported separately in the
+  README.
+- Peeking is framed as "stopping early when it looks good", not "looking".
+  Card wording is drafted; I'll implement it Friday.
+
+**Questions for you / blocked on**
+- Default red-team attacks are very aggressive (~7,608% bias) and now land as
+  "couldn't score" under the 300% cap. Should you tone down the default
+  intensities, or should I change the cap?
+- OK with my edits to `results_view.py` and the `recommend.py` jargon check?
+- Is the benchmark comparison (power calculator / plain LLM / ours,
+  wrong-decision rate) still on your Friday list? The answer key is signed
+  off.
+- Could the intake peeking question become "How often will you check, and
+  would you stop early if it looked good?"
+
+**Start here next shift**
+- Stats lead: wording batch (peeking card + label, geo carryover "doesn't
+  apply", SRM card follows the risk rating), then CUPED, then the golden
+  rerun S1–S5.
+- Eng lead: review and merge the `stats-thursday` PR, then reboot the app.
+
+---
+
 ## 2026-12-17 · Eng lead · results mockups, risk ratings, geo live
 
 **Done** (all merged to `main`, pushed at `a0b0450`; CI green; 307 passing locally, ruff clean)
@@ -59,11 +122,6 @@ in the deployed app), then starts.
   already sets BLAS threads to 1 in workers. No change needed (S1 local:
   grid 21.5 s, sweeps 91.5 s, block sweep 6.5 s).
 - Live red team harness kept in `scripts/live_redteam_harness.py`.
-- **Stats lead note (2026-12-18):** `recommend.py`'s jargon check now ignores
-  text inside parentheses (still rejects jargon outside), so the Recommend
-  prompt and benchmark rule R13 allow a formal term after the plain words
-  (e.g. "underestimates the lift (bias)"). Tests added in
-  `tests/test_recommend.py`.
 
 **In progress**
 - Nothing mid-flight. Both agent sessions idle, worktrees cleaned up.
