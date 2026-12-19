@@ -298,7 +298,7 @@ def judge_one(
 def load_judged(path: Path) -> dict[str, Any]:
     if path.is_file():
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("entries"), dict):
                 return data
         except json.JSONDecodeError:
@@ -309,7 +309,7 @@ def load_judged(path: Path) -> dict[str, Any]:
 def save_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)
 
 
@@ -810,8 +810,8 @@ def main(argv: list[str] | None = None) -> int:
     if not results_path.is_file():
         print(f"benchmark results JSON not found: {results_path}", file=sys.stderr)
         return 2
-    results = json.loads(results_path.read_text())
-    scenarios = parse_scenarios(args.scenarios.read_text())
+    results = json.loads(results_path.read_text(encoding="utf-8"))
+    scenarios = parse_scenarios(args.scenarios.read_text(encoding="utf-8"))
     if not scenarios:
         print(f"no scenarios parsed from {args.scenarios}", file=sys.stderr)
         return 2
@@ -872,7 +872,7 @@ def main(argv: list[str] | None = None) -> int:
         save_json(args.out, judged)
 
     report = build_report(
-        parse_scenarios(args.scenarios.read_text()),
+        parse_scenarios(args.scenarios.read_text(encoding="utf-8")),
         results,
         judged,
         results_path,
@@ -880,7 +880,7 @@ def main(argv: list[str] | None = None) -> int:
         note=args.note,
     )
     args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(report)
+    args.report.write_text(report, encoding="utf-8")
     print(f"Wrote {args.out}")
     print(f"Wrote {args.report}")
     return 0

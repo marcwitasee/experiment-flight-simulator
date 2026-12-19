@@ -442,7 +442,10 @@ def test_fallback_plan_shows_reason_caption(monkeypatch):
     fake = _FakeNexus()
     fake.plan_text = "not json"
     _use_fake_nexus(monkeypatch, fake)
-    at = AppTest.from_file(APP, default_timeout=60)
+    # The fallback plan sweeps peeking + carryover over three designs (the
+    # model plan skips peeking), which takes ~85 s on Windows process spawn;
+    # ~20 s on Linux CI. 180 s keeps the assertions untouched.
+    at = AppTest.from_file(APP, default_timeout=180)
     at.run()
     _run_intake_to_results(at)
 
