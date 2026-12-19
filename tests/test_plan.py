@@ -10,6 +10,7 @@ from experiment_flight_sim.intake import plan_designs
 from experiment_flight_sim.plan import (
     PLAN_FAILURES,
     PLAN_MAX_TOKENS,
+    _clip,
     _plain_reason,
     build_messages,
     parse_plan,
@@ -394,3 +395,37 @@ def test_prompt_asks_for_plain_words_in_rationale_and_notes():
     assert "split whole groups (geo)" in prompt
     assert "CUPED (using past behavior)" in prompt
     assert "no past data on the same users was mentioned" in prompt
+
+
+def test_clip_cuts_at_a_word_boundary_with_an_ellipsis():
+    text = ("word " * 200).strip()
+    out = _clip(text, 50)
+    assert len(out) <= 50
+    assert out.endswith("…")
+    assert not out[:-1].endswith(" ")
+    # every kept token is a whole word
+    assert all(tok == "word" for tok in out[:-1].split())
+    assert _clip("short text", 50) == "short text"
+    assert _clip("  padded  ", 50) == "padded"
+
+
+def test_long_design_rationale_is_not_cut_mid_word():
+    long = (
+        "The fee change can in principle be shown to individual customers, so a "
+        "straight 50/50 split of people is possible, but customers in the same "
+        "city share the same couriers, so that split will leak the effect between "
+        "the two halves. With 20 whole cities available, we can also simulate "
+        "taking turns by city over time (switchback) and splitting whole cities "
+        "into treatment and control (geo), which are the realistic candidates "
+        "for a pricing change that affects a shared courier pool."
+    )
+    payload = {
+        "designs": ["user_level", "switchback"],
+        "failures": ["none", "spillover"],
+        "rationale": {"designs": long},
+        "notes": [],
+    }
+    result = parse_plan(payload, FACTS)
+    designs_text = result.rationale["designs"]
+    assert designs_text == long or designs_text.endswith("…")
+    assert "which are t" not in designs_text or "which are the" in designs_text

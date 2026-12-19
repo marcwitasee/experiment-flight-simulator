@@ -284,6 +284,23 @@ def test_step_bar_shows_during_intake_with_step_one_active(fake_nexus):
     assert html.count('class="efs-step todo"') == 4
 
 
+def test_intake_progress_line_uses_plain_field_names(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _start_intake(at)
+    at.chat_input[0].set_value("Test a new checkout button on purchase rate.").run()
+
+    assert not at.exception
+    captions = "\n".join(c.value for c in at.caption)
+    assert "Got so far:" in captions
+    assert "number of people" in captions and "smallest lift" in captions
+    # No raw schema keys or the old debug label.
+    for raw in ("n_users", "minimum_effect_pct", "target_level", "Extracted:"):
+        assert raw not in captions
+    markdown = "\n".join(m.value for m in at.markdown)
+    assert "Extracted:" not in markdown
+
+
 def test_confirm_card_carries_pre_period_data(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()

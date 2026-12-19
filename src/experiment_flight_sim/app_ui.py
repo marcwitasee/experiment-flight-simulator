@@ -98,6 +98,32 @@ TARGET_LEVEL_LABELS = {
     "location": "Each store or region",
     "everyone": "Everyone at once",
 }
+# Plain names for the intake fields in the progress line under the chat (the
+# raw keys like ``n_users_basis`` read like a debug dump).
+FIELD_LABELS = {
+    "business_type": "business",
+    "change": "change",
+    "metric": "metric",
+    "metric_unit": "metric unit",
+    "metric_type": "metric type",
+    "baseline": "current value",
+    "baseline_period": "time period",
+    "minimum_effect_pct": "smallest lift",
+    "interference": "what's shared",
+    "target_level": "assignment level",
+    "n_users": "number of people",
+    "duration_days": "test length",
+    "n_groups": "number of groups",
+    "group_label": "group name",
+    "group_size": "people per group",
+}
+
+
+def _field_list(names) -> str:
+    """Plain, comma-separated field names; optional context fields are skipped."""
+    return ", ".join(FIELD_LABELS[name] for name in names if name in FIELD_LABELS)
+
+
 # Plain descriptions for the sweep headings in "See the math" (no raw keys).
 SWEEP_PARAM_LABELS = {
     "spillover_leak": "share of the lift leaking",
@@ -483,18 +509,21 @@ def main() -> None:
                 st.warning(conflict["question"])
             else:
                 st.warning(
-                    f"Unresolved discrepancy on **{conflict['field']}**: earlier "
+                    "Unresolved discrepancy on "
+                    f"**{FIELD_LABELS.get(conflict['field'], conflict['field'])}**: earlier "
                     f"“{conflict['previous']}”, now “{conflict['new']}”."
                 )
 
         if intake.extracted or intake.pending():
-            filled = ", ".join(f"`{name}`" for name in intake.extracted) or "nothing yet"
-            line = f"**Extracted:** {filled}"
-            if intake.pending():
-                line += f" · missing: {', '.join(intake.pending())}"
-            if intake.declined:
-                line += f" · will default: {', '.join(intake.declined)}"
-            st.markdown(line)
+            filled = _field_list(intake.extracted) or "nothing yet"
+            line = f"**Got so far:** {filled}"
+            still_needed = _field_list(intake.pending())
+            if still_needed:
+                line += f" · **still needed:** {still_needed}"
+            defaulted_fields = _field_list(intake.declined)
+            if defaulted_fields:
+                line += f" · **will use a default for:** {defaulted_fields}"
+            st.caption(line)
 
         prompt = st.chat_input("Describe the experiment you want to run…")
         if prompt:

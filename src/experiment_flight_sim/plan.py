@@ -389,13 +389,29 @@ def _plain_reason(text: str) -> str:
         return original
 
 
+def _clip(text: str, limit: int) -> str:
+    """Shorten ``text`` to at most ``limit`` characters at a word boundary.
+
+    A hard character cut left the page showing half a word ("which are t");
+    cut at the last space before the limit and add an ellipsis instead.
+    """
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    space = cut.rfind(" ")
+    if space > limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:—-") + "…"
+
+
 def _clean_reason_map(raw: Any) -> dict[str, str]:
     if not isinstance(raw, Mapping):
         return {}
     out: dict[str, str] = {}
     for key, value in raw.items():
         if isinstance(key, str) and isinstance(value, str) and value.strip():
-            out[key.strip()] = _plain_reason(value)[:300]
+            out[key.strip()] = _clip(_plain_reason(value), 400)
     return out
 
 
@@ -405,7 +421,7 @@ def _clean_rationale(raw: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     designs = raw.get("designs")
     if isinstance(designs, str) and designs.strip():
-        out["designs"] = _plain_reason(designs)[:400]
+        out["designs"] = _clip(_plain_reason(designs), 700)
     included = _clean_reason_map(raw.get("failures_included"))
     left_out = _clean_reason_map(raw.get("failures_left_out"))
     if included:
@@ -423,7 +439,7 @@ def _clean_notes(raw: Any) -> list[str]:
     out: list[str] = []
     for item in raw:
         if isinstance(item, str) and item.strip():
-            text = _plain_reason(item)[:300]
+            text = _clip(_plain_reason(item), 400)
             if text and text not in out:
                 out.append(text)
         if len(out) >= 8:
