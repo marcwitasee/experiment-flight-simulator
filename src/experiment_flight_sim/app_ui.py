@@ -21,6 +21,12 @@ import pandas as pd
 import streamlit as st
 
 from experiment_flight_sim import RoutingLog, run_simulation
+from experiment_flight_sim.charts import (
+    RAW_METRICS,
+    block_length_chart,
+    raw_results_chart,
+    sweep_chart,
+)
 from experiment_flight_sim.intake import (
     INTERFERENCE_OPTIONS,
     PERIOD_LABELS,
@@ -1058,7 +1064,25 @@ def main() -> None:
                 "Coverage",
                 "Note",
             ]
-            st.dataframe(raw_grid, width="stretch", hide_index=True)
+            metric = st.selectbox(
+                "Metric",
+                options=list(RAW_METRICS),
+                format_func=RAW_METRICS.get,
+                key="raw_metric",
+            )
+            st.altair_chart(
+                raw_results_chart(
+                    results,
+                    metric=metric,
+                    design_labels=DESIGN_LABELS,
+                    failure_labels=FAILURE_LABELS,
+                ),
+                width="stretch",
+            )
+            with st.expander("Show table details", expanded=False):
+                st.dataframe(raw_grid, width="stretch", hide_index=True)
+
+        show_fpr = False
 
         if not sweeps.empty:
             st.subheader("Failure intensity sweeps")
@@ -1069,6 +1093,11 @@ def main() -> None:
                 "widens at fewer runs). Break-even is the lowest intensity from which "
                 "every higher intensity also fails."
             )
+            show_fpr = st.toggle("Show false-positive rate too", key="show_fpr")
+            if show_fpr:
+                st.caption(
+                    "Solid lines show bias %; dashed lines show the false-positive rate %."
+                )
             for failure, (param, values) in FAILURE_SWEEPS.items():
                 group = sweeps[sweeps["failure"] == failure]
                 if group.empty:
@@ -1118,7 +1147,17 @@ def main() -> None:
                     "Breaks",
                     "Reason",
                 ]
-                st.dataframe(table, width="stretch", hide_index=True)
+                st.altair_chart(
+                    sweep_chart(
+                        sweeps,
+                        failure,
+                        show_fpr=show_fpr,
+                        design_labels=DESIGN_LABELS,
+                    ),
+                    width="stretch",
+                )
+                with st.expander("Show table details", expanded=False):
+                    st.dataframe(table, width="stretch", hide_index=True)
 
         if not block_table.empty:
             st.subheader("Switchback block length")
@@ -1142,7 +1181,14 @@ def main() -> None:
                 "Coverage",
                 "False-positive rate",
             ]
-            st.dataframe(block_display, width="stretch", hide_index=True)
+            st.altair_chart(
+                block_length_chart(
+                    block_table, best_block_days=best_block, show_fpr=show_fpr
+                ),
+                width="stretch",
+            )
+            with st.expander("Show table details", expanded=False):
+                st.dataframe(block_display, width="stretch", hide_index=True)
             if best_block is not None:
                 st.caption(f"Recommended block length: {best_block} days.")
             if block_note:
