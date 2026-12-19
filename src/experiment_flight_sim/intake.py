@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,6 +30,12 @@ PERIOD_LABELS: dict[str, str] = {
 _DEFAULT_N_UNITS = 50_000
 _DEFAULT_N_CLUSTERS = 20
 _DEFAULT_DAYS = 28
+
+# The period a customer count was stated over. "total" is a plain headcount
+# for the whole test; the rest mean a rate ("1,800 customers a day"). A stated
+# count in another unit is kept with its basis instead of being declined —
+# declining it silently falls back to the 50,000 default (S8).
+N_USERS_BASES: tuple[str, ...] = ("total", *PERIOD_DAYS)
 
 SIMULATION_DEFAULTS: dict[str, Any] = {
     "n_users": _DEFAULT_N_UNITS,
@@ -76,6 +82,7 @@ INTAKE_DEFAULTS: dict[str, Any] = {
     "interference": ["unknown"],
     "target_level": "user",
     "n_users": _DEFAULT_N_UNITS,
+    "n_users_basis": "total",
     "n_groups": 1,
     "group_label": "",
     "group_size": None,
@@ -100,6 +107,7 @@ FIELD_NAMES: tuple[str, ...] = (
     "n_groups",
     "group_label",
     "group_size",
+    "n_users_basis",
     "interference_note",
     "pre_period_data",
 )
@@ -122,7 +130,12 @@ CORE_FIELDS: tuple[str, ...] = (
 # Required only when interference is not "none" or target_level is not "user".
 GROUP_FIELDS: tuple[str, ...] = ("n_groups", "group_label")
 # Optional context, never blocking.
-OPTIONAL_FIELDS: tuple[str, ...] = ("group_size", "interference_note", "pre_period_data")
+OPTIONAL_FIELDS: tuple[str, ...] = (
+    "group_size",
+    "n_users_basis",
+    "interference_note",
+    "pre_period_data",
+)
 
 # Agent-only risk likelihood ratings (never part of the simulation contract).
 # Intake infers how likely each failure mode is for this user; the UI shows a
@@ -215,6 +228,10 @@ Return ONLY a single JSON object with these keys:
     (only the whole population at once)
   - "n_users": integer, how many people/customers can be assigned to an arm —
     never events (transactions, orders, visits, sessions)
+  - "n_users_basis": "total", "day", "week", "two_weeks", "month", or "year" —
+    the period the n_users count was stated over. Use "total" when the user
+    gave the count over the whole test or the whole customer base. Always send
+    it in the same "fields" object as n_users.
   - "n_groups": integer, how many groups at the target level (cities, stores,
     accounts, teams); 1 when there are no groups
   - "group_size": integer, typical number of users per group (optional)
@@ -280,6 +297,16 @@ Rules:
   yourself — do not multiply rates by days, stores or users; store only numbers
   the user stated. If the user gives only event volumes, ask how many unique
   customers that is, or record n_users in declined.
+- When the user states the customer count over a period (e.g. "300 customers a
+  day", "5,000 customers a week"), store that stated number in n_users and set
+  n_users_basis to that period — never rescale or multiply it yourself. Then
+  ask one follow-up: about how many unique customers is that over the whole
+  test? When the user answers, store that number with n_users_basis "total".
+- Never decline or omit n_users while the user has stated a customer count in
+  some period, even when they say they don't track unique customers: keep the
+  stated count with its n_users_basis, and say in your reply that the count is
+  per day / per week and that unique customers may differ. Record n_users in
+  declined only when no customer count in any unit was given.
 - Every value you acknowledge or use in "reply" MUST also appear in "fields"
   under its exact key. Acknowledging it in prose is not enough — if you say
   "50,000 customers", you must also set "fields": {"n_users": 50000}.
@@ -452,6 +479,18 @@ def _normalize_baseline_period(value: Any) -> str | None:
     return None
 
 
+def _normalize_n_users_basis(value: Any) -> str | None:
+    """The period a customer count was stated over (see N_USERS_BASES)."""
+    text = _clean_text(value)
+    if text is None:
+        return None
+    lowered = text.lower().replace("-", " ").replace("_", " ")
+    if lowered in ("total", "overall", "in total", "all", "whole test",
+                   "entire test", "all customers", "whole customer base"):
+        return "total"
+    return _normalize_baseline_period(lowered)
+
+
 def parse_extraction(payload: Any) -> dict[str, Any]:
     """Keep only known, valid fields from an LLM extraction payload."""
     if not isinstance(payload, Mapping):
@@ -497,6 +536,10 @@ def parse_extraction(payload: Any) -> dict[str, Any]:
         value = _to_number(payload.get(name))
         if value is not None and value > 0:
             out[name] = int(round(value))
+
+    basis = _normalize_n_users_basis(payload.get("n_users_basis"))
+    if basis:
+        out["n_users_basis"] = basis
 
     for name in ("group_label", "interference_note"):
         cleaned = _clean_text(payload.get(name))
@@ -837,6 +880,10 @@ class IntakeSession:
         for conflict in conflicts:
             fields.pop(conflict["field"], None)
         declined = [n for n in result.get("declined") or [] if n in FIELD_NAMES]
+        # A new n_users without a basis is a plain total: do not carry a
+        # previous per-period basis over to a fresh number.
+        if "n_users" in fields and "n_users_basis" not in fields:
+            fields["n_users_basis"] = "total"
 
         self.extracted.update(fields)
         for name in declined:
@@ -867,6 +914,11 @@ class IntakeSession:
         keys = ("n_users", "n_groups", "group_size")
         if any(k in new_fields for k in keys):
             self.conflicts = [c for c in self.conflicts if c.get("source") != "counts"]
+        if str(self.extracted.get("n_users_basis") or "total") != "total":
+            # A per-period count ("300 customers a day") is not a headcount,
+            # so the n_groups x group_size product check does not apply; the
+            # confirm-card note (n_users_note) explains what the number means.
+            return
         if not all(k in self.extracted for k in keys):
             return
         n_users = int(self.extracted["n_users"])
@@ -1007,6 +1059,49 @@ def describe_baseline(
         f"{value:g} per {label} means about {over:.2f} per unit "
         f"over your {int(n_days)}-day test"
     )
+
+
+def n_users_note(
+    values: Mapping[str, Any], *, defaulted: Sequence[str] = ()
+) -> str | None:
+    """Confirm-card note about the customer count; None when it is a plain total.
+
+    Two cases must never be silent (S8):
+
+    - the count was stated over a period ("about 1,800 customers a day"): the
+      simulation uses the stated number as the count of distinct customers —
+      the fewest it could be. If most are different people each period, the
+      real number over the test is higher (and the test would catch smaller
+      changes), so say so.
+    - the count was never given in any unit and will be filled from the
+      50,000 default: the power numbers depend directly on it, so the card
+      must say so loudly instead of silently running with a placeholder.
+    """
+    n_users = values.get("n_users")
+    basis = _normalize_n_users_basis(values.get("n_users_basis")) or "total"
+    if basis != "total" and isinstance(n_users, (int, float)) and n_users > 0:
+        count = int(n_users)
+        label = PERIOD_LABELS[basis]
+        days = int(values.get("duration_days") or 0)
+        upper = ""
+        if days > 0:
+            periods = max(1, round(days / PERIOD_DAYS[basis]))
+            upper = (
+                f" Over the {days}-day test the real number could be up to about "
+                f"{count * periods:,} if most are different people each {label}."
+            )
+        return (
+            f"You said about {count:,} customers per {label}. The simulation uses "
+            f"{count:,} as the number of distinct customers — the fewest it could "
+            f"be.{upper}"
+        )
+    if "n_users" in defaulted:
+        return (
+            f"No customer count was given, so {_DEFAULT_N_UNITS:,} is a placeholder. "
+            "How well the test can detect your effect depends directly on this "
+            "number — edit it if you can."
+        )
+    return None
 
 
 def to_simulation_spec(values: Mapping[str, Any]) -> dict[str, Any]:

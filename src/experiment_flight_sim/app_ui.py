@@ -30,6 +30,7 @@ from experiment_flight_sim.intake import (
     describe_baseline,
     fallback_question,
     intake_turn,
+    n_users_note,
     to_simulation_spec,
 )
 from experiment_flight_sim.labels import PROBLEM_TITLES, design_title
@@ -386,6 +387,11 @@ def main() -> None:
                     "Users in the test", min_value=1, max_value=100_000_000,
                     value=int(values["n_users"]), step=1_000,
                 )
+                # Never silently run on the default headcount or on a per-day
+                # figure nobody explained (S8): say what the number is.
+                users_note = n_users_note(values, defaulted=defaulted)
+                if users_note:
+                    col1.caption(users_note)
                 n_groups = col2.number_input(
                     "Number of groups", min_value=1, max_value=100_000,
                     value=int(values.get("n_groups") or 1), step=1,
@@ -408,6 +414,13 @@ def main() -> None:
                         "binary and amount metrics are recorded but results are approximate."
                     )
                 if st.form_submit_button("Run simulation", type="primary"):
+                    # A number the user typed on the card is a plain total; a
+                    # per-period basis only survives when the count is unchanged.
+                    n_users_basis = (
+                        str(values.get("n_users_basis") or "total")
+                        if int(n_users) == int(values["n_users"])
+                        else "total"
+                    )
                     confirmed = {
                         "business_type": business_type.strip(),
                         "change": str(values["change"]),
@@ -422,6 +435,7 @@ def main() -> None:
                         "pre_period_data": {"yes": True, "no": False}.get(pre_period),
                         "target_level": target_level,
                         "n_users": int(n_users),
+                        "n_users_basis": n_users_basis,
                         "n_groups": int(n_groups),
                         "group_size": int(group_size),
                         "group_label": group_label.strip(),
