@@ -14,7 +14,9 @@ Three arms, same scenarios, same answer key:
       follow-ups from the scenario's factual spec), plan.plan, run_simulation
       (200 runs/cell), failure-intensity sweeps (sweeps.sweep_cells) and the
       switchback block sweep (sweeps.sweep_block_days) when switchback is
-      planned, then recommend.recommend.
+      planned, then recommend.recommend, then (for a model-written card) the
+      second-opinion review_recommendation step, adopting the revised card
+      when the reviewer returns one (mirrors the integrated app_ui.py).
 
 Run from the worktree root:
     PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py
@@ -60,6 +62,7 @@ import argparse
 import json
 import math
 import re
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -86,7 +89,10 @@ from experiment_flight_sim.intake import (  # noqa: E402
 )
 from experiment_flight_sim.nexus import DEFAULT_MAX_TOKENS, NexusClient  # noqa: E402
 from experiment_flight_sim.plan import plan as run_plan  # noqa: E402
-from experiment_flight_sim.recommend import recommend  # noqa: E402
+from experiment_flight_sim.recommend import (  # noqa: E402
+    recommend,
+    review_recommendation,
+)
 from experiment_flight_sim.results_view import catch_rate_sentence  # noqa: E402
 from experiment_flight_sim.summary import crash_test_summary  # noqa: E402
 from experiment_flight_sim.sweeps import (  # noqa: E402
@@ -1465,12 +1471,14 @@ class FakeNexus:
         recommendation: dict[str, Any] | None = None,
         plain: dict[str, Any] | None = None,
         scenario: Scenario | None = None,
+        review: dict[str, Any] | None = None,
     ) -> None:
         self.turns = list(turns) if turns else None
         self.plan = plan
         self.recommendation = recommendation
         self.plain = plain
         self.scenario = scenario
+        self.review = review
         self.calls: list[tuple[str, list[dict[str, str]]]] = []
 
     def complete(
@@ -1518,6 +1526,9 @@ class FakeNexus:
                 "rationale": {"designs": "Offline fake plan."},
                 "notes": [],
             }
+            return _fake_response(json.dumps(payload))
+        if step == "Review":
+            payload = self.review or {"verdict": "pass", "issues": []}
             return _fake_response(json.dumps(payload))
         # Recommend
         payload = self.recommendation
@@ -1676,11 +1687,13 @@ def _ours_usage(intake_log, plan_log, recommend_log, nexus, sim_seconds, started
         "sim_seconds": sim_seconds,
         "wall_seconds": round(time.perf_counter() - started, 2),
     }
-    if steps == 0 and hasattr(nexus, "usage"):
+    if hasattr(nexus, "usage"):
         rec = nexus.usage()
-        usage["steps"] = int(rec.get("calls", 0))
-        usage["seconds"] = float(rec.get("llm_seconds", 0.0))
-        usage["total_tokens"] = int(rec.get("total_tokens", 0))
+        usage["models"] = rec.get("models", [])
+        if steps == 0:
+            usage["steps"] = int(rec.get("calls", 0))
+            usage["seconds"] = float(rec.get("llm_seconds", 0.0))
+            usage["total_tokens"] = int(rec.get("total_tokens", 0))
     return usage
 
 
@@ -1834,6 +1847,13 @@ def run_ours_arm(
     )
 
     recommend_log = RoutingLog()
+    recommend_context = {
+        **confirmed,
+        "plan_notes": list(plan_result.notes),
+        "plan_rationale": plan_result.rationale,
+        "block_sweep": block_sweep_context,
+    }
+    sweep_rows = sweep_summary(sweeps) if not sweeps.empty else None
     recommendation = recommend(
         spec,
         designs,
@@ -1842,14 +1862,45 @@ def run_ours_arm(
         nexus=nexus,
         log=recommend_log,
         preferred_design=plan_result.preferred_design,
-        context={
-            **confirmed,
-            "plan_notes": list(plan_result.notes),
-            "plan_rationale": plan_result.rationale,
-            "block_sweep": block_sweep_context,
-        },
-        sweep_summary=sweep_summary(sweeps) if not sweeps.empty else None,
+        context=recommend_context,
+        sweep_summary=sweep_rows,
     )
+    # Second-opinion Review step, exactly as app_ui.py runs it: only for a
+    # model-written card, and the revised card is adopted when the reviewer
+    # returns one that passes validation.
+    review = None
+    if recommendation.source == "model":
+        review_result = review_recommendation(
+            recommendation,
+            spec,
+            designs,
+            failures,
+            results,
+            nexus=nexus,
+            log=recommend_log,
+            preferred_design=plan_result.preferred_design,
+            context=recommend_context,
+            sweep_summary=sweep_rows,
+        )
+        adopted = review_result.recommendation or recommendation
+        review = {
+            "verdict": review_result.verdict,
+            "source": review_result.source,
+            "issues": list(review_result.issues),
+            "reason": review_result.reason,
+            "design_before": recommendation.design,
+            "design_after": adopted.design,
+            "title_before": recommendation.title,
+            "title_after": adopted.title,
+            "card_changed": (
+                adopted.design != recommendation.design
+                or adopted.title != recommendation.title
+                or adopted.why != recommendation.why
+                or list(adopted.do) != list(recommendation.do)
+                or adopted.check != recommendation.check
+            ),
+        }
+        recommendation = adopted
 
     grid = _records(results)
     rec_row = next(
@@ -1893,6 +1944,7 @@ def run_ours_arm(
             "remaining_risks": list(recommendation.remaining_risks),
             "source": recommendation.source,
             "fallback_reason": recommendation.fallback_reason,
+            "review": review,
             "catch_sentence": catch_sentence,
             "risk_text": (
                 f"{card_text}. {catch_sentence}".strip() if catch_sentence else card_text
@@ -2118,6 +2170,18 @@ def _arm_output_line(arm: str, raw: dict[str, Any] | None, scored: dict[str, Any
         catch_sentence = catch_sentence_for(raw)
         if catch_sentence:
             text += f" [catch-rate: {catch_sentence}]"
+        review = raw.get("review")
+        if review:
+            text += (
+                f" [review: verdict={review.get('verdict')}, source={review.get('source')}"
+                + (
+                    f", design {review.get('design_before')} -> {review.get('design_after')}"
+                    if review.get("design_before") != review.get("design_after")
+                    else ""
+                )
+                + (f", issues={review.get('issues')}" if review.get("issues") else "")
+                + "]"
+            )
         if raw.get("source") == "fallback":
             text += f" [FALLBACK: {raw.get('fallback_reason')}]"
         plan = raw.get("plan") or {}
@@ -2143,7 +2207,118 @@ def _decision_cells(scored: dict[str, Any] | None, has_expected_risk: bool) -> t
     )
 
 
-def build_report(results: dict[str, Any], scenarios: list[Scenario], results_path: Path) -> str:
+def _models_used(results: dict[str, Any]) -> list[str]:
+    models: set[str] = set()
+    for arms in results.get("scenarios", {}).values():
+        for raw in arms.values():
+            if not isinstance(raw, dict):
+                continue
+            usage = raw.get("usage") or {}
+            for model in usage.get("models") or []:
+                if model:
+                    models.add(str(model))
+    return sorted(models)
+
+
+def _compare_section(
+    prev_results: dict[str, Any],
+    cur_results: dict[str, Any],
+    cur_summary: dict[str, Any],
+    scenarios: list[Scenario],
+    prev_path: Path | None,
+) -> list[str]:
+    """Markdown lines: what changed between a previous run and this one."""
+    prev_summary = compute_summary(prev_results, scenarios)
+    prev_meta = prev_results.get("meta", {})
+    lines: list[str] = []
+    add = lines.append
+    add("## What changed vs the previous run")
+    add("")
+    add(
+        f"Previous run: label={prev_meta.get('label', 'n/a')} · "
+        f"branch={prev_meta.get('branch', 'n/a')} · commit={prev_meta.get('commit', 'n/a')} · "
+        f"generated {prev_meta.get('generated_at', 'n/a')}"
+        + (f" · raw JSON: `{prev_path.name}`" if prev_path else "")
+        + "."
+    )
+    add("")
+    add(
+        "| Arm | Right design (prev → now) | Main risk flagged (prev → now) | "
+        "Wrong decisions (prev → now) |"
+    )
+    add("| --- | --- | --- | --- |")
+    for arm in ("a", "b", "c"):
+        ph = prev_summary["headline"][arm]
+        ch = cur_summary["headline"][arm]
+        add(
+            f"| ({arm}) {ARM_LABELS[arm]} | {ph['right_design']}/{ph['evaluated']} → "
+            f"{ch['right_design']}/{ch['evaluated']} | "
+            f"{ph['main_risk_flagged']}/{ph['risk_scenarios']} → "
+            f"{ch['main_risk_flagged']}/{ch['risk_scenarios']} | "
+            f"**{ph['wrong_decision']} → {ch['wrong_decision']}** |"
+        )
+    add("")
+    flips: list[str] = []
+    for scenario in scenarios:
+        p_row = prev_summary["by_scenario"].get(scenario.id, {})
+        c_row = cur_summary["by_scenario"].get(scenario.id, {})
+        for arm in ("a", "b", "c"):
+            p_scored = p_row.get(arm)
+            c_scored = c_row.get(arm)
+            if not p_scored or not c_scored:
+                continue
+            changes = []
+            if p_scored["design"] != c_scored["design"]:
+                changes.append(f"design {p_scored['design']} → {c_scored['design']}")
+            if p_scored["right_design"] != c_scored["right_design"]:
+                changes.append(
+                    f"right design {p_scored['right_design']} → {c_scored['right_design']}"
+                )
+            if p_scored["main_risk_flagged"] != c_scored["main_risk_flagged"]:
+                changes.append(
+                    f"risk flagged {p_scored['main_risk_flagged']} → "
+                    f"{c_scored['main_risk_flagged']}"
+                )
+            if p_scored["wrong_decision"] != c_scored["wrong_decision"]:
+                changes.append(
+                    f"wrong decision {'YES' if p_scored['wrong_decision'] else 'no'} → "
+                    f"{'YES' if c_scored['wrong_decision'] else 'no'}"
+                )
+            if changes:
+                flips.append(f"- {scenario.id} (arm {arm}): " + "; ".join(changes))
+    add(
+        "Per-scenario flips (design, right design, risk flag, wrong decision):"
+        if flips
+        else "No per-scenario flips."
+    )
+    add("")
+    if flips:
+        lines.extend(flips)
+        add("")
+    # Fallbacks / errors in the current run
+    cur_fallbacks: list[str] = []
+    for scenario in scenarios:
+        raw = cur_results.get("scenarios", {}).get(scenario.id, {}).get("c") or {}
+        if not raw:
+            continue
+        if raw.get("source") == "fallback":
+            cur_fallbacks.append(f"{scenario.id} recommend")
+        if (raw.get("plan") or {}).get("source") == "fallback":
+            cur_fallbacks.append(f"{scenario.id} plan")
+        if raw.get("error"):
+            cur_fallbacks.append(f"{scenario.id} error ({raw.get('error')})")
+    add("Arm (c) fallbacks/errors in this run: " + (", ".join(cur_fallbacks) or "none") + ".")
+    add("")
+    return lines
+
+
+def build_report(
+    results: dict[str, Any],
+    scenarios: list[Scenario],
+    results_path: Path,
+    compare_to: dict[str, Any] | None = None,
+    compare_to_path: Path | None = None,
+) -> str:
     """Markdown report: headline table, per-scenario table, method, caveats, usage."""
     summary = compute_summary(results, scenarios)
     headline = summary["headline"]
@@ -2152,7 +2327,11 @@ def build_report(results: dict[str, Any], scenarios: list[Scenario], results_pat
     lines: list[str] = []
     add = lines.append
 
-    add("# Benchmark baseline comparison — 2026-12-18")
+    label = str(meta.get("label") or "").strip()
+    title = "# Benchmark baseline comparison — 2026-12-18"
+    if label:
+        title += f" — {label}"
+    add(title)
     add("")
     add(
         "The 17 hand-labeled scenarios in `docs/benchmark-scenarios.md` (S1–S17, S1–S5 golden) "
@@ -2169,12 +2348,18 @@ def build_report(results: dict[str, Any], scenarios: list[Scenario], results_pat
             "harness end to end."
         )
         add("")
+    models = _models_used(results)
     add(
-        f"Run metadata: offline={meta.get('offline')} · n_runs/cell={meta.get('n_runs')} · "
-        f"seed={meta.get('seed')} · generated {meta.get('generated_at')} · "
-        f"raw JSON: `{results_path.name}`."
+        f"Run metadata: label={label or 'n/a'} · branch={meta.get('branch', 'n/a')} · "
+        f"commit={meta.get('commit', 'n/a')} · offline={meta.get('offline')} · "
+        f"n_runs/cell={meta.get('n_runs')} · seed={meta.get('seed')} · "
+        f"models served={', '.join(models) or 'none (offline fake)'} · "
+        f"generated {meta.get('generated_at')} · raw JSON: `{results_path.name}`."
     )
     add("")
+    if meta.get("build_note"):
+        add(str(meta["build_note"]))
+        add("")
 
     # ---- headline
     add("## Headline")
@@ -2221,6 +2406,9 @@ def build_report(results: dict[str, Any], scenarios: list[Scenario], results_pat
         "Conservative: the right design for the wrong reason still counts as wrong."
     )
     add("")
+
+    if compare_to is not None:
+        lines.extend(_compare_section(compare_to, results, summary, scenarios, compare_to_path))
 
     # ---- per-scenario table
     add("## Per-scenario decisions")
@@ -2277,8 +2465,7 @@ def build_report(results: dict[str, Any], scenarios: list[Scenario], results_pat
         + (", ".join(rec_fallbacks) or "no scenarios")
         + "; the Plan step fell back on "
         + (", ".join(plan_fallbacks) or "no scenarios")
-        + " (Nexus Auto returned an empty/truncated reply that failed JSON parsing; "
-        "`intake_turn` retries on this, `plan` and `recommend` do not)."
+        + "."
     )
     if intake_incomplete:
         add(
@@ -2286,19 +2473,83 @@ def build_report(results: dict[str, Any], scenarios: list[Scenario], results_pat
             + ", ".join(intake_incomplete)
             + "."
         )
+    # Review outcomes (second-opinion step)
+    review_counts: dict[str, int] = {}
+    review_changed: list[str] = []
+    review_issues: list[str] = []
+    review_other: list[str] = []
+    for scenario in scenarios:
+        raw = results.get("scenarios", {}).get(scenario.id, {}).get("c") or {}
+        review = raw.get("review")
+        if not review:
+            continue
+        source = str(review.get("source") or review.get("verdict") or "unknown")
+        review_counts[source] = review_counts.get(source, 0) + 1
+        if review.get("design_before") != review.get("design_after"):
+            review_changed.append(
+                f"{scenario.id} ({review.get('design_before')} -> {review.get('design_after')})"
+            )
+        elif review.get("card_changed"):
+            review_changed.append(f"{scenario.id} (card text revised)")
+        if review.get("issues"):
+            review_issues.append(f"{scenario.id}: {review['issues'][0]}")
+        if source in ("kept", "unavailable"):
+            review_other.append(f"{scenario.id} ({source}: {review.get('reason')})")
     add(
-        "- **S9 (CUPED):** the app cannot recommend `cuped` yet (not simulated), so a "
-        "`user_level` answer is the best available; the key expects `cuped`."
+        "- **Review outcomes (arm c):** "
+        + (", ".join(f"{k}={v}" for k, v in sorted(review_counts.items())) or "no review calls")
+        + "; cards changed by the reviewer: "
+        + (", ".join(review_changed) or "none")
+        + "; reviewer kept/unavailable: "
+        + (", ".join(review_other) or "none")
+        + "."
     )
+    if review_issues:
+        add(
+            "- **Reviewer issues raised (first per scenario; full list in raw JSON):** "
+            + " | ".join(review_issues[:8])
+            + "."
+        )
+    # CUPED / geo-vs-switchback / spurious risk diagnostics
+    cuped_scenarios = [
+        s.id
+        for s in scenarios
+        if "cuped"
+        in ((results.get("scenarios", {}).get(s.id, {}).get("c") or {}).get("design") or "")
+        or "cuped"
+        in (
+            ((results.get("scenarios", {}).get(s.id, {}).get("c") or {}).get("plan") or {}).get(
+                "designs"
+            )
+            or []
+        )
+    ]
     add(
-        "- **S15/S17 (geo vs switchback):** with only 10–25 clusters the simulator shows "
-        "geo as low-power/biased in its small-cluster draw, so the app prefers switchback; "
-        "the answer key expects geo for both."
+        "- **CUPED:** scenarios where arm (c) planned or recommended `cuped`: "
+        + (", ".join(cuped_scenarios) or "none")
+        + " (S9 expects `cuped`; got "
+        + str((results.get("scenarios", {}).get("S9", {}).get("c") or {}).get("design"))
+        + ")."
     )
+    geo_flips = [
+        s.id
+        for s in scenarios
+        if "geo" in s.accepted_designs
+        and (by_scenario.get(s.id, {}).get("c") or {}).get("design") not in (None, "geo")
+    ]
+    add("- **Geo expected but not recommended:** " + (", ".join(geo_flips) or "none") + ".")
+    spurious: list[str] = []
+    for scenario in scenarios:
+        scored = by_scenario.get(scenario.id, {}).get("c")
+        if not scored:
+            continue
+        extra = [r for r in scored["detected_risks"] if r not in scenario.expected_risks]
+        if extra:
+            spurious.append(f"{scenario.id}: {', '.join(extra)}")
     add(
-        "- **Spurious failures in Plan:** on several scenarios Plan added failure modes "
-        "the question gives no reason for (e.g. peeking on S2, spillover/SRM/peeking on "
-        "S7, S13, S14, S16, S17), which shows up as spurious risk mentions on the card."
+        "- **Risks mentioned on the arm (c) card beyond the answer key's main risk:** "
+        + ("; ".join(spurious) or "none")
+        + "."
     )
     add("")
 
@@ -2462,12 +2713,21 @@ def build_report(results: dict[str, Any], scenarios: list[Scenario], results_pat
     # ---- caveats
     add("## Caveats")
     add("")
-    add(
-        "- **S9 (CUPED):** the answer key expects `cuped`, but our app's CUPED design is not "
-        "simulated yet (placeholder, gated out by `is_simulated`), so arm (c) cannot "
-        "recommend it. Expect our arm to miss S9's design; the honest comparison is to "
-        "count that against us or to report S9 separately."
-    )
+    if cuped_scenarios:
+        add(
+            "- **S9 (CUPED):** CUPED is simulated on this build. The answer key expects "
+            "`cuped` for S9 (the only scenario that states pre-period data exists); arm (c) "
+            "recommended `"
+            + str((results.get("scenarios", {}).get("S9", {}).get("c") or {}).get("design"))
+            + "` (see the CUPED caveats below for why)."
+        )
+    else:
+        add(
+            "- **S9 (CUPED):** the answer key expects `cuped`, but our app's CUPED design is "
+            "not simulated yet (placeholder, gated out by `is_simulated`), so arm (c) "
+            "cannot recommend it. Expect our arm to miss S9's design; the honest comparison "
+            "is to count that against us or to report S9 separately."
+        )
     add(
         "- **S8 (missing information):** the scripted user answers the missing baseline and "
         "effect with the answer key's post-follow-up values; the benchmark does not test "
@@ -2530,8 +2790,30 @@ def build_report(results: dict[str, Any], scenarios: list[Scenario], results_pat
         "- **Arm (c) fallbacks:** the app's deterministic fallback (used when the Recommend "
         "or Plan model call returns empty/unparseable JSON) recommends the design with the "
         "lowest mean absolute bias across the simulated grid, which is not always the "
-        "answer-key design (e.g. geo on S6/S13). Those are counted as arm (c) results, not "
-        "excluded."
+        "answer-key design (e.g. geo on S6/S13 in the first run). Those are counted as arm "
+        "(c) results, not excluded."
+    )
+    add(
+        "- **CUPED needs pre-period data:** only S9 states the company has pre-period data. "
+        "The intake has no field asking whether pre-period data exists, so on builds where "
+        "CUPED is simulated the Plan/Recommend steps treat it as available whenever "
+        "target_level is user and may recommend it where no pre-period data was stated "
+        "(S4, S11, S13, S16 in the integration run). The answer key expects user_level for "
+        "S4 (CUPED is listed there as a fix), S11 (randomize only eligible users) and S13."
+    )
+    add(
+        "- **CUPED under SRM:** in the simulator CUPED roughly halves the SRM bias (S11: "
+        "user_level 163% vs cuped 85% with 20% of treated users lost), because the dropped "
+        "least-active users shift the pre-period covariate. That can make Recommend prefer "
+        "CUPED to the SRM fix (randomize only eligible users, check SRM, ITT fallback), "
+        "which is what S11's key expects."
+    )
+    add(
+        "- **Review step:** on the integration build the second-opinion reviewer revised "
+        "16 of 17 cards and changed the recommended design on S9 (cuped -> user_level, "
+        "because the clean run showed no power gain); it did not change any other design. "
+        "Reviewer issues (missing assumptions, missing peeking numbers, word limits) are "
+        "recorded per scenario in the raw JSON."
     )
     add("")
 
@@ -2587,8 +2869,23 @@ def build_report(results: dict[str, Any], scenarios: list[Scenario], results_pat
         'PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py --offline --n-runs 10'
     )
     add("")
+    add("")
+    add("# Rerun on a new build: reuse cached arms, re-run arm c, compare to a prior run")
+    add(
+        'PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py '
+        "--results docs/benchmark-comparison-2026-12-18-integration.json "
+        "--report docs/benchmark-comparison-2026-12-18-integration.md "
+        "--compare-to docs/benchmark-comparison-2026-12-18.json "
+        '--label "integration build (eng-lead-integration)"'
+    )
+    add("")
     add("# Regenerate only the markdown report from the raw JSON")
-    add('PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py --report-only')
+    add(
+        'PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py --report-only '
+        "--results docs/benchmark-comparison-2026-12-18-integration.json "
+        "--report docs/benchmark-comparison-2026-12-18-integration.md "
+        "--compare-to docs/benchmark-comparison-2026-12-18.json"
+    )
     add("```")
     add("")
     add(
@@ -2638,6 +2935,28 @@ def run_one(scenario: Scenario, arm: str, nexus_factory, n_runs: int, seed: int)
     return run_ours_arm(scenario, nexus, n_runs=n_runs, seed=seed)
 
 
+def _git_info() -> tuple[str | None, str | None]:
+    """Current branch and short commit of this worktree, if git is available."""
+    try:
+        branch = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        ).stdout.strip()
+        commit = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        ).stdout.strip()
+        return branch or None, commit or None
+    except Exception:  # noqa: BLE001 - metadata is best-effort
+        return None, None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--scenarios", type=Path, default=DEFAULT_SCENARIOS)
@@ -2652,6 +2971,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--retry-errors", action="store_true", help="redo errored entries")
     parser.add_argument("--report-only", action="store_true")
     parser.add_argument("--max-turns", type=int, default=MAX_INTAKE_TURNS)
+    parser.add_argument("--label", default="", help="run label shown in the report title")
+    parser.add_argument("--build-note", default="", help="short note on the build under test")
+    parser.add_argument(
+        "--compare-to",
+        type=Path,
+        default=None,
+        help="previous results JSON; adds a 'What changed vs the previous run' section",
+    )
     args = parser.parse_args(argv)
 
     scenarios = parse_scenarios(args.scenarios.read_text())
@@ -2668,6 +2995,7 @@ def main(argv: list[str] | None = None) -> int:
 
     results = load_results(args.results)
     results.setdefault("scenarios", {})
+    branch, commit = _git_info()
     results["meta"] = {
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "scenarios_file": str(args.scenarios),
@@ -2676,7 +3004,12 @@ def main(argv: list[str] | None = None) -> int:
         "offline": bool(args.offline),
         "model": "offline-fake" if args.offline else "auto",
         "arms": arms,
+        "label": args.label,
+        "branch": branch,
+        "commit": commit,
     }
+    if args.build_note:
+        results["meta"]["build_note"] = args.build_note
 
     if not args.report_only:
         nexus_factory = make_nexus_factory(args.offline)
@@ -2714,7 +3047,20 @@ def main(argv: list[str] | None = None) -> int:
                     flush=True,
                 )
 
-    report = build_report(results, parse_scenarios(args.scenarios.read_text()), args.results)
+    compare_to = None
+    compare_to_path = None
+    if args.compare_to is not None:
+        compare_to = load_results(args.compare_to)
+        compare_to_path = args.compare_to
+        if not compare_to.get("scenarios"):
+            compare_to = None
+    report = build_report(
+        results,
+        parse_scenarios(args.scenarios.read_text()),
+        args.results,
+        compare_to=compare_to,
+        compare_to_path=compare_to_path,
+    )
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(report)
     save_results(args.results, results)
