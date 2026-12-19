@@ -40,8 +40,9 @@ by cutting the "Show the math" sweep tour and one red-team line if needed.
 3. **Know what is landing before the freeze** and confirm each is on the
    deployed build:
    - Second-opinion review line under the recommendation card
-     (`review_note_html`, shows `🔎 Second-opinion check: passed.` or
-     `revised (…)`). ⏳ verify at record time — merge the reviewer branch first.
+     (`review_note_html`, shows `🔎 Checked by a second model.` when the
+     review call ran; nothing if it failed). ⏳ verify at record time — merge
+     the reviewer branch first.
    - Plain-language report download (English / Spanish radio + download
      button). ⏳ verify at record time — merge the report branch first.
    - Red team fix suggestions for attacks that broke the design (a suggested
@@ -186,8 +187,8 @@ recording and adjust the voice-over if the 200-run numbers differ slightly.
 2. Show the catch-rate sentence the app appends from the "If everything goes
    to plan" cell (e.g. "Catches a real effect of your size 88 times out of
    100.").
-3. Rest briefly on the line under the card: `🔎 Second-opinion check: passed.`
-   (or `revised (…)` if the reviewer changed the card). ⏳ verify at record time.
+3. Rest briefly on the line under the card: `🔎 Checked by a second model.`
+   ⏳ verify at record time.
 4. Mention that the recommendation repeats the plan's notes and the block
    sweep: 7 days is the shortest turn length that stays unbiased.
 
@@ -196,12 +197,11 @@ recording and adjust the voice-over if the 200-run numbers differ slightly.
 > days, over the full 28 days. Skip the first day after each switch so the
 > lingering effect washes out. Fix the end date now and don't stop early.
 > Check that the split of cities is close to 50/50 before trusting the results.
-> And a second model checked this card against the same rules — it passed."
+> And a second model checked this card before we saw it."
 
 **Highlight:** the card title, the bold number in the "why" line, and the
-second-opinion line. If the reviewer revised the card, say so: "the second
-model caught a missing point and rewrote the card" — and show the revised
-title.
+"Checked by a second model." line. (The line never says whether the reviewer
+revised or kept the card; that detail is in the routing log's `Review` row.)
 
 ---
 
@@ -228,7 +228,7 @@ title.
      Auto chooses the model per call, so this is what actually ran, not a
      controlled comparison."
 2. **Second-opinion check (if not shown in Beat 4).** One line under the
-   recommendation card: `🔎 Second-opinion check: passed.` / `revised (…)`.
+   recommendation card: `🔎 Checked by a second model.`
 3. **Show the math.** Open
    `Show the math — raw numbers, sweeps, simulation settings, full routing log`
    and scroll to **Routing log**: one row per step with **Step, Model,
@@ -318,7 +318,7 @@ same crash-test logic drives it.
 
 - [ ] Final build deployed, app **rebooted** after the last push, URL loaded
       logged-out in a fresh browser window.
-- [ ] Second-opinion line visible on S1 (`🔎 Second-opinion check: …`).
+- [ ] Second-opinion line visible on S1 (`🔎 Checked by a second model.`).
 - [ ] Plain-language report download visible (English / Español radio) — or
       note it as not yet merged and skip it in Beat 5.
 - [ ] Red-team fix suggestions visible in the attack table.

@@ -550,7 +550,7 @@ def test_second_opinion_check_line_renders_and_is_logged(fake_nexus):
 
     assert not at.exception
     markdown_html = "\n".join(m.value for m in at.markdown)
-    assert "Second-opinion check: passed." in markdown_html
+    assert "Checked by a second model." in markdown_html
     # The reviewer is one extra Nexus call, logged as step "Review" with the
     # recommendation card in its payload.
     steps = [step for step, _ in fake_nexus.calls]
@@ -586,8 +586,9 @@ def test_second_opinion_revision_replaces_the_card(monkeypatch):
     assert not at.exception
     markdown_html = "\n".join(m.value for m in at.markdown)
     assert "Take turns by region, switching every 5 days" in markdown_html
-    assert "Second-opinion check: revised" in markdown_html
-    assert "the why line does not give the key number" in markdown_html
+    assert "Checked by a second model." in markdown_html
+    assert "Second-opinion check" not in markdown_html
+    assert "the why line does not give the key number" not in markdown_html
     assert at.session_state["recommendation"].title == (
         "Take turns by region, switching every 5 days"
     )
