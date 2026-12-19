@@ -375,13 +375,18 @@ def review_note_html(review: ReviewResult | None) -> str:
     """Small, unobtrusive second-opinion line shown under the recommendation card.
 
     Plain language only: says whether a second model checked the card, and if
-    it changed it, the first issue in plain words. Empty when there is no
-    review (for example a deterministic fallback recommendation).
+    it changed it, the first issue in plain words. When the reviewer proposed a
+    different design, the visible note "Second opinion disagrees: <reason>"
+    is shown instead — the design choice stays with the simulation numbers.
+    Empty when there is no review (for example a deterministic fallback
+    recommendation).
     """
     if review is None:
         return ""
     issue = review.issues[0] if review.issues else ""
-    if review.source == "passed":
+    if review.disagreement:
+        text = review.disagreement
+    elif review.source == "passed":
         text = "Second-opinion check: passed."
     elif review.source == "revised":
         text = "Second-opinion check: revised"

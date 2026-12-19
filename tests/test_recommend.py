@@ -460,6 +460,67 @@ def test_review_revise_without_revised_card_keeps_the_original():
     assert "no revised card" in (result.reason or "")
 
 
+def test_review_cannot_change_the_design():
+    """The reviewer may change wording only: the design comes from the numbers.
+
+    Seen live in the integration benchmark (S9): the reviewer rewrote the card
+    around a different design and it was adopted, flipping the scenario's
+    answer. A revision that proposes a different design is not adopted; the
+    original card stays and a visible disagreement note is recorded.
+    """
+    other = {**VALID, "recommended_design": "user_level", "title": "Split people"}
+    original = _card()  # switchback
+    content = json.dumps(
+        {
+            "verdict": "revise",
+            "issues": ["a plain shopper split would need fewer cities"],
+            "revised": other,
+        }
+    )
+    result = review_recommendation(
+        original, SPEC, DESIGNS, FAILURES, _results(), nexus=_fake_nexus(content),
+    )
+
+    assert result.verdict == "revise"
+    assert result.source == "kept"
+    assert result.recommendation is original  # design AND wording unchanged
+    assert result.recommendation.design == "switchback"
+    assert result.recommendation.title == original.title
+    assert "only wording changes are allowed" in (result.reason or "")
+    assert result.disagreement == (
+        "Second opinion disagrees: a plain shopper split would need fewer cities"
+    )
+
+    # Same rejection when the reviewer gives no issue: the note falls back to
+    # naming the design it suggests.
+    content = json.dumps({"verdict": "revise", "issues": [], "revised": other})
+    result = review_recommendation(
+        original, SPEC, DESIGNS, FAILURES, _results(), nexus=_fake_nexus(content),
+    )
+    assert result.source == "kept"
+    assert result.recommendation is original
+    assert result.disagreement == (
+        "Second opinion disagrees: it suggests Split people instead"
+    )
+
+
+def test_review_revision_that_keeps_the_design_is_adopted():
+    # Wording-only fixes (same design) are still adopted as before.
+    revised = {**VALID, "why": "Taking turns keeps **about 95% of the real effect**."}
+    content = json.dumps(
+        {"verdict": "revise", "issues": ["quote the key number"], "revised": revised}
+    )
+    original = _card()
+    result = review_recommendation(
+        original, SPEC, DESIGNS, FAILURES, _results(), nexus=_fake_nexus(content),
+    )
+
+    assert result.source == "revised"
+    assert result.recommendation.design == original.design
+    assert result.recommendation.why == revised["why"]
+    assert result.disagreement is None
+
+
 def test_review_error_returns_unavailable_and_keeps_the_original():
     original = _card()
 

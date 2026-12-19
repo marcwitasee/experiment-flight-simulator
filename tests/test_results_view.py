@@ -294,7 +294,18 @@ def test_review_note_html_variants_are_small_and_plain():
         ReviewResult("unavailable", [], None, "unavailable", reason="RuntimeError: x")
     )
     assert "Second-opinion check unavailable." in unavailable
-    for html in (passed, revised, kept, unavailable):
+
+    # The reviewer proposed a different design: the visible disagreement note
+    # replaces the generic line (the original design stays on the card).
+    disagree = review_note_html(
+        ReviewResult(
+            "revise", ["a plain split would do"], None, "kept",
+            disagreement="Second opinion disagrees: a plain split would do",
+        )
+    )
+    assert "Second opinion disagrees: a plain split would do" in disagree
+    assert 'class="review-note"' in disagree
+    for html in (passed, revised, kept, unavailable, disagree):
         assert "<script>" not in html
 
 

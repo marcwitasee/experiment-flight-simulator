@@ -168,6 +168,11 @@ experiment_context, block_sweep or sweep_summary — same fields as the Recommen
 step; results has one row per design and failure mode with bias_pct,
 false_positive_rate, power and ci_coverage).
 
+You may change WORDING only. The design choice comes from the simulation
+numbers, not from you: keep "recommended_design" exactly as the card has it.
+If you believe a different design is right, say so in "issues" and leave the
+card's design unchanged.
+
 Rules:
 - R0. Numbers first, rules for what the numbers can't see. Base the design
   choice on the simulation table and quote its numbers in plain words. If a
@@ -578,8 +583,13 @@ class ReviewResult:
     the revised card when it was adopted, otherwise the original. ``source``
     says which happened: "passed" (original kept, reviewer approved),
     "revised" (revised card adopted), "kept" (reviewer asked for changes but
-    the rewrite was missing or failed our checks) or "unavailable" (model or
+    the rewrite was missing, failed our checks, or proposed a different
+    design — the reviewer may change wording only) or "unavailable" (model or
     parse error; ``reason`` says why).
+
+    ``disagreement`` is set only when the reviewer proposed a different design
+    than the simulation-based recommendation: a short visible note
+    ("Second opinion disagrees: <reason>") while the original design is kept.
     """
 
     verdict: str
@@ -587,6 +597,7 @@ class ReviewResult:
     recommendation: Recommendation | None = None
     source: str = "unavailable"
     reason: str | None = None
+    disagreement: str | None = None
 
 
 def parse_review(payload: Any, allowed_designs: Sequence[str]) -> dict[str, Any]:
@@ -656,9 +667,12 @@ def review_recommendation(
 ) -> ReviewResult:
     """Second-opinion check of a recommendation card against rules R0-R13.
 
-    Makes ONE Nexus Auto call logged as step "Review". A revised card is
-    adopted only when the verdict is "revise" AND the card passes the same
-    validation and plain-language checks as Recommend. Any model or parse
+    Makes ONE Nexus Auto call logged as step "Review". The reviewer may change
+    wording only: a revised card is adopted only when the verdict is "revise",
+    it passes the same validation and plain-language checks as Recommend, AND
+    it keeps the original design. A revision that proposes a different design
+    is not adopted; the original card stays and ``disagreement`` carries a
+    visible "Second opinion disagrees: <reason>" note. Any model or parse
     error returns an "unavailable" result that keeps the original card, so the
     reviewer never crashes or blocks the results page.
     """
@@ -711,6 +725,28 @@ def review_recommendation(
         )
 
     revised = parsed["revised"]
+    if revised["recommended_design"] != recommendation.design:
+        # The reviewer may change wording only: the design choice comes from
+        # the simulation numbers, not from a second model. Keep the original
+        # card entirely (the rewrite was written around the other design) and
+        # surface the disagreement as a visible note.
+        reason = (
+            parsed["issues"][0]
+            if parsed["issues"]
+            else (
+                "it suggests "
+                f"{design_title(str(revised['recommended_design']))} instead"
+            )
+        )
+        return ReviewResult(
+            verdict="revise",
+            issues=parsed["issues"],
+            recommendation=recommendation,
+            source="kept",
+            reason="reviewer proposed a different design; "
+            "only wording changes are allowed",
+            disagreement=f"Second opinion disagrees: {reason}",
+        )
     risks = revised["remaining_risks"]
     if not risks and revised["recommended_design"] == recommendation.design:
         risks = list(recommendation.remaining_risks)
