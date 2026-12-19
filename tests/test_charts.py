@@ -577,3 +577,9 @@ def test_y_axis_follows_the_estimates_not_the_noise_bars():
     rules = [layer for layer in spec["layer"] if layer["mark"]["type"] == "rule"]
     assert all(layer["mark"].get("clip") for layer in rules)
     assert not bars["mark"].get("clip")
+
+
+def test_sweep_x_axis_labels_are_whole_numbers(sweeps):
+    spec = _spec(sweep_chart(sweeps, "peeking"))
+    line = _main_layer(spec, "line")
+    assert line["encoding"]["x"]["axis"]["format"] == "~g"

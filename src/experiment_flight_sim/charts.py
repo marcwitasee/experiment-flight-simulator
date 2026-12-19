@@ -411,7 +411,9 @@ def sweep_chart(
     design_legend = alt.Legend(title="Design", symbolOpacity=1)
     x_enc = alt.X(
         "intensity:Q",
-        axis=_axis(x_title, values=x_values, grid=False),
+        # "~g" keeps whole numbers clean ("7", not "7.0") once other layers
+        # share this axis.
+        axis=_axis(x_title, values=x_values, format="~g", grid=False),
         scale=alt.Scale(zero=False, nice=False),
     )
     encoding: dict[str, Any] = {
