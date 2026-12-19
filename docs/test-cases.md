@@ -147,10 +147,10 @@ wanted."; if asked how often results will be checked, say "Only at the end" or
   number in **bold**, up to 3 "Do:" bullets, "Check before trusting results:"
   line, and the app-appended catch-rate sentence from the no-failure cell
   (e.g. "It catches a real effect of your size 100 times out of 100."). Under
-  it, a grey line: `Checked by a second model.` (with a note when the second
-  model revised the card, e.g. `revised (…)`, when the rewrite failed the
-  checks and the original card was kept, or when the second model disagrees on
-  the design; empty for a deterministic fallback). The recommendation should push back
+  it, the grey line `🔎 Checked by a second model.` when the review call ran
+  (nothing is shown if the review call failed or there is no review). The
+  detailed outcome stays in the routing log's `Review` row. The recommendation
+  should push back
   on the preferred `user_level` and name switchback (model-dependent wording;
   a deterministic fallback shows the caption "Deterministic fallback — …").
 - **Red team card.** Header "Red team: we tried to break this recommendation"

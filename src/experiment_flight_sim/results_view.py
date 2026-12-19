@@ -416,34 +416,22 @@ def recommendation_html(
 
 
 def review_note_html(review: ReviewResult | None) -> str:
-    """Small, unobtrusive second-opinion line shown under the recommendation card.
+    """Small, unobtrusive second-model line shown under the recommendation card.
 
-    Plain language only: says whether a second model checked the card, and if
-    it changed it, the first issue in plain words. When the reviewer proposed a
-    different design, the visible note "Second opinion disagrees: <reason>"
-    is shown instead — the design choice stays with the simulation numbers.
-    Empty when there is no review (for example a deterministic fallback
-    recommendation).
+    Shows only "Checked by a second model." when the review call actually ran
+    (source "passed", "revised" or "kept", including a disagreement). No
+    revised/kept bookkeeping and no reasoning: the detailed outcome stays in
+    ``ReviewResult`` and the Review row of the routing log. Empty when there is
+    no review (for example a deterministic fallback recommendation) or the
+    review call failed (source "unavailable"), so the page never claims a check
+    that did not happen.
     """
-    if review is None:
+    if review is None or review.source not in ("passed", "revised", "kept"):
         return ""
-    issue = review.issues[0] if review.issues else ""
-    if review.disagreement:
-        text = review.disagreement
-    elif review.source == "passed":
-        text = "Second-opinion check: passed."
-    elif review.source == "revised":
-        text = "Second-opinion check: revised"
-        text += f" ({issue})." if issue else "."
-    elif review.source == "kept":
-        text = "Second-opinion check: suggested changes, but the rewrite failed our checks"
-        text += f" ({issue}); original card kept." if issue else "; original card kept."
-    else:
-        text = "Second-opinion check unavailable."
     return (
         '<div class="review-note" style="font-size:0.82rem;opacity:0.75;'
         'margin:-4px 0 10px 4px;">'
-        f"🔎 {_esc(text)}</div>"
+        "🔎 Checked by a second model.</div>"
     )
 
 

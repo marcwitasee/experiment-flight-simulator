@@ -43,10 +43,10 @@ by cutting the "Show the math" chart tour and one red-team line if needed.
    ~8 s). Budget a few extra seconds for the review call.
 3. **Know what is landing before the freeze** and confirm each is on the
    deployed build:
-   - The grey line under the recommendation card, `Checked by a second model.`
-     (with a note when the second model revised the card, e.g.
-     `revised (…)`). ⏳ verify at record time — the wording is changing to
-     "Checked by a second model."; confirm it is on the deployed build.
+   - The grey line under the recommendation card: `🔎 Checked by a
+     second model.` (`review_note_html`; nothing is shown if the
+     review call failed). No revised/kept bookkeeping or reasoning;
+     that detail stays in the routing log's `Review` row.
    - Plain-language report download (English / Spanish radio + download
      button). ⏳ verify at record time — confirm the report is on the deployed
      build.
@@ -222,9 +222,9 @@ results page.
 2. Show the catch-rate sentence the app appends from the "If everything goes
    to plan" cell (e.g. "Catches a real effect of your size 88 times out of
    100.").
-3. Rest briefly on the grey line under the card: **`Checked by a second
-   model.`** (if the second model changed the card, the line says so, e.g.
-   `revised (…)`). ⏳ verify at record time.
+3. Rest briefly on the grey line under the card: `🔎 Checked by a second
+   model.` (it never says whether the second model revised or kept the
+   card; that detail is in the routing log's `Review` row.)
 4. Mention that the recommendation repeats the plan's notes and the block
    sweep: 7 days is the shortest turn length that stays unbiased.
 
@@ -233,12 +233,12 @@ results page.
 > days, over the full 28 days. Skip the first day after each switch so the
 > lingering effect washes out. Fix the end date now and don't stop early.
 > Check that the split of cities is close to 50/50 before trusting the results.
-> And a second model checked this card against the same rules — it passed."
+> And a second model checked this card before we saw it."
 
-**Highlight:** the card title, the bold number in the "why" line, and the grey
-"Checked by a second model." line. If the reviewer revised the card, say so:
-"the second model caught a missing point and rewrote the card" — and show the
-revised title.
+**Highlight:** the card title, the bold number in the "why" line, and the
+grey "Checked by a second model." line. (The line never says whether the
+reviewer revised or kept the card; that detail is in the routing log's
+`Review` row.)
 
 ---
 
@@ -287,7 +287,7 @@ revised title.
      controlled comparison."
 3. **"Checked by a second model." line (if not shown in Beat 5).** Scroll back
    to the grey line under the recommendation card: `Checked by a second
-   model.` (or the revised note).
+   model.`
 4. **Downloads.** Scroll to the bottom to the **Downloads** header and point
    at the content-width button
    `⬇ Download pre-registration — design, end date and analysis plan to share with your team`,
@@ -373,8 +373,7 @@ same crash-test logic drives it.
       "How it works" cards and **Start crash-testing your experiment** with
       "Free to try · takes about 2 minutes".
 - [ ] Grey line under the recommendation card reads
-      `Checked by a second model.` on S1 (⏳ confirm the new wording is on the
-      deployed build).
+      `🔎 Checked by a second model.` on S1.
 - [ ] Plain-language report download visible (English / Español radio) — or
       note it as not on the deployed build and skip it in Beat 6.
 - [ ] Red-team fix suggestions visible in the attack table.
