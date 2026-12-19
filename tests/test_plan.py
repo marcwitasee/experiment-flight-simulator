@@ -95,7 +95,11 @@ def test_build_messages_includes_facts_and_fixed_library():
     designs = {d["name"]: d["available"] for d in payload["designs"]}
     assert designs["user_level"] is True and designs["switchback"] is True
     assert designs["geo"] is True  # real plug-in is registered now
-    assert designs["cuped"] is True  # cuped is a real plug-in now
+    # CUPED is real, but only available when the user has pre-period data.
+    assert designs["cuped"] is False
+    with_data = build_messages({**FACTS, "pre_period_data": True})
+    available = {d["name"]: d["available"] for d in json.loads(with_data[1]["content"])["designs"]}
+    assert available["cuped"] is True
     assert payload["failures"] == list(PLAN_FAILURES)
     assert "srm" in payload["failures"]
     assert set(payload["swept_automatically"]) == {"spillover", "peeking", "carryover"}
@@ -121,10 +125,21 @@ def test_infeasible_designs_are_removed():
         in result.notes
     )
 
-    # Switchback needs >= 2 groups; user_level, geo and cuped stay feasible.
+    # Switchback needs >= 2 groups; user_level and geo stay feasible. CUPED
+    # needs pre-period data on the same users (FACTS does not mention it).
     single = parse_plan(payload, {**FACTS, "n_groups": 1, "interference": ["none"]})
-    assert single.designs == ["user_level", "geo", "cuped"]
+    assert single.designs == ["user_level", "geo"]
     assert any("Removed switchback" in note for note in single.notes)
+    assert (
+        "Removed cuped: no pre-period data on the same users was mentioned."
+        in single.notes
+    )
+    # With pre-period data stated, CUPED stays feasible.
+    with_data = parse_plan(
+        payload,
+        {**FACTS, "n_groups": 1, "interference": ["none"], "pre_period_data": True},
+    )
+    assert with_data.designs == ["user_level", "geo", "cuped"]
 
 
 def test_none_always_added_and_nothing_else_forced():

@@ -300,7 +300,14 @@ EXPECTED_RISKS: dict[str, tuple[str, ...]] = {
 def _apply_annotations(scenario: Scenario) -> None:
     scenario.accepted_designs = ACCEPTED_DESIGNS.get(scenario.id, ())
     scenario.expected_risks = EXPECTED_RISKS.get(scenario.id, ())
-    scenario.facts = SCENARIO_FACTS.get(scenario.id, {})
+    facts = dict(SCENARIO_FACTS.get(scenario.id, {}))
+    if facts:
+        # Only S9 states pre-period data on the same users; the rest don't.
+        facts.setdefault(
+            "pre_period_data",
+            facts.get("pre_period", "No, we don't have past data on these same users."),
+        )
+    scenario.facts = facts
 
 
 # ---------------------------------------------------------------------------
@@ -742,6 +749,14 @@ FIELD_KEYWORDS: dict[str, tuple[str, ...]] = {
     "duration_days": ("how long", "days", "weeks", "duration"),
     "peek_frequency": ("how often", "check", "look at the results", "peek", "dashboard"),
     "pre_period": ("past data", "pre-period", "historical", "last 3 months", "previous purchases"),
+    "pre_period_data": (
+        "past data",
+        "pre-period",
+        "historical",
+        "last 3 months",
+        "previous purchases",
+        "before the test",
+    ),
     "eligibility": ("app version", "old version", "eligib", "who can get", "who can see"),
     "seasonality": ("day of week", "friday", "weekly pattern", "seasonal"),
 }
@@ -1632,6 +1647,7 @@ def run_plain_llm_arm(scenario: Scenario, nexus: Any) -> dict[str, Any]:
 
 def build_confirmed(values: dict[str, Any]) -> dict[str, Any]:
     """The app's confirmed intake_context dict (app_ui.py lines 359-376)."""
+    raw_pre = values.get("pre_period_data")
     return {
         "business_type": str(values.get("business_type") or "unspecified").strip(),
         "change": str(values.get("change") or "unspecified"),
@@ -1643,6 +1659,7 @@ def build_confirmed(values: dict[str, Any]) -> dict[str, Any]:
         "minimum_effect_pct": float(values.get("minimum_effect_pct") or 0.0),
         "interference": list(values.get("interference") or ["unknown"]),
         "interference_note": str(values.get("interference_note") or ""),
+        "pre_period_data": True if raw_pre is True else (False if raw_pre is False else None),
         "target_level": str(values.get("target_level") or "user"),
         "n_users": int(values.get("n_users") or 0),
         "n_groups": int(values.get("n_groups") or 1),

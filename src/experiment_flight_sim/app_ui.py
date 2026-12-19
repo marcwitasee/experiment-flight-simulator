@@ -362,6 +362,24 @@ def main() -> None:
                     index=list(TARGET_LEVELS).index(values.get("target_level") or "user"),
                     format_func=lambda t: TARGET_LEVEL_LABELS.get(t, t),
                 )
+                pre_options = ["unknown", "yes", "no"]
+                pre_labels = {
+                    "unknown": "Not mentioned / not sure",
+                    "yes": "Yes",
+                    "no": "No",
+                }
+                raw_pre = values.get("pre_period_data")
+                pre_default = (
+                    "yes" if raw_pre is True else ("no" if raw_pre is False else "unknown")
+                )
+                pre_period = st.selectbox(
+                    "Do you have past data on the same users (before the test)?",
+                    options=pre_options,
+                    index=pre_options.index(pre_default),
+                    format_func=lambda v: pre_labels[v],
+                    help="Needed to test the CUPED design (using past behavior to "
+                    "need fewer people).",
+                )
                 col1, col2, col3 = st.columns(3)
                 n_users = col1.number_input(
                     "Users in the test", min_value=1, max_value=100_000_000,
@@ -400,6 +418,7 @@ def main() -> None:
                         "minimum_effect_pct": float(effect),
                         "interference": list(interference),
                         "interference_note": str(values.get("interference_note") or ""),
+                        "pre_period_data": {"yes": True, "no": False}.get(pre_period),
                         "target_level": target_level,
                         "n_users": int(n_users),
                         "n_groups": int(n_groups),

@@ -883,6 +883,21 @@ def test_intake_prompt_counts_people_not_events():
     assert "ask how many unique customers that is, or record n_users in declined" in prompt
 
 
+def test_pre_period_data_is_parsed_and_optional():
+    """CUPED needs pre-period data on the same users: a factual, optional field."""
+    assert parse_extraction({"pre_period_data": True}) == {"pre_period_data": True}
+    assert parse_extraction({"pre_period_data": "yes"}) == {"pre_period_data": True}
+    assert parse_extraction({"pre_period_data": "no"}) == {"pre_period_data": False}
+    assert parse_extraction({"pre_period_data": "maybe"}) == {}
+    session = IntakeSession()
+    assert session.values()["pre_period_data"] is None
+    session.update({"fields": {"pre_period_data": True}})
+    assert session.values()["pre_period_data"] is True
+    prompt = " ".join(INTAKE_SYSTEM_PROMPT.split())
+    assert '"pre_period_data"' in prompt
+    assert "Never ask a separate question for this" in prompt
+
+
 def test_plan_designs_caps_switchback_groups():
     from experiment_flight_sim.intake import SWITCHBACK_MAX_GROUPS, TOO_MANY_GROUPS_NOTE
 

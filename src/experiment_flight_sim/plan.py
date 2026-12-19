@@ -72,8 +72,10 @@ Designs:
   when listed as available.
 - "cuped": user-level with a pre-period covariate adjustment (past behavior
   predicts future behavior, so it gives more power at the same sample size).
-  Same feasibility as user_level: only feasible when the change can be assigned
-  per user (target_level == "user"). It does not fix interference.
+  Only usable when the user has pre-period data on the SAME users
+  (facts.pre_period_data is true) AND the change can be assigned per user
+  (target_level == "user"). If the user never mentioned past data on the same
+  users, do not choose cuped. It does not fix interference.
 
 Failure modes (the grid):
 - "none": no failure. ALWAYS include it as the reference column that bias is
@@ -146,6 +148,7 @@ def _facts(values: Mapping[str, Any]) -> dict[str, Any]:
         "minimum_effect_pct",
         "interference",
         "interference_note",
+        "pre_period_data",
         "target_level",
         "n_users",
         "n_groups",
@@ -161,7 +164,13 @@ def build_messages(values: Mapping[str, Any]) -> list[dict[str, str]]:
     payload = {
         "facts": _facts(values),
         "designs": [
-            {"name": d, "available": bool(is_simulated(d, "none"))} for d in DESIGNS
+            {
+                "name": d,
+                # CUPED needs pre-period data on the same users.
+                "available": bool(is_simulated(d, "none"))
+                and (d != "cuped" or values.get("pre_period_data") is True),
+            }
+            for d in DESIGNS
         ],
         "failures": list(PLAN_FAILURES),
         "swept_automatically": {
@@ -245,6 +254,11 @@ def parse_plan(payload: Any, values: Mapping[str, Any]) -> Plan:
             # CUPED is a user-level split, so it has user_level's feasibility.
             notes.append(
                 f"Removed {design}: the change can't be assigned per user in this setup."
+            )
+            continue
+        if design == "cuped" and values.get("pre_period_data") is not True:
+            notes.append(
+                "Removed cuped: no pre-period data on the same users was mentioned."
             )
             continue
         if design == "switchback":

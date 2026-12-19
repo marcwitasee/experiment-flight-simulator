@@ -219,6 +219,20 @@ def test_intake_stage_is_chat_only(fake_nexus):
     assert len(at.multiselect) == 0
 
 
+def test_confirm_card_carries_pre_period_data(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    at.chat_input[0].set_value("Test a new checkout button on purchase rate.").run()
+    label = "Do you have past data on the same users (before the test)?"
+    idx = [s.label for s in at.selectbox].index(label)
+    at.selectbox[idx].set_value("yes")
+    run_button = [b for b in at.button if b.label == "Run simulation"][0]
+    run_button.click().run()
+
+    assert not at.exception
+    assert at.session_state["intake_context"]["pre_period_data"] is True
+
+
 def test_missing_key_shows_error_and_no_chat(monkeypatch):
     monkeypatch.setattr(NexusClient, "from_env", lambda **kwargs: None)
     at = AppTest.from_file(APP, default_timeout=60)
