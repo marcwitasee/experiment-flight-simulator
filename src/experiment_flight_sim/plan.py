@@ -18,6 +18,7 @@ headlessly.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -110,6 +111,14 @@ the reason.
 
 You do not set simulation settings or pick intensities: every failure mode you
 include is swept over its fixed intensity range automatically.
+
+Write "rationale" and "notes" in plain words for a non-statistician. Never
+mention payload field names (no "facts.", "pre_period_data", "target_level",
+"n_groups", "available"/"unavailable", "null", "true"/"false"). Refer to
+designs by plain names: split people, take turns by group (switchback), split
+whole groups (geo), CUPED (using past behavior). Give the real-world reason
+(e.g. "no past data on the same users was mentioned", "the change can only be
+made for a whole city").
 
 Return ONLY a JSON object with these keys:
 - "designs": list of design names from the library
@@ -310,13 +319,83 @@ def parse_plan(payload: Any, values: Mapping[str, Any]) -> Plan:
     )
 
 
+# Deterministic safety net for model-written rationale/notes: the prompt asks
+# for plain words, but when the model still leaks payload keys or raw design
+# ids, rewrite the most common ones into user-facing phrasing.
+_PLAIN_WORD_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    # "cuped is not simulated because it is unavailable and ..." -> "cuped was
+    # left out because ..."
+    (
+        re.compile(
+            r"\b(?:is|are)\s+not\s+simulated\s+because\s+(?:it|they)\s+(?:is|are)\s+"
+            r"(?:marked\s+)?unavailable\s+and\b",
+            re.I,
+        ),
+        "was left out because",
+    ),
+    (
+        re.compile(
+            r"\b(?:is|are)\s+not\s+simulated\s+because\s+(?:it|they)\s+(?:is|are)\s+"
+            r"(?:marked\s+)?unavailable\b",
+            re.I,
+        ),
+        "was left out because it can't be used here",
+    ),
+    # pre_period_data gate in plain words.
+    (
+        re.compile(
+            r"\bpre_period_data\s*(?:is|are|==|=|:)\s*true\b",
+            re.I,
+        ),
+        "past data on the same users was mentioned",
+    ),
+    (
+        re.compile(
+            r"\bpre_period_data\s*(?:is|are|==|=|:)\s*"
+            r"(?:null|none|false|not\s+true|not\s+set|missing)\b",
+            re.I,
+        ),
+        "no past data on the same users was mentioned",
+    ),
+    (re.compile(r"\bpre_period_data\b", re.I), "past data on the same users"),
+    # "available" / "unavailable" for a design.
+    (
+        re.compile(r"\b(?:is|are)\s+(?:marked\s+|listed\s+as\s+)?unavailable\b", re.I),
+        "can't be used here",
+    ),
+    (re.compile(r"\bunavailable\b", re.I), "can't be used here"),
+    (re.compile(r"\btarget_level\b"), "the level the change can be assigned at"),
+    (re.compile(r"\bn_groups\b"), "number of groups"),
+    # Raw design ids as standalone words.
+    (re.compile(r"\buser_level\b"), "user-level split"),
+    (re.compile(r"\bcuped\b", re.I), "CUPED"),
+)
+
+
+def _plain_reason(text: str) -> str:
+    """Rewrite common internal leaks in model-written text; never empties it."""
+    if not isinstance(text, str):
+        return ""
+    original = text.strip()
+    if not original:
+        return ""
+    try:
+        cleaned = re.sub(r"\bfacts\.", "", original)
+        for pattern, replacement in _PLAIN_WORD_RULES:
+            cleaned = pattern.sub(replacement, cleaned)
+        cleaned = " ".join(cleaned.split())
+        return cleaned or original
+    except Exception:  # noqa: BLE001 - safety net must never crash a plan
+        return original
+
+
 def _clean_reason_map(raw: Any) -> dict[str, str]:
     if not isinstance(raw, Mapping):
         return {}
     out: dict[str, str] = {}
     for key, value in raw.items():
         if isinstance(key, str) and isinstance(value, str) and value.strip():
-            out[key.strip()] = value.strip()[:300]
+            out[key.strip()] = _plain_reason(value)[:300]
     return out
 
 
@@ -326,7 +405,7 @@ def _clean_rationale(raw: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     designs = raw.get("designs")
     if isinstance(designs, str) and designs.strip():
-        out["designs"] = designs.strip()[:400]
+        out["designs"] = _plain_reason(designs)[:400]
     included = _clean_reason_map(raw.get("failures_included"))
     left_out = _clean_reason_map(raw.get("failures_left_out"))
     if included:
@@ -344,8 +423,8 @@ def _clean_notes(raw: Any) -> list[str]:
     out: list[str] = []
     for item in raw:
         if isinstance(item, str) and item.strip():
-            text = item.strip()[:300]
-            if text not in out:
+            text = _plain_reason(item)[:300]
+            if text and text not in out:
                 out.append(text)
         if len(out) >= 8:
             break
