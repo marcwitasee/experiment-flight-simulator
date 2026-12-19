@@ -28,6 +28,7 @@ BASE = {
     "sd_estimate": 0.0,
     "bias_pct": 0.0,
     "false_positive_rate": 0.05,
+    "power": 0.9,
     "ci_coverage": 0.95,
     "note": "",
 }
@@ -387,7 +388,7 @@ def test_fix_is_honest_when_every_design_broke():
         ]
     )
     assert suggest_fix_for_attack(report, attack) == (
-        "No simulated design held — treat as a remaining risk"
+        "No design both holds up and has enough power to detect your effect"
     )
 
 
@@ -397,7 +398,7 @@ def test_fix_is_honest_when_only_the_recommended_design_was_simulated():
         designs=["switchback"],
     )
     assert suggest_fix_for_attack(report, attack) == (
-        "No simulated design held — treat as a remaining risk"
+        "No design both holds up and has enough power to detect your effect"
     )
 
 
@@ -414,9 +415,11 @@ def test_fix_skips_alternatives_that_couldnt_score():
     )
 
 
-def test_fix_scores_alternatives_against_their_own_baseline():
+def test_fix_requires_the_absolute_limits_no_baseline_credit():
     # user_level's no-failure baseline is already badly biased; the attack adds
-    # less than one more limit of excess there, so it held.
+    # less than one more limit of excess there, so the incremental rule would
+    # call it "held". A suggested fix must pass the ABSOLUTE limits on its own
+    # row: a design whose numbers are already misleading is not a fix.
     baselines = [
         row(design="switchback", bias_pct=0.0),
         row(design="user_level", bias_pct=-20.0),
@@ -428,6 +431,34 @@ def test_fix_scores_alternatives_against_their_own_baseline():
         ],
         designs=["switchback", "user_level"],
         baselines=baselines,
+    )
+    assert suggest_fix_for_attack(report, attack) == (
+        "No design both holds up and has enough power to detect your effect"
+    )
+
+
+def test_fix_skips_alternatives_that_are_underpowered():
+    # The alternative holds against the attack, but with power 0.5 it cannot
+    # detect the user's effect: suggesting it would trade one problem for
+    # another. (summary.py calls power < 0.5 "too small to detect"; a fix must
+    # reach MIN_POWER_FOR_FIX = 0.8.)
+    report, attack = _fix_report(
+        [
+            row(design="switchback", bias_pct=-30.0),
+            row(design="user_level", bias_pct=2.0, power=0.5),
+        ],
+        designs=["switchback", "user_level"],
+    )
+    assert suggest_fix_for_attack(report, attack) == (
+        "No design both holds up and has enough power to detect your effect"
+    )
+    # The same report with a well-powered alternative suggests it.
+    report, attack = _fix_report(
+        [
+            row(design="switchback", bias_pct=-30.0),
+            row(design="user_level", bias_pct=2.0, power=0.85),
+        ],
+        designs=["switchback", "user_level"],
     )
     assert suggest_fix_for_attack(report, attack) == (
         "Use Split people — it held against this attack"
@@ -530,7 +561,7 @@ def test_fix_with_crash_table_keeps_honest_message_when_no_survivor():
     )
     crash = _crash_table({"switchback": "works", "user_level": "never_breaks"})
     assert suggest_fix_for_attack(report, attack, crash_table=crash) == (
-        "No simulated design held — treat as a remaining risk"
+        "No design both holds up and has enough power to detect your effect"
     )
 
 

@@ -401,6 +401,17 @@ class RedTeamReport:
 # Crash-test verdicts that flag a design as breaking under some problem.
 _CRASH_BREAKING_VERDICTS = frozenset({"breaks_at_smallest", "breaks_past", "cant_run"})
 
+# A suggested design must clear the ABSOLUTE pass limits on its own row under
+# the attack (no credit for a baseline that already fails) and must not be
+# underpowered. summary.py calls power < 0.5 "too small to detect"; we ask more
+# (80%) of a design we are actively recommending as the fix.
+MIN_POWER_FOR_FIX = 0.8
+
+# Said honestly when no alternative design qualifies as a fix.
+NO_FIX_MESSAGE = (
+    "No design both holds up and has enough power to detect your effect"
+)
+
 
 def _crash_test_breaks(crash_table: Any, design: str) -> bool:
     """True when the crash test flags ``design`` as breaking anywhere."""
@@ -412,6 +423,22 @@ def _crash_test_breaks(crash_table: Any, design: str) -> bool:
     return any(str(verdict) in _CRASH_BREAKING_VERDICTS for verdict in rows["verdict"])
 
 
+def _fix_qualifies(alt_row: Any) -> bool:
+    """True when a design qualifies as a fix on its own merits.
+
+    It must pass the absolute pass limits on its own row under the attack
+    (``score_row`` with no baseline: a design whose numbers are already
+    misleading does not become a fix because the attack barely moved them),
+    and its power on that row must reach ``MIN_POWER_FOR_FIX``.
+    """
+    if not isinstance(alt_row, Mapping) or score_row(alt_row)["verdict"] != HELD:
+        return False
+    try:
+        return float(alt_row.get("power", float("nan"))) >= MIN_POWER_FOR_FIX
+    except (TypeError, ValueError):
+        return False
+
+
 def suggest_fix_for_attack(
     report: RedTeamReport,
     attack: AttackResult,
@@ -420,18 +447,21 @@ def suggest_fix_for_attack(
 ) -> str | None:
     """Plain-language fix for a valid attack that broke the recommended design.
 
-    Uses the same attack's rows on the other designs simulated, each scored
-    against that design's own no-failure baseline (``report.baseline_for``):
+    Uses the same attack's rows on the other designs simulated. A design
+    qualifies only when it passes the absolute pass limits on its own row
+    under the attack (no baseline credit) and has power >=
+    ``MIN_POWER_FOR_FIX`` there:
 
-    - the first alternative design (in ``report.designs`` order) that HELD is
-      suggested: "Use Split whole regions — it held against this attack";
-    - with ``crash_table`` (the ``crash_test_summary`` DataFrame), prefer an
-      attack survivor the crash test does not flag as breaking ("... — it held
-      against this attack and holds up in the crash test"); if every survivor
-      breaks somewhere in the crash test, say so: "... — it held against this
-      attack, but it breaks elsewhere (see the crash test)";
-    - when no alternative held (or only the recommended design was simulated),
-      says so honestly: "No simulated design held — treat as a remaining risk";
+    - the first qualifying design (in ``report.designs`` order) is suggested:
+      "Use Split whole regions — it held against this attack";
+    - with ``crash_table`` (the ``crash_test_summary`` DataFrame), prefer a
+      qualifying design the crash test does not flag as breaking ("... — it
+      held against this attack and holds up in the crash test"); if every
+      qualifying design breaks somewhere in the crash test, say so: "... — it
+      held against this attack, but it breaks elsewhere (see the crash test)";
+    - when no design qualifies (nothing held, everything underpowered, or only
+      the recommended design was simulated), says so honestly:
+      "No design both holds up and has enough power to detect your effect";
     - returns None when the attack is not a valid break of the recommended
       design (held, couldn't score, rejected, or not scored there).
 
@@ -457,10 +487,10 @@ def suggest_fix_for_attack(
         alt_row = rows_by_design.get(design)
         if alt_row is None:
             continue
-        if score_row(alt_row, report.baseline_for(design))["verdict"] == HELD:
+        if _fix_qualifies(alt_row):
             survivors.append(str(design))
     if not survivors:
-        return "No simulated design held — treat as a remaining risk"
+        return NO_FIX_MESSAGE
     if crash_table is None:
         return f"Use {design_title(survivors[0], group_label)} — it held against this attack"
     healthy = [d for d in survivors if not _crash_test_breaks(crash_table, d)]

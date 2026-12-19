@@ -25,7 +25,11 @@ from experiment_flight_sim.labels import (
     design_title,
 )
 from experiment_flight_sim.recommend import ReviewResult
-from experiment_flight_sim.redteam import RedTeamReport, suggest_fix_for_attack
+from experiment_flight_sim.redteam import (
+    NO_FIX_MESSAGE,
+    RedTeamReport,
+    suggest_fix_for_attack,
+)
 from experiment_flight_sim.redteam_score import BROKE, COULDN_T_SCORE, HELD, score_row
 
 # verdict -> colour key (same pastel family as the old matrix)
@@ -480,9 +484,7 @@ def redteam_table_html(
         if verdict["verdict"] == BROKE:
             note = suggest_fix_for_attack(
                 report, attack, group_label, crash_table=crash_table
-            ) or (
-                "No simulated design held — treat as a remaining risk"
-            )
+            ) or NO_FIX_MESSAGE
         elif verdict["verdict"] == COULDN_T_SCORE:
             note = "check the attack's code"
         else:

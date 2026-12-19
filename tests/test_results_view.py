@@ -317,10 +317,10 @@ def test_question_summary_counts_followups():
 
 
 # ------------------------------------------------------------------ red team
-def _attack_row(design, bias_pct, fpr=0.05, cov=0.95):
+def _attack_row(design, bias_pct, fpr=0.05, cov=0.95, power=0.9):
     return {
         "design": design, "bias_pct": bias_pct,
-        "false_positive_rate": fpr, "ci_coverage": cov,
+        "false_positive_rate": fpr, "ci_coverage": cov, "power": power,
     }
 
 
@@ -399,8 +399,28 @@ def test_redteam_table_says_when_no_design_held():
         _attack_row("switchback", -12.0, cov=0.9),
     ]
     html = redteam_table_html(report)
-    assert "❌ No simulated design held — treat as a remaining risk" in html
+    assert (
+        "❌ No design both holds up and has enough power to detect your effect"
+        in html
+    )
     assert "no fix suggested yet" not in html
+
+
+def test_redteam_table_skips_an_underpowered_fix():
+    # The alternative held against the attack but is too weak to detect the
+    # effect: the note must not suggest switching to it.
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 1.0, power=0.5),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    html = redteam_table_html(report)
+    assert (
+        "❌ No design both holds up and has enough power to detect your effect"
+        in html
+    )
+    assert "Use Split people" not in html
 
 
 def test_redteam_table_uses_group_label_in_the_fix():

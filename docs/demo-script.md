@@ -45,8 +45,8 @@ by cutting the "Show the math" sweep tour and one red-team line if needed.
    - Plain-language report download (English / Spanish radio + download
      button). ⏳ verify at record time — merge the report branch first.
    - Red team fix suggestions for attacks that broke the design (a suggested
-     surviving design, or "No simulated design held — treat as a remaining
-     risk"). ⏳ verify at record time.
+     surviving design, or "No design both holds up and has enough power to
+     detect your effect"). ⏳ verify at record time.
 4. **Browser setup:** 100% zoom (or 110% if recording 1080p), light theme
    (checked readable on Cloud; dark mode untested), bookmarks bar hidden,
    cursor visible, notifications off. Use a clean window; do not show the
