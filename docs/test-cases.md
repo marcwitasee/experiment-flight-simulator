@@ -6,8 +6,11 @@ engine by hand; the stats lead's benchmark scenarios (15–20, 5 golden) are a
 separate, hand-labeled set for the agent benchmark scorer (`docs/benchmark-scenarios.md`).
 
 **What is deterministic vs model-dependent.** Plain code owns the UI structure
-(confirm card, 5-step bar, recommendation card, collapsed crash test with its
-break-even grid, guardrail cards, red team card, Show the math, downloads),
+(landing page with hero, crash-test grid illustration, four "How it works"
+cards and the **Start crash-testing your experiment** button; chat intake below
+the hero; confirm card; 5-step bar; recommendation card; collapsed crash test
+with its break-even grid; guardrail cards; Show the math with its charts and
+table-details expanders; red team card; downloads),
 baseline conversion captions, defaults labels, Plan feasibility rules and
 fallback plans, the crash-test verdicts, and the routing-log shape. The model
 owns what it extracts from prose (field values, conflicts, risk ratings), which
@@ -34,9 +37,11 @@ per cluster (TC3: 1,200 companies, 15,000 users) a Monte Carlo run can draw an
 empty cluster, which makes `geo.estimate` divide 0 by 0 and can show a NaN
 `bias_pct` in the raw results table (engine edge bug, see TC3).
 
-Run order tip: restart/reboot the app before the first case, and use **New
-experiment** between cases (**Edit setup** returns to intake with the chat
-intact).
+Run order tip: restart/reboot the app before the first case. The app opens on
+the landing page; click **Start crash-testing your experiment** to open the
+chat below the hero. Between cases use **New experiment** (it returns to the
+landing page; click Start again) — **Edit setup** returns to intake with the
+chat intact.
 
 ---
 
@@ -46,8 +51,9 @@ intact).
 confirm card waits for the model's ready turn and shows the conversion caption,
 Plan choosing candidates from the fixed library, 200 runs/cell + sweeps +
 block-length sweep, crash-test break-even grid and guardrail cards, the
-recommendation card + second-opinion line, red team card + timing box, Show the
-math, downloads.
+recommendation card + grey "Checked by a second model." line, Show the math
+with its charts and "Show table details" expanders, red team card + timing
+box, downloads.
 
 **Prompt (S1 from `docs/benchmark-scenarios.md`):**
 
@@ -78,10 +84,13 @@ wanted."; if asked how often results will be checked, say "Only at the end" or
   `srm`. If the Plan model call fails, the deterministic fallback
   (`intake.plan_designs` + `GRID_FAILURES`) gives `user_level`, `switchback`,
   `geo` × `none`, `spillover`, `peeking`, `carryover` (12 cells).
-- **Simulate.** 200 runs per cell; the step bar shows "N pretend experiments"
-  and the spinner reads "Running simulations…", then "Writing
-  recommendation…", then "Second-opinion check…". On Community Cloud the whole
-  run has taken ~2–3 minutes; locally it is faster.
+- **Simulate.** 200 runs per cell; the 5-step bar (Understand, Plan, Simulate,
+  Recommend, Red team) highlights the step running now (▶) while Plan /
+  Simulate / Recommend / Red team run, the Simulate step shows "N pretend
+  experiments", and the spinner reads "Planning the simulations…", then
+  "Running simulations…", then "Writing recommendation…", then
+  "Second-opinion check…". On Community Cloud the whole run has taken ~2–3
+  minutes; locally it is faster.
 - **Approximate results at the defaults (200 runs, seed 42; 3 designs × 4
   failures):**
   - `user_level` ("Split people"): none ≈ 0% bias, FPR ≈ 0.05–0.07, power
@@ -94,9 +103,16 @@ wanted."; if asked how often results will be checked, say "Only at the end" or
   - `geo` ("Split whole cities"): none ≈ 0% bias but power ≈ 0.05–0.10 (20
     clusters is too few for a 3% effect) → "Too small to detect"; spillover
     never breaks (whole cities stay in one arm); carryover does not apply.
-- **Crash test (collapsed by default).** Expander label `Crash test — ✅/⚠️/❌
-  grid for every design × what could go wrong`; heading "How much can go wrong
-  before each design breaks?"; caption about 200 pretend experiments per step.
+- **Results page order.** Each section has its own header and a divider:
+  **Our recommendation** → **Crash test** → **Show the math** → **Red team: we
+  tried to break this recommendation** → **Downloads**. Buttons are
+  content-width, not full-width.
+- **Crash test (collapsed by default).** Header **Crash test** with the caption
+  "How much can go wrong before each design breaks? Open the grid to see every
+  design against what could go wrong."; collapsed expander label
+  `Show the ✅/⚠️/❌ grid for every design × what could go wrong`. Inside it,
+  subheading "How much can go wrong before each design breaks?"; caption about
+  200 pretend experiments per step.
   Columns: **If everything goes to plan**, **People influence each other**
   (subtitle from the intake's spillover risk rating, e.g. "couriers are shared
   within a city · likely HIGH for you"), **Effect lingers after switching**.
@@ -131,13 +147,14 @@ wanted."; if asked how often results will be checked, say "Only at the end" or
   number in **bold**, up to 3 "Do:" bullets, "Check before trusting results:"
   line, and the app-appended catch-rate sentence from the no-failure cell
   (e.g. "It catches a real effect of your size 100 times out of 100."). Under
-  it, a second-opinion line: `🔎 Second-opinion check: passed.` (or
-  `revised (…)`, `suggested changes, but the rewrite failed our checks (…);
-  original card kept.`, or `unavailable`). The recommendation should push back
+  it, a grey line: `Checked by a second model.` (with a note when the second
+  model revised the card, e.g. `revised (…)`, when the rewrite failed the
+  checks and the original card was kept, or when the second model disagrees on
+  the design; empty for a deterministic fallback). The recommendation should push back
   on the preferred `user_level` and name switchback (model-dependent wording;
   a deterministic fallback shows the caption "Deterministic fallback — …").
-- **Red team card.** Subheader "Red team: we tried to break this
-  recommendation"; button "Run red team"; after running: headline "N attacks
+- **Red team card.** Header "Red team: we tried to break this recommendation"
+  (after Show the math); content-width button "Run red team"; after running: headline "N attacks
   invented · M passed our validity check · K broke the recommended design",
   table columns What could go wrong / What it did to the recommended design /
   Fix or note (a fix names a surviving simulated design, or "No simulated
@@ -145,21 +162,33 @@ wanted."; if asked how often results will be checked, say "Only at the end" or
   AI did this (Fireworks Nexus routing)" with Total vs ~sequential seconds.
   "Technical details" expander holds ranked attacks, raw results per attack ×
   design, rejected attacks, and attack-writing time by served model.
-- **Show the math (collapsed).** Expander "Show the math — raw numbers, sweeps,
-  simulation settings, full routing log": plan rationale + notes; Settings
-  metrics (Cells, Simulated experiments, True effect, Runs per cell), the
-  baseline caption, and the settings table (Days, People, Groups, Split,
-  spillover/peeking/carryover/SRM defaults, Seed 42); raw results at default
-  strengths; failure-intensity sweeps for spillover (5–50%), peeking (2–28
-  looks) and carryover (25–75%) with per-design break-even text and tables;
-  switchback block-length table (1, 2, 3, 7 days) + recommended block length;
-  routing log (Intake, Plan, Simulate, Sweep, Block sweep, Recommend, Review,
-  Red team) with totals caption.
-- **Downloads.** "⬇ Download pre-registration — design, end date and analysis
-  plan to share with your team" (pre-registration.md), plus the report language
-  radio (English / Español) and "⬇ Download plain-language report — share the
-  results with your team" (experiment-report.md or
-  informe-del-experimento.md). The Spanish report should contain no English
+- **Show the math (collapsed, above Red team).** Header **Show the math**;
+  collapsed expander `Raw numbers, sweeps, simulation settings, full routing log`:
+  - **Why these simulations** (plan rationale + notes).
+  - **Settings** metrics (Cells, Simulated experiments, True effect, Runs per
+    cell), the baseline caption, and the settings table (Days, People, Groups,
+    Split, spillover/peeking/carryover/SRM defaults, Seed 42).
+  - **Raw results at the default strengths**: a **Metric** dropdown and a
+    grouped bar chart (one group per failure mode, bars per design), with the
+    raw results table (Design, Failure mode, Bias %, False-positive rate,
+    Power, Coverage, Note) in a collapsed **Show table details** expander.
+  - **Failure intensity sweeps** for spillover (5–50%), peeking (2–28 looks)
+    and carryover (25–75%): a **Show false-positive rate too** toggle and a
+    line chart per failure mode with per-design break-even captions above each
+    chart; each sweep's table sits in its own collapsed **Show table details**
+    expander.
+  - **Switchback block length** (1, 2, 3, 7 days): a chart with a
+    **Recommended** marker, the caption "Recommended block length: 7 days."
+    and the table in a collapsed **Show table details** expander.
+  - **Routing log**: table (Step, Model, Seconds, Prompt tokens, Completion
+    tokens, Total tokens, Status) with rows Intake, Plan, Simulate, Sweep,
+    Block sweep, Recommend, Review, Red team and the totals caption.
+- **Downloads.** Header **Downloads**; content-width button "⬇ Download
+  pre-registration — design, end date and analysis plan to share with your
+  team" (pre-registration.md), then **Plain-language report** with the language
+  radio **Report language / Idioma del informe** (English / Español) and the
+  content-width button "⬇ Download plain-language report — share the results
+  with your team" (experiment-report.md or informe-del-experimento.md). The Spanish report should contain no English
   prose and no internal design IDs, with group words translated ("ciudades").
 
 ---

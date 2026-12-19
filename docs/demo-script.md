@@ -1,16 +1,16 @@
-# Demo video script — 2–3 minutes, five beats
+# Demo video script — 2–3 minutes, six beats
 
-Dec 18, 2026 · for Saturday's screen recordings and Sunday's edit.
+Dec 19, 2026 · for Saturday's screen recordings and Sunday's edit.
 
 Main story: **S1, delivery fee in a shared-driver marketplace** (golden case).
 Optional second demo: **S5, B2B SaaS upgrades by company account**.
 Every on-screen label below matches the current app (`app_ui.py`,
 `results_view.py`, `recommend.py`, `redteam.py`); anything that depends on a
-branch still landing before the freeze is flagged with **⏳ verify at record
+change still landing before the freeze is flagged with **⏳ verify at record
 time**.
 
-Total runtime: **2:45** (2:05 for beats 1–4, 30–40 s for beat 5). Trim to 2:30
-by cutting the "Show the math" sweep tour and one red-team line if needed.
+Total runtime: **2:45** (2:05 for beats 1–5, 40 s for beat 6). Trim to 2:30
+by cutting the "Show the math" chart tour and one red-team line if needed.
 
 ---
 
@@ -18,11 +18,12 @@ by cutting the "Show the math" sweep tour and one red-team line if needed.
 
 | Beat | Time | Budget | Screen | Spoken point |
 | --- | --- | --- | --- | --- |
-| 1. Problem | 0:00–0:20 | 20 s | Title / a plain slide or the empty app | A bad test design wastes 4 weeks and gives the wrong answer |
-| 2. Flawed design / ask the question | 0:20–0:50 | 30 s | Intake chat + confirm card | Ask in plain English; the agent fills the facts; the standard split looks fine |
-| 3. Crash test | 0:50–1:35 | 45 s | Collapsed **Crash test** expander | Splitting customers 50/50 shows ~70% of the real effect; taking turns by city survives; guardrail cards |
-| 4. Fix / recommendation | 1:35–2:05 | 30 s | **Our recommendation** card + second-opinion line | Take turns by city, 7-day blocks, full 28 days; skip day 1 of each turn; fix the end date |
-| 5. Under the hood | 2:05–2:45 | 30–40 s | **Red team**, timing box, **Show the math** routing log, benchmark numbers | Nexus Auto routes each step; red team attacks the design; a second model checks the card; benchmark comparison |
+| 1. Landing | 0:00–0:10 | 10 s | Landing page: gradient hero, crash-test grid illustration, "How it works" cards, **Start crash-testing your experiment** button | A flight simulator for experiments: describe the test, and it finds a design that survives what can go wrong |
+| 2. Problem | 0:10–0:25 | 15 s | Title card or the landing page held still | A bad test design wastes 4 weeks and gives the wrong answer |
+| 3. Flawed design / ask the question | 0:25–0:55 | 30 s | Intake chat below the hero + confirm card; 5-step bar | Ask in plain English; the agent fills the facts; the standard split looks fine |
+| 4. Crash test | 0:55–1:35 | 40 s | **Crash test** header + collapsed grid expander | Splitting customers 50/50 shows ~70% of the real effect; taking turns by city survives; guardrail cards |
+| 5. Fix / recommendation | 1:35–2:05 | 30 s | **Our recommendation** card + grey "Checked by a second model." line | Take turns by city, 7-day blocks, full 28 days; skip day 1 of each turn; fix the end date |
+| 6. Under the hood | 2:05–2:45 | 40 s | **Show the math** (charts + routing log), **Red team**, **Downloads**, benchmark numbers | Nexus Auto routes each step; red team attacks the design; a second model checks the card; benchmark comparison |
 
 ---
 
@@ -31,7 +32,10 @@ by cutting the "Show the math" sweep tour and one red-team line if needed.
 1. **Deploy the final build and reboot the app.** Streamlit Cloud keeps old
    package modules after a push until you click **Manage app → Reboot app**
    (`docs/deployed-check-2026-12-17.md`, issue 1). Reboot after every push,
-   then load the public URL in a fresh window with no login.
+   then load the public URL in a fresh window with no login. The first screen
+   is the landing page (hero, crash-test grid illustration, four "How it works"
+   cards, and the primary **Start crash-testing your experiment** button with
+   "Free to try · takes about 2 minutes" underneath).
 2. **Run S1 once as a warm-up** so the Plan/Recommend/review calls are warm and
    you know the timings. The simulation runs 200 pretend experiments per cell
    and takes roughly 2–3 minutes on Community Cloud (S1 was 185 s in the
@@ -39,11 +43,13 @@ by cutting the "Show the math" sweep tour and one red-team line if needed.
    ~8 s). Budget a few extra seconds for the review call.
 3. **Know what is landing before the freeze** and confirm each is on the
    deployed build:
-   - Second-opinion review line under the recommendation card
-     (`review_note_html`, shows `🔎 Second-opinion check: passed.` or
-     `revised (…)`). ⏳ verify at record time — merge the reviewer branch first.
+   - The grey line under the recommendation card, `Checked by a second model.`
+     (with a note when the second model revised the card, e.g.
+     `revised (…)`). ⏳ verify at record time — the wording is changing to
+     "Checked by a second model."; confirm it is on the deployed build.
    - Plain-language report download (English / Spanish radio + download
-     button). ⏳ verify at record time — merge the report branch first.
+     button). ⏳ verify at record time — confirm the report is on the deployed
+     build.
    - Red team fix suggestions for attacks that broke the design (a suggested
      surviving design, or "No design both holds up and has enough power to
      detect your effect"). ⏳ verify at record time.
@@ -59,27 +65,53 @@ by cutting the "Show the math" sweep tour and one red-team line if needed.
 
 ---
 
-## Beat 1 — Problem (20 s)
+## Beat 1 — Landing (10 s)
 
-**On screen:** Title card, or the empty app with the chat prompt
-`Describe the experiment you want to run…` visible. No typing yet.
+**On screen:** the landing page, before clicking anything:
+- the gradient hero: kicker "✈️ Experiment Flight Simulator" and the headline
+  **"Test your experiment plan before you run it."**, with the short
+  explanation underneath;
+- the crash-test grid illustration next to the hero text;
+- the four **How it works** cards: **01 · Describe**, **02 · Simulate**,
+  **03 · Recommend**, **04 · Red team**;
+- the primary button **Start crash-testing your experiment** (content-width,
+  not full-width) with the caption "Free to try · takes about 2 minutes".
 
-**Narration (about 45 words):**
-> "Meet a food-delivery team. They want to test free delivery against a $2.99
-> fee. They have 20 cities, 50,000 weekly customers and four weeks of traffic.
-> The catch: customers in the same city share the same couriers — so a
-> standard A/B test may not measure what they think it measures."
+Do not click yet — the click is the first move of Beat 3.
 
-**Highlight:** the pitch in one line: *a flight simulator for experiments,
-before you spend weeks of traffic.* If there is a title card, put the app name
-and the one-line pitch on it.
+**Narration (about 22 words):**
+> "Describe your experiment in plain English — this flight simulator runs
+> thousands of pretend experiments to find a design that survives what can go
+> wrong."
+
+**Highlight:** the hero headline and the "How it works" cards; the Start button
+is the hand-off to the next beat.
 
 ---
 
-## Beat 2 — Flawed design / ask the question (30 s)
+## Beat 2 — Problem (15 s)
 
-**On screen:** the intake chat.
+**On screen:** a title card with the app name and one-line pitch, or the
+landing page held still. No typing yet.
 
+**Narration (about 36 words):**
+> "A food-delivery team wants to test free delivery against a $2.99 fee: 20
+> cities, 50,000 weekly customers, four weeks of traffic. But customers in the
+> same city share couriers — so a standard A/B test may mislead them."
+
+**Highlight:** the pitch in one line: *a flight simulator for experiments,
+before you spend weeks of traffic.*
+
+---
+
+## Beat 3 — Flawed design / ask the question (30 s)
+
+**On screen:** the intake chat, opened below the landing hero.
+
+0. Click **Start crash-testing your experiment**. The chat opens **below the
+   hero** (the hero stays on screen; the page scrolls down to it). The 5-step
+   progress bar — **Understand, Plan, Simulate, Recommend, Red team** — shows
+   at the top of the intake with Understand active.
 1. Paste the S1 question into `Describe the experiment you want to run…`:
 
    > We run food delivery in 20 cities with about 50,000 weekly customers. We
@@ -102,8 +134,10 @@ and the one-line pitch on it.
    lift 3%, what is shared ("Shared couriers / inventory / capacity"), finest
    level "Each user", 50,000 users / 20 groups / 2,500 per group, "city",
    28 days. Then click **Run simulation**.
-4. Cut (or time-lapse) the spinner: "Running simulations…", then "Writing
-   recommendation…", then "Second-opinion check…". Caption the cut: e.g.
+4. Cut (or time-lapse) the spinner: "Planning the simulations…", then
+   "Running simulations…", then "Writing recommendation…", then
+   "Second-opinion check…". While Plan / Simulate / Recommend / Red team run,
+   the 5-step bar highlights the step running now (▶). Caption the cut: e.g.
    *"~3 min → 10 s"*.
 
 **Narration (about 65 words):**
@@ -119,14 +153,18 @@ question text; keep the card on screen.
 
 ---
 
-## Beat 3 — Crash test (45 s)
+## Beat 4 — Crash test (40 s)
 
-**On screen:** the results page, scrolled to the **Crash test** expander
-(collapsed by default, labelled
-`Crash test — ✅/⚠️/❌ grid for every design × what could go wrong`). Expand it.
+**On screen:** the results page. From top to bottom the page is **Our
+recommendation** → **Crash test** → **Show the math** → **Red team: we tried
+to break this recommendation** → **Downloads**, each section with its own
+header and a divider between them. Scroll to the **Crash test** header and its
+caption "How much can go wrong before each design breaks? Open the grid to see
+every design against what could go wrong." Then open the collapsed expander
+labelled `Show the ✅/⚠️/❌ grid for every design × what could go wrong`.
 
-1. Rest on the heading **How much can go wrong before each design breaks?** and
-   the caption "For each problem, we turned it up step by step (200 pretend
+1. Rest on the subheading **How much can go wrong before each design breaks?**
+   and the caption "For each problem, we turned it up step by step (200 pretend
    experiments per step) and found the point where the design stops giving a
    trustworthy answer."
 2. Point at the grid columns: **If everything goes to plan**, **People
@@ -152,20 +190,17 @@ question text; keep the card on screen.
    Breaks past a point; Breaks at the smallest amount).
 
 **Narration (about 100 words):**
-> "This is the crash test. Each column is something that can go wrong, turned
-> up step by step until a design breaks. Under 'If everything goes to plan',
-> splitting people 50/50 looks great. But under 'People influence each other',
-> it turns red: when customers share couriers, a customer-by-customer split
-> shows only about 70% of the real effect — roughly a quarter low — and it
-> breaks once just 10% of the lift leaks. Taking turns by city survives
-> spillover. The amber cell tells us the catch: the fee change lingers, so
-> turns need to be long enough — about seven days — and you skip day one of
-> each turn. Checking results early and some customers never getting the
-> change hurt every design the same way, so they get their own guardrail cards
-> and fixes."
+> "This is the crash test: each column is something that can go wrong, turned
+> up until a design breaks. Splitting people 50/50 looks great if everything
+> goes to plan. But under 'People influence each other', it turns red: a split
+> by customer shows only about 70% of the real effect — roughly a quarter low —
+> and breaks once 10% of the lift leaks. Taking turns by city survives
+> spillover. The amber cell is the catch: the fee change lingers, so use 7-day
+> turns and skip day one. Checking results early and some people never getting
+> the change hurt every design equally — they get guardrail cards."
 
 **Highlight:** the red cell in the **Split people** × **People influence each
-other** square, and the fix line in the amber cell of **Take turns by region**.
+other** square, and the fix line in the amber cell of **Take turns by city**.
 **Numbers in this beat are placeholders to confirm against the recorded run**:
 "about 70% / about 27% low" and "breaks once 10% leaks" come from the S1
 answer key and the Dec 17 deployed run; read the live cell text while
@@ -173,9 +208,10 @@ recording and adjust the voice-over if the 200-run numbers differ slightly.
 
 ---
 
-## Beat 4 — Fix / recommendation (30 s)
+## Beat 5 — Fix / recommendation (30 s)
 
-**On screen:** scroll back up to **Our recommendation**.
+**On screen:** scroll back up to **Our recommendation** at the top of the
+results page.
 
 1. Rest on the green card: the title (e.g. **Take turns by city, switching
    every 7 days**), the small print `(switchback, 7-day turns)`, the "why"
@@ -186,8 +222,9 @@ recording and adjust the voice-over if the 200-run numbers differ slightly.
 2. Show the catch-rate sentence the app appends from the "If everything goes
    to plan" cell (e.g. "Catches a real effect of your size 88 times out of
    100.").
-3. Rest briefly on the line under the card: `🔎 Second-opinion check: passed.`
-   (or `revised (…)` if the reviewer changed the card). ⏳ verify at record time.
+3. Rest briefly on the grey line under the card: **`Checked by a second
+   model.`** (if the second model changed the card, the line says so, e.g.
+   `revised (…)`). ⏳ verify at record time.
 4. Mention that the recommendation repeats the plan's notes and the block
    sweep: 7 days is the shortest turn length that stays unbiased.
 
@@ -198,20 +235,41 @@ recording and adjust the voice-over if the 200-run numbers differ slightly.
 > Check that the split of cities is close to 50/50 before trusting the results.
 > And a second model checked this card against the same rules — it passed."
 
-**Highlight:** the card title, the bold number in the "why" line, and the
-second-opinion line. If the reviewer revised the card, say so: "the second
-model caught a missing point and rewrote the card" — and show the revised
-title.
+**Highlight:** the card title, the bold number in the "why" line, and the grey
+"Checked by a second model." line. If the reviewer revised the card, say so:
+"the second model caught a missing point and rewrote the card" — and show the
+revised title.
 
 ---
 
-## Beat 5 — Under the hood (30–40 s)
+## Beat 6 — Under the hood (40 s)
 
-**On screen (four quick stops, in order):**
+**On screen (on-page stops in page order, then the benchmark slide):**
 
-1. **Red team.** Scroll to **Red team: we tried to break this recommendation**
-   and click **Run red team** (if not already run — run it before recording
-   Beat 5 so you can cut the wait). Show:
+1. **Show the math.** Scroll to the **Show the math** header (it sits above
+   Red team) and open the collapsed expander
+   `Raw numbers, sweeps, simulation settings, full routing log`:
+   - **Why these simulations** and **Settings** (Cells, Simulated experiments,
+     True effect, Runs per cell, baseline caption, settings table) — a quick
+     pass.
+   - **Raw results at the default strengths**: open the **Metric** dropdown
+     and show the grouped bar chart, then open the collapsed **Show table
+     details** expander to show the table.
+   - **Failure intensity sweeps**: show the **Show false-positive rate too**
+     toggle and the line chart per failure mode (with the break-even captions
+     above each chart); the tables sit in **Show table details**.
+   - **Switchback block length**: show the chart with its **Recommended**
+     marker (and the caption "Recommended block length: 7 days."); the table
+     sits in **Show table details**.
+   - **Routing log**: one row per step with **Step, Model, Seconds, Prompt
+     tokens, Completion tokens, Total tokens, Status**, then the caption
+     "N step(s) · X s · Y tokens". Point at the rows: `Parse`, `Plan`,
+     `Simulate` / `Sweep` / `Block sweep` (local Python), `Recommend`, `Review`
+     (Nexus Auto, showing which model was served), and `Red team: …` rows.
+2. **Red team.** Scroll to **Red team: we tried to break this recommendation**
+   and click the content-width **Run red team** button (if not already run —
+   run it before recording Beat 6 so you can cut the wait; the 5-step bar's
+   Red team step shows ▶ while it runs). Show:
    - the headline "N attacks invented · M passed our validity check · K broke
      the recommended design";
    - the attack table (what could go wrong → what it did to the recommended
@@ -227,21 +285,13 @@ title.
      time by served model** table and its caption "Observational only: Nexus
      Auto chooses the model per call, so this is what actually ran, not a
      controlled comparison."
-2. **Second-opinion check (if not shown in Beat 4).** One line under the
-   recommendation card: `🔎 Second-opinion check: passed.` / `revised (…)`.
-3. **Show the math.** Open
-   `Show the math — raw numbers, sweeps, simulation settings, full routing log`
-   and scroll to **Routing log**: one row per step with **Step, Model,
-   Seconds, Prompt tokens, Completion tokens, Total tokens, Status**, then the
-   caption "N step(s) · X s · Y tokens". Point at the rows: `Parse`, `Plan`,
-   `Simulate` / `Sweep` / `Block sweep` (local Python), `Recommend`, `Review`
-   (Nexus Auto, showing which model was served), and `Red team: …` rows.
-   Also show the **Failure intensity sweeps** heading and the **Switchback
-   block length** table with "Recommended block length: 7 days" if time
-   allows.
-4. **Downloads.** Scroll to the bottom and point at
-   `⬇ Download pre-registration — design, end date and analysis plan to share with your team`
-   and, if the report branch is merged, the language radio
+3. **"Checked by a second model." line (if not shown in Beat 5).** Scroll back
+   to the grey line under the recommendation card: `Checked by a second
+   model.` (or the revised note).
+4. **Downloads.** Scroll to the bottom to the **Downloads** header and point
+   at the content-width button
+   `⬇ Download pre-registration — design, end date and analysis plan to share with your team`,
+   then the **Plain-language report** label, the language radio
    **Report language / Idioma del informe** (English / Español) and
    `⬇ Download plain-language report — share the results with your team`.
 5. **Benchmark numbers.** Cut to a simple slide or the README table. Fill
@@ -263,7 +313,7 @@ title.
 > rules. And on the benchmark of hand-labelled scenarios, our system chose the
 > right design `[BENCHMARK: __%]` of the time, against `[BENCHMARK: __%]` for a
 > power calculator plus a standard A/B test. Download the pre-registration and
-> the plain-language report, and you can hand the plan to your team."
+> the plain-language report to hand the plan to your team."
 
 **Highlight:** the routing-log table (the pre-submit checklist requires the
 video to show it), the red-team timing box, and the benchmark headline number.
@@ -276,8 +326,9 @@ instead.
 
 Use this as a bonus clip if time allows, or in place of the benchmark slide.
 
-**On screen:** start a new experiment (**New experiment** button resets the
-chat and results), then paste:
+**On screen:** click **New experiment** (it returns to the landing page),
+click **Start crash-testing your experiment** to open a fresh chat below the
+hero, then paste:
 
 > We sell project-management software to 1,200 companies with about 15,000
 > users in total. We want to test a new onboarding flow to increase weekly
@@ -318,38 +369,50 @@ same crash-test logic drives it.
 
 - [ ] Final build deployed, app **rebooted** after the last push, URL loaded
       logged-out in a fresh browser window.
-- [ ] Second-opinion line visible on S1 (`🔎 Second-opinion check: …`).
+- [ ] Landing page shows the hero, the crash-test grid illustration, the four
+      "How it works" cards and **Start crash-testing your experiment** with
+      "Free to try · takes about 2 minutes".
+- [ ] Grey line under the recommendation card reads
+      `Checked by a second model.` on S1 (⏳ confirm the new wording is on the
+      deployed build).
 - [ ] Plain-language report download visible (English / Español radio) — or
-      note it as not yet merged and skip it in Beat 5.
+      note it as not on the deployed build and skip it in Beat 6.
 - [ ] Red-team fix suggestions visible in the attack table.
-- [ ] Warm-up S1 run done; confirmed the live S1 numbers for Beat 3
+- [ ] Warm-up S1 run done; confirmed the live S1 numbers for Beat 4
       (70% / ~27% low / 10% leak) and the card wording.
 - [ ] Benchmark placeholders filled from `docs/benchmark-comparison-*.md`.
 - [ ] Clips recorded (one file each, 1080p, cursor visible, no browser chrome):
-  - [ ] `01_problem` — 20 s title or empty app.
-  - [ ] `02_intake` — prompt + follow-up + confirm card + click **Run
+  - [ ] `01_landing` — 10 s hero, How it works cards, Start button.
+  - [ ] `02_problem` — 15 s title card or landing page held still.
+  - [ ] `03_intake` — click **Start crash-testing your experiment** (chat opens
+        below the hero), prompt + follow-up + confirm card + click **Run
         simulation** (cut the spinner; include a short shot of the spinner
-        with a "~3 min → 10 s" caption).
-  - [ ] `03_crash_test` — expand the Crash test expander, hover the red
-        "Split people" cell, the amber switchback cell, guardrail cards,
-        legend.
-  - [ ] `04_recommendation` — green card, bold number, Do bullets, Check
-        line, second-opinion line.
-  - [ ] `05a_red_team` — click **Run red team** (or pre-run), headline,
-        table with one rejected attack, timing box, Technical details.
-  - [ ] `05b_routing_log` — Show the math → Routing log table + totals
-        caption; block-length table if time.
-  - [ ] `05c_downloads` — pre-registration button, report language radio +
-        report button.
-  - [ ] `05d_benchmark` — slide/README table with the filled numbers.
-  - [ ] `06_s5_optional` — S5 run (only if rehearsed and clean).
+        with a "~3 min → 10 s" caption and the step bar ▶).
+  - [ ] `04_crash_test` — **Crash test** header + caption, expand
+        `Show the ✅/⚠️/❌ grid for every design × what could go wrong`, hover
+        the red "Split people" cell, the amber switchback cell, guardrail
+        cards, legend.
+  - [ ] `05_recommendation` — green card, bold number, Do bullets, Check
+        line, grey "Checked by a second model." line.
+  - [ ] `06a_show_the_math` — **Show the math** expander: Why these
+        simulations / Settings, Raw results **Metric** dropdown + chart +
+        **Show table details**, sweeps **Show false-positive rate too** toggle
+        + line charts, block-length chart + **Recommended** marker, Routing
+        log table + totals caption.
+  - [ ] `06b_red_team` — **Run red team** (or pre-run), headline, table with
+        one rejected attack, timing box, Technical details.
+  - [ ] `06c_downloads` — **Downloads** header, pre-registration button,
+        **Plain-language report** language radio + report button.
+  - [ ] `06d_benchmark` — slide/README table with the filled numbers.
+  - [ ] `07_s5_optional` — S5 run (only if rehearsed and clean).
 - [ ] Spoken narration recorded separately (clean audio), or read live from
       this script; check each beat fits its budget at ~140 words per minute.
 - [ ] Editing notes:
-  - Time-lapse the simulation wait; keep the "Running simulations…",
-    "Writing recommendation…" and "Second-opinion check…" spinners visible.
-  - Zoom/underline the one number per beat (70% in Beat 3, 7 days in Beat 4,
-    routing-log model column in Beat 5).
+  - Time-lapse the simulation wait; keep the "Planning the simulations…",
+    "Running simulations…", "Writing recommendation…" and "Second-opinion
+    check…" spinners visible.
+  - Zoom/underline the one number per beat (70% in Beat 4, 7 days in Beat 5,
+    routing-log model column in Beat 6).
   - Caption any placeholder or cut ("simulation sped up").
   - Add a lower-third with the deployed URL so judges can try it.
 
@@ -359,7 +422,7 @@ same crash-test logic drives it.
 
 - **Stale deploy after a push:** always **Manage app → Reboot app** before
   recording; otherwise the page serves old modules (old intake fields, no
-  review line, no report download).
+  review line, no report download, old landing page or results order).
 - **Plan latency swings:** the Plan step took 47 s on one served model and
   5.5 s on another; the wall clock for S1 can vary by ~45 s. Cut the wait in
   editing; don't re-record because of it.
