@@ -2,6 +2,29 @@
 
 Open items after the 2026-12-18 integration work. Newest requests first.
 
+## Found in live testing — 2026-12-19
+
+### Second-opinion note under the recommendation card
+- The grey line under the card ("Second-opinion check: revised (…)", "kept
+  (…)", "Second opinion disagrees: …") reads like a debugging statement and
+  confuses the user. Change it to just **"Checked by a second model."** — no
+  revised/kept bookkeeping and no reasoning.
+- Where: `results_view.review_note_html` (rendered in `app_ui.py` under the
+  recommendation card). The detailed outcome stays in `ReviewResult` and the
+  `Review` row of the routing log.
+
+### Plan rationale leaks internal field names
+- Show the math → "Why these simulations" → Designs shows raw model text
+  like "cuped is not simulated because it is unavailable and
+  facts.pre_period_data is null" (S1 live run). It is really the CUPED gate
+  working ("no past data on the same users was mentioned"), but it reads like
+  a system error.
+- Fix the Plan prompt (and/or `_clean_rationale`) so the rationale is plain
+  words: no `facts.*` keys, no "unavailable"/"null" — e.g. "CUPED was left
+  out because no past data on the same users was mentioned."
+- Where: `plan.py` (`PLAN_SYSTEM_PROMPT` rationale rules, `_clean_rationale`),
+  rendered in `app_ui.py` Show the math.
+
 ## Requested by Marc — 2026-12-18
 
 ### Results page layout and hierarchy

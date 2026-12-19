@@ -71,24 +71,68 @@ def _rich(text: object) -> str:
 
 
 # ------------------------------------------------------------------ step bar
-def step_bar_html(done: Sequence[bool], simulated_experiments: int = 0) -> str:
-    """The 5-step progress bar: coloured with a tick when done, grey otherwise."""
+_STEP_STYLES: dict[str, tuple[str, str, str, str]] = {
+    # status -> (background, text, border, mark)
+    "done": ("#e8eefc", "#1f3a8a", "#b9c9f2", "✓ "),
+    "active": ("#dbe6ff", "#12307a", "#4f6fd8", "▶ "),
+    "todo": ("#f1f1f1", "#666666", "#d6d6d6", ""),
+}
+
+
+def _step_status(value: bool | str) -> str:
+    """Normalise a step entry: True/False or 'done'/'active'/'todo'."""
+    if isinstance(value, bool):
+        return "done" if value else "todo"
+    return value if value in _STEP_STYLES else "todo"
+
+
+def step_states(
+    *, plan_done: bool, simulate_done: bool, recommend_done: bool, redteam: str
+) -> list[str]:
+    """Status of the five progress steps: done, active (running now) or todo.
+
+    The first unfinished step is the one running now; everything after it is
+    still to do. In the results stage step 1 (Understand, the intake) is
+    always done. The red team is user-triggered, so its state is passed in
+    ("todo" until the button is clicked, "active" while it runs, "done" after).
+    """
+    states = ["done"]
+    for done in (plan_done, simulate_done, recommend_done):
+        if done:
+            states.append("done")
+        else:
+            states.append("active")
+            states.extend(["todo"] * (5 - len(states)))
+            return states
+    states.append(redteam)
+    return states
+
+
+def step_bar_html(
+    steps: Sequence[bool | str], simulated_experiments: int = 0
+) -> str:
+    """The 5-step progress bar.
+
+    ``steps`` has one entry per step: ``True``/``"done"`` (ticked, blue),
+    ``"active"`` (the step running now, highlighted with a play mark) or
+    ``False``/``"todo"`` (grey). The page re-renders the bar into a placeholder
+    as each stage starts and finishes, so it shows progress while the long
+    steps run.
+    """
     cells: list[str] = []
-    for index, ((title, subtitle), is_done) in enumerate(
-        zip(STEPS, done, strict=True), start=1
+    for index, ((title, subtitle), raw) in enumerate(
+        zip(STEPS, steps, strict=True), start=1
     ):
+        status = _step_status(raw)
+        bg, fg, border, mark = _STEP_STYLES[status]
         shown_sub = subtitle
         if index == 3 and simulated_experiments:
             shown_sub = f"{simulated_experiments:,} pretend experiments"
-        if is_done:
-            bg, fg, border = "#e8eefc", "#1f3a8a", "#b9c9f2"
-            mark = "✓ "
-        else:
-            bg, fg, border = "#f1f1f1", "#666666", "#d6d6d6"
-            mark = ""
+        current = ' aria-current="step"' if status == "active" else ""
         cells.append(
-            f'<div class="efs-step {"done" if is_done else "todo"}" style="flex:1;'
-            f'min-width:120px;background:{bg};color:{fg};border:1px solid {border};'
+            f'<div class="efs-step {status}"{current} style="flex:1;'
+            f'min-width:120px;background:{bg};color:{fg};'
+            f'border:{"2px" if status == "active" else "1px"} solid {border};'
             'border-radius:8px;padding:8px 12px;">'
             f'<div style="font-weight:600;font-size:0.9rem;">{mark}{index} · {_esc(title)}</div>'
             f'<div style="font-size:0.78rem;opacity:0.85;">{_esc(shown_sub)}</div></div>'

@@ -29,6 +29,7 @@ from experiment_flight_sim.results_view import (
     review_note_html,
     risk_subtitle,
     step_bar_html,
+    step_states,
 )
 from experiment_flight_sim.summary import crash_test_summary, guardrails
 
@@ -317,6 +318,37 @@ def test_step_bar_marks_done_and_todo_steps():
     assert "✓ 1 · Understand" in html
     assert "5 · Red team" in html
     assert "8,000 pretend experiments" in html
+
+
+def test_step_states_marks_the_first_unfinished_step_active():
+    def states(plan, sim, rec, redteam="todo"):
+        return step_states(
+            plan_done=plan, simulate_done=sim, recommend_done=rec, redteam=redteam
+        )
+
+    assert states(False, False, False) == [
+        "done", "active", "todo", "todo", "todo"
+    ]
+    assert states(True, False, False) == ["done", "done", "active", "todo", "todo"]
+    assert states(True, True, False) == ["done", "done", "done", "active", "todo"]
+    assert states(True, True, True) == ["done", "done", "done", "done", "todo"]
+    assert states(True, True, True, "active") == [
+        "done", "done", "done", "done", "active"
+    ]
+    assert states(True, True, True, "done") == ["done"] * 5
+
+
+def test_step_bar_marks_the_active_step():
+    html = step_bar_html(["done", "active", "todo", "todo", "todo"])
+    assert html.count('class="efs-step done"') == 1
+    assert html.count('class="efs-step active"') == 1
+    assert html.count('class="efs-step todo"') == 3
+    assert 'aria-current="step"' in html
+    assert "▶ 2 · Plan" in html
+    # An unknown status falls back to todo rather than breaking the bar.
+    assert step_bar_html([True, "nonsense", False, False, False]).count(
+        'class="efs-step todo"'
+    ) == 4
 
 
 def test_question_summary_counts_followups():

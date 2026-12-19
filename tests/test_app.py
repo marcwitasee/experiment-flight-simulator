@@ -219,6 +219,19 @@ def test_intake_stage_is_chat_only(fake_nexus):
     assert len(at.multiselect) == 0
 
 
+def test_step_bar_shows_during_intake_with_step_one_active(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+
+    assert not at.exception
+    html = "\n".join(m.value for m in at.markdown)
+    # The bar is visible from the first screen, not only once results exist.
+    assert "efs-steps" in html
+    assert html.count('class="efs-step active"') == 1
+    assert "▶ 1 · Understand" in html
+    assert html.count('class="efs-step todo"') == 4
+
+
 def test_confirm_card_carries_pre_period_data(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
@@ -291,12 +304,16 @@ def test_confirm_moves_to_results_page(fake_nexus):
     assert "Edit setup" in labels and "New experiment" in labels
     assert "Run red team" in labels
     assert len(at.metric) == 4
-    subheaders = [s.value for s in at.subheader]
-    # Main column order: Our recommendation -> Red team (crash test and Show the
-    # math are collapsed expanders between them / below).
-    assert subheaders == [
+    headers = [h.value for h in at.header]
+    # Section order: Our recommendation -> Crash test -> Show the math ->
+    # Red team -> Downloads (crash test and Show the math are collapsed
+    # expanders under their own headers).
+    assert headers == [
         "Our recommendation",
+        "Crash test",
+        "Show the math",
         "Red team: we tried to break this recommendation",
+        "Downloads",
     ]
     markdown_html = "\n".join(m.value for m in at.markdown)
 
@@ -332,11 +349,13 @@ def test_confirm_moves_to_results_page(fake_nexus):
     # Crash test (collapsed): break-even grid, guardrail cards, legend.
     crash = [
         e for e in at.expander
-        if e.label.startswith("Crash test — ✅/⚠️/❌ grid")
+        if e.label.startswith("Show the ✅/⚠️/❌ grid")
     ][0]
     assert crash.proto.expanded is False
     crash_html = "\n".join(m.value for m in crash.markdown)
-    assert "How much can go wrong before each design breaks?" in crash_html
+    assert "How much can go wrong before each design breaks?" in [
+        s.value for s in crash.subheader
+    ]
     assert "10 pretend experiments per step" in " ".join(c.value for c in crash.caption)
     assert 'class="crash-test"' in crash_html
     assert "Split people" in crash_html and "standard A/B test" in crash_html
@@ -367,14 +386,15 @@ def test_confirm_moves_to_results_page(fake_nexus):
 
     # Show the math (collapsed): rationale, raw results, sweeps, settings, log.
     math = [
-        e for e in at.expander if e.label.startswith("Show the math")
+        e for e in at.expander if e.label.startswith("Raw numbers, sweeps")
     ][0]
     assert math.proto.expanded is False
     math_markdown = "\n".join(m.value for m in math.markdown)
-    assert any("Why these simulations" in m.value for m in math.markdown)
-    assert "Raw results at the default strengths" in math_markdown
-    assert "Failure intensity sweeps" in math_markdown
-    assert "Routing log" in math_markdown
+    math_subheaders = [s.value for s in math.subheader]
+    assert "Why these simulations" in math_subheaders
+    assert "Raw results at the default strengths" in math_subheaders
+    assert "Failure intensity sweeps" in math_subheaders
+    assert "Routing log" in math_subheaders
     assert len(math.dataframe) >= 1
     assert (
         "**People influence each other** — share of the lift leaking: "
@@ -516,7 +536,7 @@ def test_block_sweep_skipped_without_switchback(monkeypatch):
     assert at.session_state["plan"].designs == ["user_level"]
     assert at.session_state["plan"].failures == ["none"]
     # Rationale exists, so "Show the math" appears even with no sweep tables.
-    math = [e for e in at.expander if e.label.startswith("Show the math")]
+    math = [e for e in at.expander if e.label.startswith("Raw numbers, sweeps")]
     assert math
     assert not any("Failure intensity sweeps" in m.value for m in math[0].markdown)
     assert not any("Switchback block length" in m.value for m in math[0].markdown)
@@ -812,6 +832,9 @@ def test_everyone_with_one_group_shows_no_runnable_design(monkeypatch):
     subheaders = [s.value for s in at.subheader]
     assert "No runnable design" in subheaders
     assert "Crash-test heatmap" not in subheaders
+    bar = [m.value for m in at.markdown if "efs-steps" in m.value]
+    assert bar and 'class="efs-step active"' not in bar[0]
+    assert bar[0].count('class="efs-step todo"') == 3
     assert any("Global-only rollouts" in w.value for w in at.warning)
 
 
@@ -826,7 +849,7 @@ def test_srm_guardrail_card_follows_the_intake_risk_rating(fake_nexus):
     at.run()
 
     assert not at.exception
-    crash = [e for e in at.expander if e.label.startswith("Crash test")][0]
+    crash = [e for e in at.expander if e.label.startswith("Show the ✅/⚠️/❌ grid")][0]
     crash_html = "\n".join(m.value for m in crash.markdown)
     assert "For your setup: old app versions." in crash_html
     assert "160%" in crash_html
@@ -862,7 +885,7 @@ def test_srm_is_a_guardrail_card_not_a_crash_test_column(monkeypatch):
 
     assert not at.exception
     assert at.session_state["plan"].failures == ["none", "srm"]
-    crash = [e for e in at.expander if e.label.startswith("Crash test")][0]
+    crash = [e for e in at.expander if e.label.startswith("Show the ✅/⚠️/❌ grid")][0]
     crash_html = "\n".join(m.value for m in crash.markdown)
     # srm is not a grid column: it is a red guardrail card under the grid.
     header = crash_html[crash_html.index("<thead>") : crash_html.index("</thead>")]
@@ -904,7 +927,7 @@ def test_nan_results_render_cant_run(monkeypatch):
     _run_intake_to_results(at)
 
     assert not at.exception
-    crash = [e for e in at.expander if e.label.startswith("Crash test")][0]
+    crash = [e for e in at.expander if e.label.startswith("Show the ✅/⚠️/❌ grid")][0]
     crash_html = "\n".join(m.value for m in crash.markdown)
     assert "Can't run with your setup" in crash_html
     assert "crash-cell red" in crash_html
@@ -947,7 +970,7 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     # Rendering a cached report never calls the model.
     assert len(fake_nexus.calls) == calls_before
     assert "Red team: we tried to break this recommendation" in [
-        s.value for s in at.subheader
+        h.value for h in at.header
     ]
     assert "Run red team" in [b.label for b in at.button]
     markdown_html = "\n".join(m.value for m in at.markdown)
@@ -1001,7 +1024,7 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     assert any("Observational only" in c for c in captions)
     assert any("noise-aware pass limits" in c for c in captions)
     # The red team log is merged into the routing log inside "Show the math".
-    math = [e for e in at.expander if e.label.startswith("Show the math")][0]
+    math = [e for e in at.expander if e.label.startswith("Raw numbers, sweeps")][0]
     log_tables = [df.value for df in math.dataframe if "Step" in df.value.columns]
     assert len(log_tables) == 1
     steps = list(log_tables[0]["Step"])
@@ -1042,7 +1065,7 @@ def test_peeking_sweep_heading_uses_plain_words(monkeypatch):
     _run_intake_to_results(at)
 
     assert not at.exception
-    math = [e for e in at.expander if e.label.startswith("Show the math")][0]
+    math = [e for e in at.expander if e.label.startswith("Raw numbers, sweeps")][0]
     math_markdown = "\n".join(m.value for m in math.markdown)
     assert (
         "**Stopping early when it looks good** — number of looks over the test: 2, 4, 7, 14, 28"
@@ -1063,6 +1086,6 @@ def test_llm_switchback_dropped_above_group_cap_skips_block_sweep(monkeypatch):
     plan_result = at.session_state["plan"]
     assert plan_result.designs == ["user_level"]  # PLAN asked for user_level + switchback
     assert any("Removed switchback" in note for note in plan_result.notes)
-    math = [e for e in at.expander if e.label.startswith("Show the math")]
+    math = [e for e in at.expander if e.label.startswith("Raw numbers, sweeps")]
     assert math
     assert not any("Switchback block length" in m.value for m in math[0].markdown)
