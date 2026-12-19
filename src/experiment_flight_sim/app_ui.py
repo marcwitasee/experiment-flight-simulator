@@ -104,25 +104,17 @@ INTRO = (
 )
 
 
-def _reply_asks_question(text: str) -> bool:
-    """True if the model's reply still asks the user something."""
-    return "?" in text or "？" in text
-
-
-def _confirm_card_ready(intake: IntakeSession, chat: list[dict[str, str]]) -> bool:
+def _confirm_card_ready(intake: IntakeSession) -> bool:
     """True when the setup can be confirmed.
 
     Every required field is resolved (extracted or declined), there is no
-    unresolved conflict, and the model's last turn said it was ready and did
-    not ask a question. Without the last two checks the confirm card could
-    appear while the model still wants a turn to clarify something.
+    unresolved conflict, and the model's last turn said it was ready. The old
+    "no question mark in the reply" check is gone: it was brittle (any "?" in
+    a statement blocked the card forever with no way forward). When the fields
+    are complete but the model has not said ready, the "Looks complete" button
+    is the way in, so the flow cannot dead-end.
     """
-    if not intake.complete() or intake.conflicts or not intake.ready:
-        return False
-    last = chat[-1] if chat else {}
-    if last.get("role") != "assistant":
-        return False
-    return not _reply_asks_question(str(last.get("content") or ""))
+    return intake.complete() and not intake.conflicts and intake.ready
 
 
 @st.cache_data(show_spinner=False)
@@ -197,6 +189,7 @@ def _reset_experiment() -> None:
         "redteam_report",
         "redteam_log",
         "intake_context",
+        "confirm_open",
     ):
         st.session_state.pop(key, None)
     st.session_state["stage"] = "intake"
@@ -266,11 +259,6 @@ def main() -> None:
                 intake.update(result)
                 reply = result["reply"].strip()
                 if intake.complete():
-                    if not reply and not intake.ready:
-                        # Every required field is in and the model gave no
-                        # question: nothing is left to clarify, so the confirm
-                        # card can show below.
-                        intake.ready = True
                     reply = reply or "I have everything I need — confirm the setup below."
                 else:
                     reply = reply or fallback_question(intake.pending()[0])
@@ -290,7 +278,20 @@ def main() -> None:
             st.session_state["chat"].append({"role": "assistant", "content": reply})
             st.rerun()
 
-        if _confirm_card_ready(intake, st.session_state["chat"]):
+        complete_no_conflict = intake.complete() and not intake.conflicts
+        if complete_no_conflict and not intake.ready and not st.session_state.get(
+            "confirm_open"
+        ):
+            # Code sees every required field but the model has not said it is
+            # ready (it may want another turn, or may just never set the
+            # flag): offer a manual way in so the flow cannot dead-end.
+            if st.button("Looks complete: review settings"):
+                st.session_state["confirm_open"] = True
+                st.rerun()
+
+        if complete_no_conflict and (
+            intake.ready or st.session_state.get("confirm_open")
+        ):
             values = intake.values()
             defaulted = intake.defaults_used()
             with st.form("confirm_intake"):
