@@ -38,9 +38,11 @@ def test_sd_estimate_column_on_grid_rows():
     by_design = result.set_index("design")["sd_estimate"]
     assert by_design.loc["user_level"] > 0
     assert by_design.loc["cuped"] > 0  # cuped is a real plug-in now
-    # Placeholder path (novelty is a cut failure with no plug-in) stays NaN.
+    # Placeholder path (novelty is a cut failure with no plug-in) stays NaN,
+    # and cuped (real-only design, no stub numbers) says so in its note.
     stub = run_simulation(SPEC, ["cuped"], ["novelty"], n_runs=10)
     assert np.isnan(stub.loc[0, "sd_estimate"])
+    assert "no placeholder numbers" in stub.loc[0, "note"]
 
 
 def test_deterministic_for_a_seed():

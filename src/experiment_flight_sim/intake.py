@@ -45,6 +45,9 @@ SIMULATION_DEFAULTS: dict[str, Any] = {
     "novelty_mult": 3.0,
     "novelty_half_life": 5.0,
     "carryover": 0.50,
+    # CUPED pre-period length in days (approved 2026-12-18; see
+    # docs/interface-contract.md). Default: a pre period as long as the test.
+    "pre_days": _DEFAULT_DAYS,
 }
 
 # What users share that lets one user's treatment affect another (spillover).

@@ -93,9 +93,12 @@ RESULT_COLUMNS: tuple[str, ...] = (
 )
 
 # Plausible power by design for the +3% default effect (fake, stub only).
-_BASE_POWER = {"user_level": 0.86, "switchback": 0.62, "geo": 0.41, "cuped": 0.94}
+# cuped is a real design now (all engine failures have plug-ins), so it has no
+# stub entry: a stub cell for it (only reachable with the cut ``novelty``
+# failure) returns NaN metrics plus a note instead of made-up numbers.
+_BASE_POWER = {"user_level": 0.86, "switchback": 0.62, "geo": 0.41}
 # Fraction of the true effect a design recovers when nothing goes wrong.
-_BASE_RECOVERY = {"user_level": 1.0, "switchback": 0.98, "geo": 0.96, "cuped": 1.0}
+_BASE_RECOVERY = {"user_level": 1.0, "switchback": 0.98, "geo": 0.96}
 
 
 def _validate_inputs(
@@ -130,6 +133,24 @@ def _cell_row(
 
     true_effect = float(spec.get("true_effect", 0.03))
     n_regions = int(spec.get("n_regions", SIMULATION_DEFAULTS["n_regions"]))
+    if design not in _BASE_POWER:
+        # A real-only design (cuped) has no placeholder numbers. The stub path
+        # is only reachable through the cut ``novelty`` failure, so say so
+        # instead of inventing numbers or crashing on the missing stub entry.
+        return {
+            "design": design,
+            "failure": failure,
+            "n_runs": int(n_runs),
+            "true_effect": true_effect,
+            "mean_estimate": float("nan"),
+            "bias_pct": float("nan"),
+            "false_positive_rate": float("nan"),
+            "power": float("nan"),
+            "ci_coverage": float("nan"),
+            "sd_estimate": float("nan"),
+            "runtime_s": round(float(n_runs * rng.uniform(0.002, 0.008)), 2),
+            "note": f"{design} has no placeholder numbers; use a simulated failure mode",
+        }
     if design == "geo" and n_regions < 2:
         # Only reachable for placeholder failures (novelty): geo is real for
         # the engine failures, but placeholder numbers for an impossible setup
