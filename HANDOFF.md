@@ -80,6 +80,81 @@ pytest exit 0). CI on `stats-friday`: pending.
 
 ---
 
+## 2026-12-18 · Eng lead (out-of-hours, with subagents) — integration build
+
+**Branch:** `eng-lead-integration` (off `main` @ `0347ca7`; pushed; `main`
+untouched). Everything below is merged there and tested together — full suite
+green, ruff clean.
+
+**Done**
+- **Intake confirm card fix:** the card shows only when every required field
+  is resolved, no conflicts, the model's last turn said `ready`, and its reply
+  asks no question (a silent complete turn is treated as ready). Stale
+  placeholder caption removed.
+- **CUPED is a real design** (`designs/cuped.py`): pre-period covariate drawn
+  before treatment, pooled theta adjustment. Validation 500 runs: bias +2.2%,
+  FPR 4.4%, coverage 96.4%, power 0.296 vs 0.192 for user_level. Gated on the
+  new optional intake fact `pre_period_data` (true only when the user says
+  they have data on the same users from before the test; never asked as a
+  separate question; editable on the confirm card). Plan keeps CUPED only
+  when it is true.
+- **Stats-lead wording batch:** peeking framed as "Stopping early when it
+  looks good"; carryover shows grey "Doesn't apply" for non-switchback
+  designs; SRM guardrail card follows the intake risk rating.
+- **Second-opinion reviewer:** one more Nexus call (step "Review") checks the
+  card against R0–R13; a revised card is adopted only if it passes the same
+  validation and jargon checks. Line under the recommendation card.
+- **Red-team fix suggestions:** a design that held against the attack,
+  crash-test-aware (prefers a survivor that does not break elsewhere).
+- **Plain-language report EN/ES** (`report.py`, language radio + download).
+- **Fixes from live runs:** geo/switchback empty-cluster 0/0 NaN; Plan/
+  Recommend/Review token caps 8192 + one doubled-budget retry on cutoff;
+  empty-arm guard in `user_level.relative_lift`; pre-registration plain
+  "what is shared".
+- **Benchmark baseline comparison** (`scripts/benchmark_baseline.py`, 17
+  scenarios × 3 arms; latest: `docs/benchmark-comparison-2026-12-19-cuped-gated.md`):
+  power calculator 14/17 wrong, plain LLM 7/17, ours 10/17 (history 9 → 11 → 10).
+  LLM-judge cross-check: `docs/benchmark-llm-judge-2026-12-18.md`.
+- **Live end-to-end smoke on the integrated build:** S1 → switchback, S5 →
+  geo, no errors (`docs/live-smoke-2026-12-18.md`).
+- **Docs:** README/spec/contract refreshed, `test-cases.md` rewritten,
+  `demo-script.md`, `marketplace-cases.md`, `docs/backlog.md`.
+
+**Decisions made** (and why)
+- CUPED feasibility = user_level + `pre_period_data` true (the benchmark
+  showed CUPED over-recommended without it: S4/S11/S13 flipped wrong).
+- Carryover "Doesn't apply" for all non-switchback designs, not just geo.
+- Reviewer revises only when the rewrite passes `parse_recommendation` and
+  the jargon check.
+- Red-team fix prefers a design that survives the crash test.
+
+**Questions for you / blocked on**
+- Stats lead's 4 handoff questions still need Marc's OK (red-team default
+  intensities vs 300% cap; edits to `results_view.py` / `recommend.py`
+  jargon check — accepted by us; benchmark comparison — done; intake peeking
+  question wording — intake still does not ask how often results are checked,
+  `peek_daily` stays 7).
+- Benchmark: Plan over-includes failures/interference on easy cases (P5) —
+  S4, S6, S12, S13, S14, S15, S17 get switchback. Highest-payoff fix.
+- S15/S17 answer key expects geo but the simulator shows geo low-power with
+  10–25 clusters; stats-lead call whether the sim or the key is right.
+- S9: CUPED power equals user_level at the low order rate; `pre_days`
+  defaults to the test length (21 days) although the user said 3 months of
+  history.
+- CUPED under SRM roughly halves SRM bias in the sim — intended?
+- The reviewer rewrites card text on all 17 scenarios and keyword risk
+  detection is wording-sensitive (S5's risk flag flipped).
+
+**Start here next shift**
+- Review and merge `eng-lead-integration` to `main`; then deploy + reboot the
+  Cloud app from Manage app; run golden S1–S5 on the deployed app.
+- Backlog (Marc's results-page layout / progress-bar / theming requests plus
+  benchmark findings): `docs/backlog.md`.
+- Fill README evaluation numbers and the `[BENCHMARK: …]` placeholders in
+  `docs/demo-script.md` from `docs/benchmark-comparison-2026-12-19-cuped-gated.md`.
+
+---
+
 ## 2026-12-18 · Stats lead · ~2.5 h (late shift) (branch `stats-thursday`)
 
 **Done**

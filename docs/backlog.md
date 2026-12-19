@@ -1,0 +1,96 @@
+# Backlog
+
+Open items after the 2026-12-18 integration work. Newest requests first.
+
+## Requested by Marc — 2026-12-18
+
+### Results page layout and hierarchy
+- Break the results page up with more headers; give it a clearer visual
+  hierarchy.
+- Move the **Show the math** section up: directly below the **Crash test**
+  and above the **Red team** section.
+- Buttons (download buttons etc.) should not stretch across the full screen
+  width.
+- Where: `app_ui.py` results stage, `results_view.py`, `step_bar_html`.
+
+### Progress bar only shows at the end
+- The 5-step bar at the top only renders once the results exist (the red team
+  step is the only one that updates it live), so it does not show progress
+  during plan / simulation / recommendation.
+- Make it reflect the stages as they actually run: intake → plan →
+  simulate + sweeps → recommend (+ review) → red team.
+- Where: `app_ui.py` (`step_bar_html` calls and the `st.spinner` blocks).
+
+### Visual polish / theme
+- The app looks dull; needs more "pop and wow".
+- An earlier Fireworks-themed reskin (branch `theme-exploration`, commit
+  `63a528b`: `.streamlit/config.toml` + `src/experiment_flight_sim/theme.py`)
+  did not work well — find a more effective way to style Streamlit (custom
+  CSS injected via `st.markdown`, theme config, component-level styling;
+  check both light and dark).
+
+## Benchmark findings — 2026-12-18/19
+
+Source: `docs/benchmark-comparison-2026-12-19-cuped-gated.md` (latest) and
+`docs/benchmark-comparison-2026-12-18*.md` (history). 17 scenarios; a wrong
+decision = the design is not in the accepted set OR the answer key's main risk
+is missed.
+
+| Arm | Right design | Main risk flagged | Wrong decisions |
+| --- | --- | --- | --- |
+| (a) power calculator + user_level | 9/17 | 2/14 | 14/17 (82%) |
+| (b) plain LLM (question only) | 11/17 | 12/14 | 7/17 (41%) |
+| (c) ours | 9/17 | 11/14 | 10/17 (59%) |
+
+- Run history for ours: 9/17 wrong (pre-integration) → 11/17 (integration
+  build: CUPED recommended without pre-period data) → 10/17 (CUPED gated on
+  the new `pre_period_data` intake fact). No LLM fallbacks in the last two
+  runs.
+- LLM-judge cross-check (`docs/benchmark-llm-judge-2026-12-18.md`, first
+  run): right-design verdicts agree 17/17 for ours; the keyword rubric is
+  more generous on "main risk flagged" for ours (judge 50% vs keyword 71%)
+  and for plain LLM (57% vs 86%).
+- Why ours trails the plain LLM: the scenarios are textbook-shaped and a
+  plain LLM recalls the standard answer without justifying it; our system
+  sometimes overrides the textbook answer with its simulated numbers, and
+  Plan adds risks/failures the question gives no reason for.
+
+### Where the 10 wrong decisions come from
+
+- **Plan over-infers interference / adds failure modes without a reason
+  (P5)** — most of the 10: S4, S6, S12, S13, S14, S15, S17 get switchback.
+  S6 says nothing is shared, yet Plan added spillover/SRM/peeking/carryover;
+  S13/S14 are easy user-level cases. Spurious peeking/SRM also appear on S2,
+  S7, S13, S16, S17. Tightening the Plan prompt on P5 is the highest-payoff
+  fix (likely recovers S4, S6, S13, S14).
+- **Genuine sim-vs-answer-key disagreements**: S15/S17 expect geo, but with
+  10–25 clusters the simulator shows geo as low-power and prefers switchback;
+  S12's scripted user mentions a shared dispatch pool, making switchback
+  defensible. Stats-lead call: is geo's small-cluster power intended, or is
+  the answer key wrong for these two?
+- **S9 (CUPED)**: the key expects cuped; the sim shows CUPED power equal to
+  user_level at the scenario's low order rate, so it recommends user_level.
+  `pre_days` defaults to the test length (21 days) although the user said
+  they have 3 months of history — capture the pre-period length and re-check.
+- **Wording / reviewer flakiness**: the reviewer rewrites the card text on
+  all 17 scenarios, and risk detection is keyword-based; S5's risk flag
+  flipped False this run, S16's wrong-metric pushback was missed.
+- **S8 intake default**: a per-day customer count ("1,800 customers a day")
+  is declined as a visit rate, so `n_users` falls back to 50,000 and the
+  low-power risk is missed (risk flag now passes via the reviewer's text).
+- **CUPED under SRM**: in the simulator CUPED roughly halves SRM bias (S11:
+  user_level 163% vs cuped 85% at 20% lost); check whether Recommend should
+  let CUPED substitute for the SRM fix (randomize only eligible users, check
+  SRM, ITT fallback).
+
+## Other known gaps
+
+- **Intake never asks how often results will be checked** (benchmark rule I2):
+  `peek_daily` stays at the default 7 and the peeking sweep covers 2–28 looks.
+- **Red-team fixes name a surviving design only**; parameter re-tuning
+  (longer turns, bigger clusters) is not built.
+- **Per-transaction baseline period** still defaults to weekly.
+- **No hard cap on `n_users`**.
+- **Demo script / README**: fill the `[BENCHMARK: …]` placeholders and the
+  README evaluation numbers from the final benchmark run
+  (`docs/benchmark-comparison-2026-12-19-cuped-gated.md`).
