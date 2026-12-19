@@ -1076,8 +1076,13 @@ def main() -> None:
                     metric=metric,
                     design_labels=DESIGN_LABELS,
                     failure_labels=FAILURE_LABELS,
+                    n_runs=DEFAULT_RUNS,
                 ),
                 width="stretch",
+            )
+            st.caption(
+                "Thin vertical lines show the simulation's noise (±2 standard errors): "
+                "a design whose line crosses 0 may not be biased at all."
             )
             with st.expander("Show table details", expanded=False):
                 st.dataframe(raw_grid, width="stretch", hide_index=True)
@@ -1098,6 +1103,10 @@ def main() -> None:
                 st.caption(
                     "Solid lines show bias %; dashed lines show the false-positive rate %."
                 )
+            st.caption(
+                "Thin vertical lines show the simulation's noise (±2 standard errors): "
+                "a design whose line crosses 0 may not be biased at all."
+            )
             for failure, (param, values) in FAILURE_SWEEPS.items():
                 group = sweeps[sweeps["failure"] == failure]
                 if group.empty:
@@ -1153,6 +1162,7 @@ def main() -> None:
                         failure,
                         show_fpr=show_fpr,
                         design_labels=DESIGN_LABELS,
+                        n_runs=DEFAULT_RUNS,
                     ),
                     width="stretch",
                 )
@@ -1183,7 +1193,10 @@ def main() -> None:
             ]
             st.altair_chart(
                 block_length_chart(
-                    block_table, best_block_days=best_block, show_fpr=show_fpr
+                    block_table,
+                    best_block_days=best_block,
+                    show_fpr=show_fpr,
+                    n_runs=DEFAULT_RUNS,
                 ),
                 width="stretch",
             )
