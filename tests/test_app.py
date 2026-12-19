@@ -1228,3 +1228,52 @@ def test_llm_switchback_dropped_above_group_cap_skips_block_sweep(monkeypatch):
     math = [e for e in at.expander if e.label.startswith("Raw numbers, sweeps")]
     assert math
     assert not any("Switchback block length" in m.value for m in math[0].markdown)
+
+
+def test_routing_log_includes_red_team_steps_on_the_run_that_clicks_it(
+    monkeypatch, fake_nexus
+):
+    # Show the math sits above the red team section, so the routing log must
+    # be filled after the red team runs in the same script run.
+    import experiment_flight_sim.app_ui as app_ui
+
+    def fake_red_team(*args, log=None, **kwargs):
+        log._records.extend(_fake_redteam_log().records)
+        return _fake_redteam_report()
+
+    monkeypatch.setattr(app_ui, "run_red_team", fake_red_team)
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _start_intake(at)
+    _run_intake_to_results(at)
+    [b for b in at.button if b.label == "Run red team"][0].click().run()
+
+    assert not at.exception
+    math = [e for e in at.expander if e.label.startswith("Raw numbers, sweeps")][0]
+    log_tables = [df.value for df in math.dataframe if "Step" in df.value.columns]
+    assert len(log_tables) == 1
+    steps = list(log_tables[0]["Step"])
+    assert "Red team: propose" in steps
+    assert steps[-1].startswith("Red team")
+
+
+def test_simulation_timings_survive_cached_reruns(fake_nexus):
+    # Reruns hit the simulation cache; the routing log keeps the first,
+    # real timings instead of logging ~0 s.
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _start_intake(at)
+    _run_intake_to_results(at)
+    first = at.session_state["run_log"]
+    first_seconds = [r.seconds for r in first.records]
+    at.run()
+
+    assert not at.exception
+    assert at.session_state["run_log"] is first
+    assert [r.seconds for r in at.session_state["run_log"].records] == first_seconds
+    steps = [r.step for r in first.records]
+    assert steps[0] == "Simulate"
+
+    # A new experiment clears the stored timings.
+    [b for b in at.button if b.label == "New experiment"][0].click().run()
+    assert "run_log" not in at.session_state

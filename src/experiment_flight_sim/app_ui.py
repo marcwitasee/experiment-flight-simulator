@@ -225,6 +225,7 @@ def _reset_experiment() -> None:
         "intake_context",
         "confirm_open",
         "progress",
+        "run_log",
     ):
         st.session_state.pop(key, None)
     st.session_state["stage"] = "landing"
@@ -447,6 +448,34 @@ LANDING_HTML = """
   </div>
 </div>
 """
+
+
+def _render_routing_log(logs) -> None:
+    """Routing log table plus the step / seconds / tokens totals caption."""
+    logs = [log for log in logs if log is not None and len(log)]
+    frames = [log.to_dataframe() for log in logs]
+    log_df = (
+        pd.concat(frames, ignore_index=True)
+        if frames
+        else pd.DataFrame(columns=["step", "model", "seconds"])
+    )
+    log_display = log_df.rename(
+        columns={
+            "step": "Step",
+            "model": "Model",
+            "seconds": "Seconds",
+            "prompt_tokens": "Prompt tokens",
+            "completion_tokens": "Completion tokens",
+            "total_tokens": "Total tokens",
+            "status": "Status",
+        }
+    )
+    st.dataframe(log_display, hide_index=True, width="stretch")
+    totals = [log.totals() for log in logs]
+    total_steps = sum(t["steps"] for t in totals)
+    total_seconds = sum(t["seconds"] for t in totals)
+    total_tokens = sum(t["total_tokens"] for t in totals)
+    st.caption(f"{total_steps} step(s) · {total_seconds:.2f}s · {total_tokens:,} tokens")
 
 
 def main() -> None:
@@ -730,6 +759,7 @@ def main() -> None:
                         "redteam_report",
                         "redteam_log",
                         "progress",
+                        "run_log",
                     ):
                         st.session_state.pop(key, None)
                     st.session_state["chat"].append(
@@ -827,6 +857,11 @@ def main() -> None:
         st.stop()
 
     _show_steps()  # Plan done, Simulate active (all done on a later rerun)
+    # The simulations are cached, so on any later rerun (a toggle, the red
+    # team button) they return instantly. Time them only on the first pass
+    # for this setup and keep that log, so the routing log shows the real
+    # simulation seconds instead of ~0 s cache hits.
+    first_simulation = progress.get("simulate") is not True
     run_log = RoutingLog()
     with st.spinner("Running simulations…"):
         with run_log.step("Simulate", model="local Python"):
@@ -852,6 +887,9 @@ def main() -> None:
                     spec, DEFAULT_RUNS, DEFAULT_SEED, results
                 )
     progress["simulate"] = True
+    if first_simulation or "run_log" not in st.session_state:
+        st.session_state["run_log"] = run_log
+    run_log = st.session_state["run_log"]
     _show_steps()  # Simulate done, Recommend active
 
     block_sweep_context = (
@@ -1224,36 +1262,9 @@ def main() -> None:
                 st.caption(block_note)
 
         st.subheader("Routing log")
-        intake_log = st.session_state.get("intake_log")
-        recommend_log = st.session_state.get("recommend_log")
-        logs = [
-            log
-            for log in (intake_log, plan_log, run_log, recommend_log, redteam_log)
-            if log is not None and len(log)
-        ]
-        frames = [log.to_dataframe() for log in logs]
-        log_df = (
-            pd.concat(frames, ignore_index=True)
-            if frames
-            else pd.DataFrame(columns=["step", "model", "seconds"])
-        )
-        log_display = log_df.rename(
-            columns={
-                "step": "Step",
-                "model": "Model",
-                "seconds": "Seconds",
-                "prompt_tokens": "Prompt tokens",
-                "completion_tokens": "Completion tokens",
-                "total_tokens": "Total tokens",
-                "status": "Status",
-            }
-        )
-        st.dataframe(log_display, hide_index=True, width="stretch")
-        totals = [log.totals() for log in logs]
-        total_steps = sum(t["steps"] for t in totals)
-        total_seconds = sum(t["seconds"] for t in totals)
-        total_tokens = sum(t["total_tokens"] for t in totals)
-        st.caption(f"{total_steps} step(s) · {total_seconds:.2f}s · {total_tokens:,} tokens")
+        # Filled at the end of the page so this run's red team steps appear
+        # too (the red team section renders below Show the math).
+        routing_log_slot = st.container()
 
     # ---- 4. Red team
     st.divider()
@@ -1488,6 +1499,19 @@ def main() -> None:
         width="content",
         key="download_plain_report",
     )
+
+    # Routing log (inside Show the math), filled last so it includes every
+    # step of this run, red team included.
+    with routing_log_slot:
+        _render_routing_log(
+            [
+                st.session_state.get("intake_log"),
+                plan_log,
+                run_log,
+                st.session_state.get("recommend_log"),
+                st.session_state.get("redteam_log"),
+            ]
+        )
 
 
 if __name__ == "__main__":
