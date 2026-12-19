@@ -197,8 +197,20 @@ def _fake_redteam_log():
     return log
 
 
+START_LABEL = "Start crash-testing your experiment"
+
+
+def _start_intake(at: AppTest) -> AppTest:
+    """Click the landing page's start button to open the chat."""
+    start = [b for b in at.button if b.label == START_LABEL][0]
+    start.click().run()
+    return at
+
+
 def _run_intake_to_results(at: AppTest) -> AppTest:
     """Drive the chat through extraction and submit the confirm card."""
+    if at.session_state["stage"] == "landing":
+        _start_intake(at)
     at.chat_input[0].set_value("Test a new checkout button on purchase rate.").run()
     assert at.session_state["intake"].complete()
     run_button = [b for b in at.button if b.label == "Run simulation"][0]
@@ -206,9 +218,36 @@ def _run_intake_to_results(at: AppTest) -> AppTest:
     return at
 
 
+def test_landing_page_shows_about_and_start_button(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+
+    assert not at.exception
+    # The home page is an about section plus one start button; no chat yet.
+    assert at.session_state["stage"] == "landing"
+    assert len(at.chat_input) == 0
+    assert len(at.subheader) == 0
+    html = "\n".join(m.value for m in at.markdown)
+    assert "Test your experiment plan before you run it." in html
+    assert "efs-hero" in html
+    start = [b for b in at.button if b.label == START_LABEL]
+    assert len(start) == 1
+    # Clicking start opens the chat intake below the landing content, which
+    # stays on screen.
+    start[0].click().run()
+    assert not at.exception
+    assert at.session_state["stage"] == "intake"
+    assert len(at.chat_input) == 1
+    assert [s.value for s in at.subheader] == ["Experiment intake"]
+    after = "\n".join(m.value for m in at.markdown)
+    assert "efs-hero" in after and "efs-how-grid" in after
+    assert not any(b.label == START_LABEL for b in at.button)
+
+
 def test_intake_stage_is_chat_only(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
 
     assert not at.exception
     assert len(at.chat_input) == 1
@@ -222,6 +261,7 @@ def test_intake_stage_is_chat_only(fake_nexus):
 def test_step_bar_shows_during_intake_with_step_one_active(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
 
     assert not at.exception
     html = "\n".join(m.value for m in at.markdown)
@@ -235,6 +275,7 @@ def test_step_bar_shows_during_intake_with_step_one_active(fake_nexus):
 def test_confirm_card_carries_pre_period_data(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     at.chat_input[0].set_value("Test a new checkout button on purchase rate.").run()
     label = "Do you have past data on the same users (before the test)?"
     idx = [s.label for s in at.selectbox].index(label)
@@ -271,6 +312,7 @@ def test_confirm_card_carries_a_per_period_customer_count(monkeypatch):
     _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=[turn]))
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     at.chat_input[0].set_value("Price test across 6 restaurants.").run()
     run_button = [b for b in at.button if b.label == "Run simulation"][0]
     run_button.click().run()
@@ -295,6 +337,7 @@ def test_missing_key_shows_error_and_no_chat(monkeypatch):
 def test_confirm_moves_to_results_page(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
 
     assert not at.exception
@@ -448,6 +491,7 @@ def test_confirm_moves_to_results_page(fake_nexus):
 def test_second_opinion_check_line_renders_and_is_logged(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
 
     assert not at.exception
@@ -482,6 +526,7 @@ def test_second_opinion_revision_replaces_the_card(monkeypatch):
     _use_fake_nexus(monkeypatch, fake)
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
 
     assert not at.exception
@@ -503,6 +548,7 @@ def test_fallback_plan_shows_reason_caption(monkeypatch):
     # ~20 s on Linux CI. 180 s keeps the assertions untouched.
     at = AppTest.from_file(APP, default_timeout=180)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
 
     assert not at.exception
@@ -525,6 +571,7 @@ def test_block_sweep_skipped_without_switchback(monkeypatch):
     _use_fake_nexus(monkeypatch, fake)
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     at.chat_input[0].set_value("Test a new checkout button on purchase rate.").run()
     # interference is shared_supply in FULL_FIELDS, so use a plain user-level
     # turn by editing the plan path: the model plan with only user_level is
@@ -548,6 +595,7 @@ def test_fallback_recommendation_shows_reason_caption(monkeypatch):
     _use_fake_nexus(monkeypatch, fake)
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
 
     assert not at.exception
@@ -581,6 +629,7 @@ def test_conflict_is_shown_and_does_not_overwrite_field(monkeypatch):
     _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=turns))
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
 
     at.chat_input[0].set_value("Orders.").run()
     at.chat_input[0].set_value("0.8 orders per user per week.").run()
@@ -612,6 +661,7 @@ def test_unresolved_conflict_hides_confirm_card(monkeypatch):
     _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=turns))
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     at.chat_input[0].set_value("Here are all the details.").run()
     at.chat_input[0].set_value("Actually the metric is orders.").run()
 
@@ -633,6 +683,7 @@ def test_ready_with_missing_field_keeps_asking(monkeypatch):
     }]))
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     at.chat_input[0].set_value("Individual users, 15,000 of them.").run()
 
     assert not at.exception
@@ -665,6 +716,7 @@ def test_confirm_card_waits_when_model_is_not_ready(monkeypatch):
     ]))
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     at.chat_input[0].set_value("Here are all the details.").run()
 
     assert not at.exception
@@ -692,6 +744,7 @@ def test_confirm_card_opens_from_the_looks_complete_button(monkeypatch):
     ]))
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     at.chat_input[0].set_value("Here are all the details.").run()
 
     assert not at.exception
@@ -719,6 +772,7 @@ def test_confirm_card_shows_when_ready_even_if_reply_still_asks_a_question(monke
     ]))
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     at.chat_input[0].set_value("Here are all the details.").run()
 
     assert not at.exception
@@ -739,6 +793,7 @@ def test_confirm_card_shows_when_model_is_silent_and_fields_complete(monkeypatch
     }]))
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     at.chat_input[0].set_value("Here are all the details.").run()
 
     assert not at.exception
@@ -754,6 +809,7 @@ def test_confirm_card_shows_when_model_is_silent_and_fields_complete(monkeypatch
 def test_edit_setup_returns_to_intake_with_chat_intact(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
     at.session_state["redteam_report"] = _fake_redteam_report()
     at.session_state["redteam_log"] = _fake_redteam_log()
@@ -782,8 +838,9 @@ def test_new_experiment_resets_chat_and_results(fake_nexus):
     new.click().run()
 
     assert not at.exception
-    assert at.session_state["stage"] == "intake"
-    assert len(at.chat_input) == 1
+    assert at.session_state["stage"] == "landing"
+    assert len(at.chat_input) == 0
+    assert any(b.label == START_LABEL for b in at.button)
     assert len(at.session_state["chat"]) == 1
     assert at.session_state["intake"].extracted == {}
     assert "spec" not in at.session_state
@@ -797,6 +854,7 @@ def test_model_error_shows_reply_without_crashing(monkeypatch):
     _use_fake_nexus(monkeypatch, _FakeNexus(parse_error=RuntimeError("nexus down")))
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     at.chat_input[0].set_value("Test a new checkout button.").run()
 
     assert not at.exception
@@ -822,6 +880,7 @@ def test_everyone_with_one_group_shows_no_runnable_design(monkeypatch):
     }]))
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     at.chat_input[0].set_value("Global-only rollout.").run()
     assert at.session_state["intake"].complete()
     run_button = [b for b in at.button if b.label == "Run simulation"][0]
@@ -841,6 +900,7 @@ def test_everyone_with_one_group_shows_no_runnable_design(monkeypatch):
 def test_srm_guardrail_card_follows_the_intake_risk_rating(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
     at.session_state["intake"].risk_ratings["srm"] = {
         "level": "high",
@@ -859,6 +919,7 @@ def test_srm_guardrail_card_follows_the_intake_risk_rating(fake_nexus):
 def test_plain_report_download_switches_to_spanish(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
 
     at.radio[0].set_value("Español").run()
@@ -881,6 +942,7 @@ def test_srm_is_a_guardrail_card_not_a_crash_test_column(monkeypatch):
     _use_fake_nexus(monkeypatch, fake)
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
 
     assert not at.exception
@@ -924,6 +986,7 @@ def test_nan_results_render_cant_run(monkeypatch):
     _use_fake_nexus(monkeypatch, _FakeNexus())
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
 
     assert not at.exception
@@ -946,6 +1009,7 @@ def test_redteam_table_receives_the_crash_table(monkeypatch, fake_nexus):
     monkeypatch.setattr(app_ui, "redteam_table_html", spy)
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
     at.session_state["redteam_report"] = _fake_redteam_report()
     at.session_state["redteam_log"] = _fake_redteam_log()
@@ -960,6 +1024,7 @@ def test_redteam_table_receives_the_crash_table(monkeypatch, fake_nexus):
 def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
     calls_before = len(fake_nexus.calls)
     at.session_state["redteam_report"] = _fake_redteam_report()
@@ -1062,6 +1127,7 @@ def test_peeking_sweep_heading_uses_plain_words(monkeypatch):
     _use_fake_nexus(monkeypatch, fake)
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
 
     assert not at.exception
@@ -1080,6 +1146,7 @@ def test_llm_switchback_dropped_above_group_cap_skips_block_sweep(monkeypatch):
     _use_fake_nexus(monkeypatch, fake)
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
+    _start_intake(at)
     _run_intake_to_results(at)
 
     assert not at.exception

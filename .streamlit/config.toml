@@ -1,0 +1,3 @@
+# App theme: blue accent that matches the intro card and the results cards.
+[theme]
+primaryColor = "#4f6fd8"

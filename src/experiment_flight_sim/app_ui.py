@@ -195,7 +195,226 @@ def _reset_experiment() -> None:
         "progress",
     ):
         st.session_state.pop(key, None)
-    st.session_state["stage"] = "intake"
+    st.session_state["stage"] = "landing"
+
+
+# Page-level styling, injected once per run with st.markdown. The hero has
+# its own dark gradient so it reads the same on the light and dark Streamlit
+# theme; everything else uses translucent blues and the inherited text colour.
+APP_CSS = """
+<style>
+/* Bigger, easier-to-read chat bubbles: the intake is the first thing users see. */
+[data-testid="stChatMessageContent"] p,
+[data-testid="stChatMessageContent"] li {
+    font-size: 1.12rem;
+    line-height: 1.55;
+}
+[data-testid="stChatInputTextArea"] {
+    font-size: 1.05rem;
+}
+/* Landing page hero. */
+.efs-hero {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    flex-wrap: wrap;
+    background: linear-gradient(135deg, #1b2f73 0%, #3450c4 55%, #5b7cf0 100%);
+    color: #ffffff;
+    border-radius: 18px;
+    padding: 34px 40px;
+    margin: 8px 0 22px 0;
+    box-shadow: 0 14px 36px rgba(27, 47, 115, 0.30);
+}
+.efs-hero::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 1px);
+    background-size: 22px 22px;
+    opacity: 0.55;
+    pointer-events: none;
+}
+.efs-hero::after {
+    content: "";
+    position: absolute;
+    right: -90px;
+    top: -110px;
+    width: 320px;
+    height: 320px;
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0));
+    border-radius: 50%;
+    pointer-events: none;
+}
+.efs-hero-text {
+    position: relative;
+    z-index: 1;
+    flex: 1 1 420px;
+    max-width: 720px;
+}
+.efs-hero-kicker {
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    opacity: 0.85;
+    margin-bottom: 10px;
+}
+.efs-hero-title {
+    font-size: 2.15rem;
+    line-height: 1.15;
+    font-weight: 750;
+    color: #ffffff;
+    margin: 0 0 12px 0;
+    padding: 0;
+}
+.efs-hero-sub {
+    font-size: 1.05rem;
+    line-height: 1.55;
+    opacity: 0.95;
+    margin: 0;
+    color: #ffffff;
+}
+.efs-hero-art {
+    position: relative;
+    z-index: 1;
+    flex: 0 0 auto;
+    display: flex;
+    justify-content: center;
+}
+/* "How it works" cards under the hero. */
+.efs-how-heading {
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    margin: 4px 0 10px 0;
+}
+.efs-how-grid {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 0 0 22px 0;
+}
+.efs-how-card {
+    flex: 1 1 190px;
+    background: rgba(79, 111, 216, 0.07);
+    border: 1px solid rgba(79, 111, 216, 0.25);
+    border-top: 3px solid #4f6fd8;
+    border-radius: 12px;
+    padding: 14px 16px 16px 16px;
+    color: inherit;
+}
+.efs-how-num {
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #4f6fd8;
+    margin-bottom: 4px;
+}
+.efs-how-title {
+    font-weight: 650;
+    font-size: 1rem;
+    margin-bottom: 4px;
+}
+.efs-how-text {
+    font-size: 0.9rem;
+    line-height: 1.45;
+    opacity: 0.85;
+}
+/* The landing page's main call to action. */
+[data-testid="stBaseButton-primary"] {
+    font-size: 1.1rem;
+    font-weight: 600;
+    padding: 0.65rem 1.5rem;
+    border-radius: 10px;
+    box-shadow: 0 4px 14px rgba(79, 111, 216, 0.35);
+}
+</style>
+"""
+
+# Small inline illustration for the hero: a 3x3 crash-test grid (works /
+# breaks past a point / breaks). No external assets, so it works offline and in
+# any theme.
+_HERO_GRID = (
+    ("green", 12, 14, "✓"),
+    ("green", 84, 14, "✓"),
+    ("amber", 156, 14, "!"),
+    ("amber", 12, 72, "!"),
+    ("red", 84, 72, "✗"),
+    ("amber", 156, 72, "!"),
+    ("green", 12, 130, "✓"),
+    ("green", 84, 130, "✓"),
+    ("green", 156, 130, "✓"),
+)
+_HERO_COLORS = {
+    # verdict -> (fill, stroke, text)
+    "green": ("#dcf5e3", "#8fd4a4", "#145a2a"),
+    "amber": ("#fff0d1", "#e6c06b", "#7a4a00"),
+    "red": ("#fde2e1", "#e3a5a0", "#8a1c1c"),
+}
+_HERO_ART = (
+    '<svg width="230" height="190" viewBox="0 0 230 190" '
+    'xmlns="http://www.w3.org/2000/svg" role="img" '
+    'aria-label="Crash-test grid illustration">'
+    + "".join(
+        f'<rect x="{x}" y="{y}" width="62" height="50" rx="10" '
+        f'fill="{_HERO_COLORS[kind][0]}" stroke="{_HERO_COLORS[kind][1]}" '
+        'stroke-width="1.5"/>'
+        for kind, x, y, _ in _HERO_GRID
+    )
+    + '<g font-family="Arial, Helvetica, sans-serif" font-size="26" '
+    'font-weight="700" text-anchor="middle" dominant-baseline="central">'
+    + "".join(
+        f'<text x="{x + 31}" y="{y + 26}" fill="{_HERO_COLORS[kind][2]}">{sym}</text>'
+        for kind, x, y, sym in _HERO_GRID
+    )
+    + "</g></svg>"
+)
+
+LANDING_HTML = """
+<div class="efs-hero">
+  <div class="efs-hero-text">
+    <div class="efs-hero-kicker">✈️ Experiment Flight Simulator</div>
+    <h1 class="efs-hero-title">Test your experiment plan before you run it.</h1>
+    <p class="efs-hero-sub">Describe the experiment you're considering — the
+    change, who it reaches, and how you'll measure success. I'll ask a few
+    follow-up questions, then run thousands of pretend experiments to find the
+    design that will give you a trustworthy answer.</p>
+  </div>
+  <div class="efs-hero-art">""" + _HERO_ART + """</div>
+</div>
+<div class="efs-how-heading">How it works</div>
+<div class="efs-how-grid">
+  <div class="efs-how-card">
+    <div class="efs-how-num">01 · Describe</div>
+    <div class="efs-how-title">Tell me about your experiment</div>
+    <div class="efs-how-text">Answer a few plain-language questions: the change,
+    your metric, how many people, and how long the test will run.</div>
+  </div>
+  <div class="efs-how-card">
+    <div class="efs-how-num">02 · Simulate</div>
+    <div class="efs-how-title">Crash-test the designs</div>
+    <div class="efs-how-text">Thousands of pretend experiments test each design
+    against what could go wrong: shared resources, stopping early, lingering
+    effects, uneven groups.</div>
+  </div>
+  <div class="efs-how-card">
+    <div class="efs-how-num">03 · Recommend</div>
+    <div class="efs-how-title">Get the safest design</div>
+    <div class="efs-how-text">One clear recommendation in plain words, with the
+    numbers behind it and what to check before you trust the results.</div>
+  </div>
+  <div class="efs-how-card">
+    <div class="efs-how-num">04 · Red team</div>
+    <div class="efs-how-title">Try to break it</div>
+    <div class="efs-how-text">A strong AI proposes new ways the plan could
+    fail, simulates each one, and tells you what would fix it.</div>
+  </div>
+</div>
+"""
 
 
 def main() -> None:
@@ -204,13 +423,15 @@ def main() -> None:
         page_icon="✈️",
         layout="wide",
     )
+    st.markdown(APP_CSS, unsafe_allow_html=True)
 
-    st.title("Experiment Flight Simulator")
-    st.caption(
-        "Crash-test an A/B test design against simulated failure scenarios."
-    )
-
-    st.session_state.setdefault("stage", "intake")
+    st.session_state.setdefault("stage", "landing")
+    # The landing hero stays on screen once the chat opens below it; the
+    # results page keeps its own compact question summary instead.
+    if st.session_state["stage"] not in ("landing", "intake"):
+        st.title("Experiment Flight Simulator")
+    if st.session_state["stage"] in ("landing", "intake"):
+        st.markdown(LANDING_HTML, unsafe_allow_html=True)
 
     nexus = NexusClient.from_env(secrets=_streamlit_secrets())
     if nexus is None:
@@ -223,6 +444,18 @@ def main() -> None:
 
     if "chat" not in st.session_state:
         _reset_experiment()
+
+    # ---------------------------------------------------------------- stage 0: landing
+    if st.session_state["stage"] == "landing":
+        if st.button(
+            "Start crash-testing your experiment",
+            type="primary",
+            width="content",
+        ):
+            st.session_state["stage"] = "intake"
+            st.rerun()
+        st.caption("Free to try · takes about 2 minutes")
+        st.stop()
 
     # ---------------------------------------------------------------- stage 1: intake
     if st.session_state["stage"] == "intake":
