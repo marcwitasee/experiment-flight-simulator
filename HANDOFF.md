@@ -9,6 +9,77 @@ in the deployed app), then starts.
 
 ---
 
+## 2026-12-19 · Stats lead · branch `stats-friday`
+
+**Done** (6 commits on top of `eng-lead-integration`, pushed; no PR yet)
+- **CUPED realism** (`a046893`): the pre-period gets its own per-unit gamma
+  shock (`PRE_PERIOD_SHAPE = 8` in `designs/cuped.py`), so it is not a
+  near-copy of the test period. corr(Y, X) = 0.57 at the app defaults (was
+  0.62 there; the 0.92 I reported earlier was the heavy-use 0.8/day case,
+  which drops to ~0.80 now). Variance reduction = 1 − ρ²
+  (0.324); `validate_design` still passes (bias +3.6%, FPR 5.4%, coverage
+  94.4%; power 19% → 25%). `pre_days` added to `SIMULATION_DEFAULTS`
+  (approved; default 28). Stale cuped stub entries removed: the cuped ×
+  novelty stub cell returns NaN + a note.
+- **Fix suggestions** (`f635876`): a suggested design must pass the absolute
+  pass limits on its own row under the attack (no baseline credit) and have
+  power ≥ 0.8 (`MIN_POWER_FOR_FIX`). Otherwise: "No design both holds up and
+  has enough power to detect your effect". `results_view` fallback and demo
+  script wording updated.
+- **Second-opinion reviewer may change wording only** (`de6ad0d`): a revised
+  card that proposes a different design is not adopted; the original card
+  stays and a visible "Second opinion disagrees: <reason>" note shows
+  (`ReviewResult.disagreement`). Reviewer prompt says wording only.
+- **Confirm card** (`ba0231f`): "?" check and the empty-reply `ready` hack
+  dropped. Card shows when all required fields are present, no conflicts, and
+  the model's ready flag is true; otherwise a "Looks complete: review
+  settings" button opens it, so it cannot dead-end.
+- Follow-ups: `pre_days` in `CONTRACT_SPEC_KEYS`; benchmark review test
+  rewritten for the wording-only rule and the harness records `disagreement`
+  (`363c7f6`); UTF-8 file I/O in the benchmark scripts (Windows cp1252
+  crashed writing the `→` "What changed" table) and the fallback app test
+  timeout 60 → 180 s (measured ~85 s on Windows, ~20 s on Linux) (`d4dde1a`).
+- README: red-team paragraph explains the 80% vs 50% power thresholds.
+
+**In progress**
+- Nothing mid-flight. **Benchmark arm (c) rerun NOT run**: no
+  `FIREWORKS_API_KEY` on the stats-lead machine.
+
+**Tests**: ruff clean; full suite green locally on Windows (473 collected,
+pytest exit 0). CI on `stats-friday`: pending.
+
+**Decisions made** (and why)
+- Sequential test moved to next steps (plan saved if done).
+- 80% power for fix suggestions vs `summary.py`'s 50% "Works / Too small to
+  detect" floor is intentional: a fix suggestion tells the user to switch
+  designs, so it asks for enough power to actually detect the effect.
+  Explained in README.
+
+**For eng lead**
+- Write a handoff entry for `eng-lead-integration`.
+- Run the benchmark arm (c) rerun on `stats-friday` (needs the API key) and
+  share the per-scenario table:
+  ```powershell
+  Copy-Item docs\benchmark-comparison-2026-12-18-integration.json docs\benchmark-comparison-2026-12-19-stats-friday.json
+  $env:PYTHONPATH = "src"
+  .venv\Scripts\python.exe scripts\benchmark_baseline.py --arms c --force `
+    --results docs\benchmark-comparison-2026-12-19-stats-friday.json `
+    --report  docs\benchmark-comparison-2026-12-19-stats-friday.md `
+    --compare-to docs\benchmark-comparison-2026-12-18-integration.json `
+    --label "stats-friday fixes" --build-note "CUPED pre-period noise; fix suggestions need absolute limits + power >= 0.8; reviewer wording-only; confirm-card ready flag + Looks complete button"
+  ```
+  (~50–75 min, ~130 Nexus Auto calls, ~666k tokens; resumable without
+  `--force`.)
+- Merge `eng-lead-integration` + `stats-friday` into `main` and reboot the
+  app from Manage app.
+
+**Start here next shift**
+- Eng lead: the three items above. Stats lead: read the arm (c) rerun (expect
+  S4/S11/S13 to stop recommending CUPED; the reviewer can no longer flip S9),
+  then LLM-judge re-grade of arm c (~17 calls), then sequential-test work.
+
+---
+
 ## 2026-12-18 · Stats lead · ~2.5 h (late shift) (branch `stats-thursday`)
 
 **Done**

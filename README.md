@@ -64,8 +64,15 @@ follows the intake risk rating), and a three-card legend explains the colours.
 A **Red team** card sits under it: AI-proposed attacks are written as Python
 failure modules, validated, simulated against every design and scored against
 the no-failure baseline; attacks that break the recommended design get a fix
-suggestion (a design that held against that attack, or "no simulated design
-held"). A collapsed **Show the math** section holds the plan rationale and
+suggestion — a simulated design that passes the absolute limits on its own
+row under the attack (no credit for a baseline that already fails) and has at
+least 80% power to detect your effect — or "No design both holds up and has
+enough power to detect your effect". The 80% bar is deliberately higher than
+the 50% floor `summary.py` uses to call the "if everything goes to plan" cell
+"Works" / "Too small to detect": a crash-test cell says how much can go
+wrong, while a fix suggestion tells you to switch designs, so it asks for
+enough power to actually detect the effect. A collapsed **Show the math**
+section holds the plan rationale and
 notes, the raw grid, the failure-intensity sweep tables, the block-length
 table and the routing log (which model ran each agent step). The page also
 offers a pre-registration download and a plain-language report in English or
