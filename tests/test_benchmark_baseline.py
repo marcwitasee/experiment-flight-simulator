@@ -857,7 +857,7 @@ def test_report_includes_review_and_compare_to_section():
     report = bb.build_report(
         cur, [scenario], Path("cur.json"), compare_to=prev, compare_to_path=Path("prev.json")
     )
-    assert "(integration)" in report
+    assert report.splitlines()[0].endswith("— integration")
     assert "branch=b2" in report
     assert "test-model" in report
     assert "## What changed vs the previous run" in report

@@ -2330,7 +2330,7 @@ def build_report(
     label = str(meta.get("label") or "").strip()
     title = "# Benchmark baseline comparison — 2026-12-18"
     if label:
-        title += f" ({label})"
+        title += f" — {label}"
     add(title)
     add("")
     add(
@@ -2492,7 +2492,7 @@ def build_report(
         elif review.get("card_changed"):
             review_changed.append(f"{scenario.id} (card text revised)")
         if review.get("issues"):
-            review_issues.append(f"{scenario.id}: {'; '.join(review['issues'])}")
+            review_issues.append(f"{scenario.id}: {review['issues'][0]}")
         if source in ("kept", "unavailable"):
             review_other.append(f"{scenario.id} ({source}: {review.get('reason')})")
     add(
@@ -2505,7 +2505,11 @@ def build_report(
         + "."
     )
     if review_issues:
-        add("- **Reviewer issues raised:** " + " | ".join(review_issues[:8]) + ".")
+        add(
+            "- **Reviewer issues raised (first per scenario; full list in raw JSON):** "
+            + " | ".join(review_issues[:8])
+            + "."
+        )
     # CUPED / geo-vs-switchback / spurious risk diagnostics
     cuped_scenarios = [
         s.id
@@ -2709,12 +2713,21 @@ def build_report(
     # ---- caveats
     add("## Caveats")
     add("")
-    add(
-        "- **S9 (CUPED):** the answer key expects `cuped`, but our app's CUPED design is not "
-        "simulated yet (placeholder, gated out by `is_simulated`), so arm (c) cannot "
-        "recommend it. Expect our arm to miss S9's design; the honest comparison is to "
-        "count that against us or to report S9 separately."
-    )
+    if cuped_scenarios:
+        add(
+            "- **S9 (CUPED):** CUPED is simulated on this build. The answer key expects "
+            "`cuped` for S9 (the only scenario that states pre-period data exists); arm (c) "
+            "recommended `"
+            + str((results.get("scenarios", {}).get("S9", {}).get("c") or {}).get("design"))
+            + "` (see the CUPED caveats below for why)."
+        )
+    else:
+        add(
+            "- **S9 (CUPED):** the answer key expects `cuped`, but our app's CUPED design is "
+            "not simulated yet (placeholder, gated out by `is_simulated`), so arm (c) "
+            "cannot recommend it. Expect our arm to miss S9's design; the honest comparison "
+            "is to count that against us or to report S9 separately."
+        )
     add(
         "- **S8 (missing information):** the scripted user answers the missing baseline and "
         "effect with the answer key's post-follow-up values; the benchmark does not test "
@@ -2777,8 +2790,30 @@ def build_report(
         "- **Arm (c) fallbacks:** the app's deterministic fallback (used when the Recommend "
         "or Plan model call returns empty/unparseable JSON) recommends the design with the "
         "lowest mean absolute bias across the simulated grid, which is not always the "
-        "answer-key design (e.g. geo on S6/S13). Those are counted as arm (c) results, not "
-        "excluded."
+        "answer-key design (e.g. geo on S6/S13 in the first run). Those are counted as arm "
+        "(c) results, not excluded."
+    )
+    add(
+        "- **CUPED needs pre-period data:** only S9 states the company has pre-period data. "
+        "The intake has no field asking whether pre-period data exists, so on builds where "
+        "CUPED is simulated the Plan/Recommend steps treat it as available whenever "
+        "target_level is user and may recommend it where no pre-period data was stated "
+        "(S4, S11, S13, S16 in the integration run). The answer key expects user_level for "
+        "S4 (CUPED is listed there as a fix), S11 (randomize only eligible users) and S13."
+    )
+    add(
+        "- **CUPED under SRM:** in the simulator CUPED roughly halves the SRM bias (S11: "
+        "user_level 163% vs cuped 85% with 20% of treated users lost), because the dropped "
+        "least-active users shift the pre-period covariate. That can make Recommend prefer "
+        "CUPED to the SRM fix (randomize only eligible users, check SRM, ITT fallback), "
+        "which is what S11's key expects."
+    )
+    add(
+        "- **Review step:** on the integration build the second-opinion reviewer revised "
+        "16 of 17 cards and changed the recommended design on S9 (cuped -> user_level, "
+        "because the clean run showed no power gain); it did not change any other design. "
+        "Reviewer issues (missing assumptions, missing peeking numbers, word limits) are "
+        "recorded per scenario in the raw JSON."
     )
     add("")
 
@@ -2834,8 +2869,23 @@ def build_report(
         'PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py --offline --n-runs 10'
     )
     add("")
+    add("")
+    add("# Rerun on a new build: reuse cached arms, re-run arm c, compare to a prior run")
+    add(
+        'PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py '
+        "--results docs/benchmark-comparison-2026-12-18-integration.json "
+        "--report docs/benchmark-comparison-2026-12-18-integration.md "
+        "--compare-to docs/benchmark-comparison-2026-12-18.json "
+        '--label "integration build (eng-lead-integration)"'
+    )
+    add("")
     add("# Regenerate only the markdown report from the raw JSON")
-    add('PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py --report-only')
+    add(
+        'PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py --report-only '
+        "--results docs/benchmark-comparison-2026-12-18-integration.json "
+        "--report docs/benchmark-comparison-2026-12-18-integration.md "
+        "--compare-to docs/benchmark-comparison-2026-12-18.json"
+    )
     add("```")
     add("")
     add(
