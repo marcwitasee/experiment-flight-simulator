@@ -39,6 +39,38 @@ Open items after the 2026-12-18 integration work. Newest requests first.
 - **Done** — branch `overnight-fixes` (2026-12-19); demo script, test cases
   and README updated (landing beat added, total still 2:45).
 
+### More live-testing findings (overnight, branch `overnight-fixes`)
+
+Fixed on the branch (tested, full suite green):
+- Intake progress line showed raw keys ("Extracted: `n_users_basis`…"); now
+  "Got so far: business, change… · still needed: …".
+- Plan rationale was hard-cut mid-word ("which are t"); now clipped at a word.
+- Routing log showed ~0 s for Simulate / Sweep / Block sweep after any rerun
+  (cache hits); first-run timings are now kept for the setup.
+- Routing log missed the red team steps on the run that clicked "Run red
+  team" (Show the math renders above the red team); now filled at page end.
+- Charts: ±2 standard-error noise bars (geo's "trend" under spillover is
+  visibly noise), y-axis follows the estimates (long bars clip), clean
+  line-symbol legend on the block chart, whole-number x labels.
+
+Open (need a decision):
+- **Intake guesses the assignment level.** "Raise the fee in 20 cities" was
+  stored as `target_level=location` ("the change assigned city by city")
+  without asking, which drops the split-people design (and the S1 demo's
+  "~70% of the real effect" story). The prompt says to ask, naming every
+  level; consider a code check that `target_level` was answered explicitly.
+- **Stale intake transcript during the run.** After "Run simulation" the
+  faded chat and confirm card stay visible under the spinners for the
+  ~1–3 min of Plan/Simulate (Streamlit keeps stale elements until the run
+  ends). Cosmetic but visible in the demo; options: render placeholders that
+  cover the old slots, or a CSS rule for stale chat/form containers.
+- **Peeking sweep chart defaults to Bias %.** Peeking breaks through false
+  positives (bias stays ~0), so the default view is flat and uninformative;
+  consider FPR as the default measure for the peeking chart only (you chose
+  bias as the default overall).
+- See `docs/benchmark-run-notes-2026-12-19-main.md` for the card issues
+  (noise quoted as bias, S15 sign flip, S17 block-length mismatch).
+
 ## Pre-submit (Sun Dec 20) — from `docs/build-plan.md`
 
 - Reboot the Cloud app from Manage app after every push to `main` (the hot
