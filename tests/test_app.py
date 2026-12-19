@@ -14,6 +14,18 @@ from experiment_flight_sim.nexus import NexusClient
 APP = str(Path(__file__).resolve().parents[1] / "app.py")
 
 
+def _charts(block):
+    """Altair charts under an AppTest block (st.altair_chart -> Vega-Lite)."""
+    return list(block.get("arrow_vega_lite_chart")) + list(
+        block.get("vega_lite_chart")
+    )
+
+
+def _chart_spec(chart) -> str:
+    """The Vega-Lite JSON spec of a chart element."""
+    return chart.proto.spec
+
+
 @pytest.fixture(autouse=True)
 def _few_simulation_runs(monkeypatch):
     """Keep UI tests fast: the app uses the real engine, so lower runs per cell."""
@@ -448,6 +460,48 @@ def test_confirm_moves_to_results_page(fake_nexus):
         "25%, 50%, 75%" in math_markdown
     )
     assert any("Carryover is approximated" in i.value for i in math.info)
+    assert any("Designs: Shared supply" in c.value for c in math.caption)
+
+    # Charts replace the long tables; tables sit behind "Show table details".
+    charts = _charts(math)
+    # Raw results + one per swept failure (spillover, carryover) + block length.
+    assert len(charts) >= 4
+    metric_box = [s for s in math.selectbox if s.label == "Metric"]
+    assert metric_box and metric_box[0].value == "bias_pct"
+    assert list(metric_box[0].options) == [
+        "Bias %",
+        "False-positive rate",
+        "Power",
+        "Coverage",
+    ]
+    fpr_toggle = [t for t in math.toggle if t.label == "Show false-positive rate too"]
+    assert fpr_toggle and fpr_toggle[0].value is False
+    details = [e for e in math.expander if e.label == "Show table details"]
+    # Raw results + two sweeps + block length.
+    assert len(details) >= 4
+    assert all(e.proto.expanded is False for e in details)
+    detail_columns = [
+        list(df.value.columns) for e in details for df in e.dataframe
+    ]
+    assert any("Failure mode" in cols for cols in detail_columns)  # raw grid
+    assert any("Intensity" in cols for cols in detail_columns)  # sweep tables
+    assert any("Block days" in cols for cols in detail_columns)  # block length
+    # Settings and the routing log stay as plain tables, outside the expanders.
+    nested_ids = {id(df) for e in details for df in e.dataframe}
+    top_level_columns = [
+        list(df.value.columns) for df in math.dataframe if id(df) not in nested_ids
+    ]
+    assert ["Setting", "Value"] in top_level_columns
+
+    # Flipping the toggle redraws the sweep charts with the false-positive rate.
+    before = [_chart_spec(c) for c in charts]
+    fpr_toggle[0].set_value(True).run()
+    math = [e for e in at.expander if e.label.startswith("Raw numbers, sweeps")][0]
+    after = [_chart_spec(c) for c in _charts(math)]
+    assert before[0] == after[0]  # the raw-results chart ignores the toggle
+    assert before[1:] != after[1:]
+    assert not any("False-positive" in spec for spec in before)
+    assert all("False-positive" in spec for spec in after[1:])
 
     # Pre-registration download is offered.
     assert any("Download pre-registration" in b.label for b in at.button) or any(

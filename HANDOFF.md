@@ -9,6 +9,40 @@ in the deployed app), then starts.
 
 ---
 
+## 2026-12-19 · Eng lead (late) · branch `results-math-charts` — note for stats lead
+
+**Observation (live S1 run):** the crash-test grid showed switchback
+"⚠️ Breaks past 50%" under spillover; earlier S1 runs said switchback never
+breaks there. Geo likewise showed "Breaks past 20%".
+
+**No simulation code changed today** (only UI/tests/docs; `git log` on
+simulation, sweeps, summary, validation, engine is clean). Spillover only
+lifts control units that share a `cluster_id` + `day` with treated units
+(`failures/spillover.py`), so switchback and geo — whole groups in one arm —
+cannot break under spillover; their sweep rows are fresh repeats of the
+no-failure case.
+
+**Cause (likely):** Monte Carlo noise flagged as a break. Each sweep point is
+checked with `pass_limits` (at 200 runs: FPR ≤ 8.1%, coverage ≥ 91.9%, bias
+limit ~±8.7% at app defaults), 5 points × 3 checks per design. `break_even`
+(`sweeps.py`) ignores an isolated noisy point (needs the top two levels to
+fail), but `summary.py` lines 159–172 fall back to the lowest broken point
+when `break_even` finds no stable threshold — so a single bad top-level point
+becomes "Breaks past 50%" / "Breaks past 20%".
+
+**Evidence:** reran switchback × spillover sweep on an S1-like spec (50k, 20
+cities, 28 days, 200 runs, seed 42): no point broke, bias −2.0% to +1.6% from
+5% to 50% leak, `break_even` threshold None. Not yet confirmed on the exact
+live run — check Show the math → People influence each other → Show table
+details: expect only the 50% row broken, reason FPR or coverage.
+
+**Suggested fix (stats lead's call; not in backlog):** in `summary.py`, treat
+an isolated noisy point as "Never breaks" like `break_even` does (optionally
+detail "one noisy point at 50%"), or show "Never breaks" for switchback/geo
+under spillover by mechanism.
+
+---
+
 ## 2026-12-19 · Stats lead · branch `stats-friday`
 
 **Done** (6 commits on top of `eng-lead-integration`, pushed; no PR yet)
