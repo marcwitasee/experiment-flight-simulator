@@ -233,6 +233,42 @@ def test_confirm_card_carries_pre_period_data(fake_nexus):
     assert at.session_state["intake_context"]["pre_period_data"] is True
 
 
+def test_confirm_card_carries_a_per_period_customer_count(monkeypatch):
+    """S8: a per-day customer count reaches the spec as-is, with its basis."""
+    turn = {
+        "fields": {
+            **FULL_FIELDS,
+            "metric": "revenue",
+            "metric_unit": "USD per restaurant per day",
+            "metric_type": "amount",
+            "baseline": 4500.0,
+            "baseline_period": "day",
+            "interference": ["shared_location"],
+            "target_level": "location",
+            "n_groups": 6,
+            "group_label": "restaurant",
+            "n_users": 1800,
+            "n_users_basis": "day",
+        },
+        "declined": [],
+        "conflicts": [],
+        "reply": "I have everything I need — confirm the setup below.",
+        "ready": True,
+    }
+    _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=[turn]))
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    at.chat_input[0].set_value("Price test across 6 restaurants.").run()
+    run_button = [b for b in at.button if b.label == "Run simulation"][0]
+    run_button.click().run()
+
+    assert not at.exception
+    context = at.session_state["intake_context"]
+    assert context["n_users"] == 1800
+    assert context["n_users_basis"] == "day"
+    assert at.session_state["spec"]["n_users"] == 1800  # not the 50,000 default
+
+
 def test_missing_key_shows_error_and_no_chat(monkeypatch):
     monkeypatch.setattr(NexusClient, "from_env", lambda **kwargs: None)
     at = AppTest.from_file(APP, default_timeout=60)

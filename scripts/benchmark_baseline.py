@@ -1662,6 +1662,7 @@ def build_confirmed(values: dict[str, Any]) -> dict[str, Any]:
         "pre_period_data": True if raw_pre is True else (False if raw_pre is False else None),
         "target_level": str(values.get("target_level") or "user"),
         "n_users": int(values.get("n_users") or 0),
+        "n_users_basis": str(values.get("n_users_basis") or "total"),
         "n_groups": int(values.get("n_groups") or 1),
         "group_size": int(values.get("group_size") or values.get("n_users") or 1),
         "group_label": str(values.get("group_label") or "").strip(),

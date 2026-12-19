@@ -21,6 +21,7 @@ from experiment_flight_sim.intake import (
     fallback_question,
     intake_messages,
     intake_turn,
+    n_users_note,
     parse_extraction,
     parse_intake_response,
     parse_risk_ratings,
@@ -883,6 +884,155 @@ def test_intake_prompt_counts_people_not_events():
     assert "Never compute or derive a count yourself" in prompt
     assert "do not multiply rates by days, stores or users" in prompt
     assert "ask how many unique customers that is, or record n_users in declined" in prompt
+    # A customer count in another unit is kept with its basis, not declined (S8).
+    assert '"n_users_basis"' in prompt
+    assert "store that stated number in n_users and set n_users_basis to that period" in prompt
+    assert (
+        "ask one follow-up: about how many unique customers is that over the whole test?"
+        in prompt
+    )
+    assert "Never decline or omit n_users while the user has stated a customer count" in prompt
+
+
+def test_parse_extraction_normalizes_n_users_basis():
+    assert parse_extraction({"n_users": 1800, "n_users_basis": "per day"}) == {
+        "n_users": 1800,
+        "n_users_basis": "day",
+    }
+    assert parse_extraction({"n_users_basis": "weekly"}) == {"n_users_basis": "week"}
+    assert parse_extraction({"n_users_basis": "total"}) == {"n_users_basis": "total"}
+    assert parse_extraction({"n_users_basis": "whole test"}) == {"n_users_basis": "total"}
+    assert parse_extraction({"n_users_basis": "a while"}) == {}
+
+
+def test_s8_daily_customer_count_is_kept_not_defaulted():
+    """S8 regression: "1,800 customers a day" must not fall back to 50,000.
+
+    The S8 user gave a per-day customer count and said they don't track unique
+    customers; intake declined n_users and the app silently ran with the
+    50,000 default (100% power). The per-day count is now kept with its basis
+    and explained on the confirm card.
+    """
+    session = IntakeSession()
+    turns = [
+        {
+            "fields": {
+                "business_type": "restaurants",
+                "change": "5% price increase on main dishes",
+                "metric": "revenue per day",
+                "metric_unit": "USD per restaurant per day",
+                "metric_type": "amount",
+                "baseline_period": "day",
+                "n_groups": 6,
+                "group_label": "restaurant",
+                "group_size": 300,
+                "duration_days": 28,
+            },
+            "declined": [],
+            "conflicts": [],
+            "reply": "What is the current average revenue per restaurant per day?",
+            "ready": False,
+        },
+        {
+            "fields": {
+                "target_level": "location",
+                "n_users": 1800,
+                "n_users_basis": "day",
+            },
+            "declined": [],
+            "conflicts": [],
+            "reply": "About how many unique customers is that over the whole test?",
+            "ready": False,
+        },
+        {
+            "fields": {"minimum_effect_pct": 3.0},
+            "declined": ["baseline", "interference"],
+            "conflicts": [],
+            "reply": "Confirm the setup below.",
+            "ready": True,
+        },
+    ]
+    for turn in turns:
+        session.update(turn)
+
+    assert session.complete()
+    assert session.conflicts == []
+    assert "n_users" not in session.defaults_used()
+    values = session.values()
+    assert values["n_users"] == 1800
+    assert values["n_users_basis"] == "day"
+
+    spec = to_simulation_spec(values)
+    assert spec["n_users"] == 1800  # not the 50,000 default
+    assert spec["n_regions"] == 6
+
+    note = n_users_note(values, defaulted=session.defaults_used())
+    assert note is not None
+    assert "1,800 customers per day" in note
+    assert "fewest it could be" in note
+    assert "50,400" in note  # 1,800 x 28 days if everyone is a different person
+
+
+def test_s8_declined_n_users_gets_a_loud_default_note():
+    """Backstop: if the model still declines n_users, the default is never silent."""
+    fields = {
+        key: value
+        for key, value in FULL_FIELDS.items()
+        if key != "n_users"
+    }
+    session = IntakeSession()
+    session.update({
+        "fields": {
+            **fields,
+            "interference": ["shared_location"],
+            "target_level": "location",
+            "n_groups": 6,
+            "group_label": "restaurant",
+        },
+        "declined": ["n_users"],
+        "conflicts": [],
+        "reply": "Confirm the setup below.",
+        "ready": True,
+    })
+    assert session.complete()
+    assert "n_users" in session.defaults_used()
+    values = session.values()
+    assert values["n_users"] == 50_000  # the placeholder is still the default
+    note = n_users_note(values, defaulted=session.defaults_used())
+    assert note is not None
+    assert "50,000 is a placeholder" in note
+    assert "depends directly on this number" in note
+
+
+def test_a_fresh_total_count_resets_the_basis():
+    session = IntakeSession()
+    session.update({"fields": {"n_users": 1800, "n_users_basis": "day"}})
+    assert session.values()["n_users_basis"] == "day"
+    # A later plain total replaces the per-day figure and its basis.
+    session.update({"fields": {"n_users": 20_000}})
+    assert session.values()["n_users"] == 20_000
+    assert session.values()["n_users_basis"] == "total"
+    assert n_users_note(session.values(), defaulted=session.defaults_used()) is None
+
+
+def test_count_check_skipped_when_the_count_is_per_period():
+    # 300 customers a day per restaurant is not a headcount, so the
+    # n_groups x group_size product rule must not reject it as a conflict.
+    session = IntakeSession()
+    session.update({"fields": {
+        **FULL_FIELDS,
+        "interference": ["shared_location"],
+        "target_level": "location",
+        "n_groups": 6,
+        "group_size": 300,
+        "group_label": "restaurant",
+        "n_users": 300,
+        "n_users_basis": "day",
+    }})
+    assert session.conflicts == []
+    assert session.extracted["n_users"] == 300
+    assert session.extracted["n_users_basis"] == "day"
+    assert n_users_note(session.values()) is not None
 
 
 def test_pre_period_data_is_parsed_and_optional():

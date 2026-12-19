@@ -5,6 +5,7 @@ import math
 import pytest
 
 from experiment_flight_sim.redteam import (
+    NO_FIX_MESSAGE,
     AttackIdea,
     AttackResult,
     RedTeamReport,
@@ -474,6 +475,42 @@ def test_fix_is_none_for_held_couldnt_score_and_rejected_attacks():
     assert suggest_fix_for_attack(bad_report, bad_attack) is None
     rejected = AttackResult(held_attack.idea, "rejected", error="moves_results: x")
     assert suggest_fix_for_attack(held_report, rejected) is None
+
+
+def test_fix_never_suggests_cuped_for_a_dropout_attack():
+    """CUPED is a power booster, not an SRM fix (S11).
+
+    Under an attack that drops treated users, user_level breaks outright while
+    CUPED's pre-period covariate partly masks who dropped out, so its row stays
+    inside the limits. Suggesting CUPED as the fix would repeat the SRM trap:
+    the design is not more robust, its bias is only partly corrected.
+    """
+    report, attack = _fix_report(
+        [
+            row(design="user_level", bias_pct=163.0, false_positive_rate=1.0),
+            row(design="cuped", bias_pct=3.0, power=0.95),
+        ],
+        designs=["user_level", "cuped"],
+        baselines=[row(design="user_level"), row(design="cuped")],
+        recommended="user_level",
+    )
+    assert suggest_fix_for_attack(report, attack) == NO_FIX_MESSAGE
+    assert "past behavior" not in suggest_fix_for_attack(report, attack)
+
+    # A design that actually holds is still suggested instead.
+    report, attack = _fix_report(
+        [
+            row(design="user_level", bias_pct=163.0, false_positive_rate=1.0),
+            row(design="cuped", bias_pct=3.0, power=0.95),
+            row(design="geo", bias_pct=1.0, power=0.9),
+        ],
+        designs=["user_level", "cuped", "geo"],
+        baselines=[row(design="user_level"), row(design="cuped"), row(design="geo")],
+        recommended="user_level",
+    )
+    assert suggest_fix_for_attack(report, attack) == (
+        "Use Split whole regions — it held against this attack"
+    )
 
 
 def _crash_table(verdicts):

@@ -10,6 +10,7 @@ no client is passed (offline tests and CI).
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -59,6 +60,15 @@ Columns:
 Pick the design that survives the evaluated failure modes: small bias,
 false-positive rate near 0.05, high power, coverage near 0.95.
 Use only the designs, failure modes, and numbers given — do not invent any.
+The srm row never decides the design: sample ratio mismatch breaks every
+design the same way, and its fix is process — randomize only eligible users
+and check the split before reading results (R4). CUPED is a power booster
+only: recommend it solely when the user has pre-period data on the same users
+(experiment_context.pre_period_data is true) AND its no-failure row catches
+the effect more often than every other evaluated design. Never recommend
+CUPED because its srm row looks less bad: the pre-period adjustment only
+hides part of the damage from treated users who never got the change, so it
+does not fix SRM.
 If "preferred_design" is set and it is biased under the evaluated risks, say
 so plainly and name a design that survives.
 If "experiment_context" is present, use it to tailor the advice: the business
@@ -196,7 +206,7 @@ Rules:
   running longer barely helps. If no smallest lift was given, report the
   smallest lift the test can detect.
 - R9. CUPED as a power booster when pre-period data on the same users exists;
-  it doesn't fix interference.
+  it doesn't fix interference or srm — its srm row never justifies a design.
 - R10. Wrong metric: push back and suggest the right one.
 - R11. Whole weeks when there is a strong day-of-week pattern.
 - R12. Assumptions: list every assumed value and say whether the
@@ -421,9 +431,61 @@ def parse_recommendation(
     }
 
 
-def _best_design(results: pd.DataFrame) -> tuple[str, float]:
+def cuped_power_eligible(results: pd.DataFrame, *, pre_period_data: Any) -> bool:
+    """True when CUPED may be recommended on power grounds alone.
+
+    CUPED uses pre-period data on the same users to cut person-to-person
+    noise; that is all it does. In the simulator the pre-period covariate also
+    partly corrects for treated users who silently drop out, so CUPED's
+    ``srm`` row looks about half as bad as user-level's while the problem
+    stays just as broken (S11: 163% vs 85% bias at 20% of treated users lost).
+    CUPED is therefore eligible only when the user has pre-period data AND it
+    catches the effect more often than every other evaluated design on the
+    no-failure row. Its ``srm`` row is never grounds for choosing it.
+    """
+    if pre_period_data is not True:
+        return False
+    if results is None or getattr(results, "empty", True):
+        return False
+    if not {"design", "failure", "power"} <= set(results.columns):
+        return False
+    none_rows = results[results["failure"] == "none"]
+    powers = {
+        str(row["design"]): float(row["power"])
+        for _, row in none_rows.iterrows()
+        if pd.notna(row["power"])
+    }
+    cuped_power = powers.get("cuped")
+    if cuped_power is None or not math.isfinite(cuped_power):
+        return False
+    others = [p for design, p in powers.items() if design != "cuped"]
+    if not others:
+        # Only CUPED was evaluated: nothing to compare, so its srm row cannot
+        # have driven the choice.
+        return True
+    return cuped_power > max(others)
+
+
+def _best_design(
+    results: pd.DataFrame, pre_period_data: Any = None
+) -> tuple[str, float]:
+    """Rank the designs by mean |bias| then FPR — never on the srm row.
+
+    SRM breaks every design the same way (it is a guardrail, not a crash-test
+    cell), and crediting CUPED's smaller srm damage is exactly the artifact
+    that must not pick a design (see :func:`cuped_power_eligible`), so srm
+    rows are dropped from the ranking for every design. CUPED itself is
+    excluded unless it is power-eligible.
+    """
+    ranked = results
+    if {"design", "failure"} <= set(results.columns):
+        ranked = ranked[ranked["failure"] != "srm"]
+        if not cuped_power_eligible(ranked, pre_period_data=pre_period_data):
+            without_cuped = ranked[ranked["design"] != "cuped"]
+            if not without_cuped.empty:
+                ranked = without_cuped
     summary = (
-        results.groupby("design", as_index=False)
+        ranked.groupby("design", as_index=False)
         .agg(
             mean_abs_bias=("bias_pct", lambda s: s.abs().mean()),
             mean_fpr=("false_positive_rate", "mean"),
@@ -458,7 +520,9 @@ def fallback_recommendation(
     context: Mapping[str, Any] | None = None,
 ) -> Recommendation:
     """Deterministic, plain-language recommendation when the model is unusable."""
-    design, mean_abs_bias = _best_design(results)
+    design, mean_abs_bias = _best_design(
+        results, pre_period_data=(context or {}).get("pre_period_data")
+    )
     group_label = str((context or {}).get("group_label") or "")
     title = design_title(design, group_label)
     days = spec.get("days")
@@ -559,6 +623,20 @@ def recommend(
                 step="Recommend",
             )
             parsed = parse_recommendation(extract_json(response.text), designs)
+            if parsed["recommended_design"] == "cuped" and not cuped_power_eligible(
+                results, pre_period_data=(context or {}).get("pre_period_data")
+            ):
+                # CUPED is a power booster, not an SRM fix: in the simulator its
+                # pre-period covariate partly corrects for dropped treated
+                # users, which makes its srm row look better without fixing
+                # anything. Reject the choice; the fallback picks on the
+                # non-srm rows only.
+                raise ValueError(
+                    "cuped was recommended without power grounds: no pre-period "
+                    "data on the same users, or it does not catch the effect "
+                    "more often than the other designs (its srm row never "
+                    "justifies it)"
+                )
             return Recommendation(
                 design=parsed["recommended_design"],
                 title=parsed["title"],

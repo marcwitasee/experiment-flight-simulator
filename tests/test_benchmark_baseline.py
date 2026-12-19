@@ -354,7 +354,9 @@ def test_scripted_user_does_not_leak_design_or_risk_words():
         ):
             assert leaked not in facts_text, (scenario.id, leaked)
         for field in bb.FIELD_NAMES:
-            if field == "interference_note":
+            # interference_note is optional color; n_users_basis is a meta-field
+            # about how the n_users count was stated, not a fact of its own.
+            if field in ("interference_note", "n_users_basis"):
                 continue
             assert field in scenario.facts, (scenario.id, field)
 
