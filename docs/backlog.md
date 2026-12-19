@@ -25,6 +25,33 @@ Open items after the 2026-12-18 integration work. Newest requests first.
 - Where: `plan.py` (`PLAN_SYSTEM_PROMPT` rationale rules, `_clean_rationale`),
   rendered in `app_ui.py` Show the math.
 
+### Demo script names the old results-page layout
+- `docs/demo-script.md` still quotes the old expander labels ("Crash test —
+  ✅/⚠️/❌ grid…", "Show the math — raw numbers…") and the old order (Crash
+  test → Red team → Show the math). Update it to the new headers/expanders
+  ("Crash test" → "Show the ✅/⚠️/❌ grid…", "Show the math" → "Raw numbers,
+  sweeps…") and the new order (Crash test → Show the math → Red team →
+  Downloads), plus the content-width buttons.
+
+## Pre-submit (Sun Dec 20) — from `docs/build-plan.md`
+
+- Reboot the Cloud app from Manage app after every push to `main` (the hot
+  update keeps old package modules loaded).
+- Fresh-browser check of the deployed app with no login.
+- Run golden S1–S5 on the deployed app and record pass/fail.
+- Record the 2–3 min demo video (must show the routing log), edit it.
+- Submit on HackerSquad before Dec 21, 1:59 AM Mexico City time.
+
+## Decisions needed from Marc
+
+- Red-team default attack intensities are very aggressive (~7,608% bias) and
+  land as "couldn't score" under the 300% plausibility cap. Tone down the
+  default intensities, or change the cap? (Stats-lead question, 2026-12-18
+  handoff.)
+- Other stats-lead questions from the 2026-12-18 handoff: edits to
+  `results_view.py` / `recommend.py` jargon check (accepted), intake peeking
+  question wording (see "Other known gaps"), benchmark comparison (done).
+
 ## Requested by Marc — 2026-12-18
 
 ### Results page layout and hierarchy
@@ -35,6 +62,7 @@ Open items after the 2026-12-18 integration work. Newest requests first.
 - Buttons (download buttons etc.) should not stretch across the full screen
   width.
 - Where: `app_ui.py` results stage, `results_view.py`, `step_bar_html`.
+- **Done** — commit `ba93cd5` (2026-12-19).
 
 ### Progress bar only shows at the end
 - The 5-step bar at the top only renders once the results exist (the red team
@@ -43,6 +71,7 @@ Open items after the 2026-12-18 integration work. Newest requests first.
 - Make it reflect the stages as they actually run: intake → plan →
   simulate + sweeps → recommend (+ review) → red team.
 - Where: `app_ui.py` (`step_bar_html` calls and the `st.spinner` blocks).
+- **Done** — commit `ba93cd5` (2026-12-19).
 
 ### Visual polish / theme
 - The app looks dull; needs more "pop and wow".
