@@ -294,13 +294,22 @@ reviewer revised or kept the card; that detail is in the routing log's
    then the **Plain-language report** label, the language radio
    **Report language / Idioma del informe** (English / Español) and
    `⬇ Download plain-language report — share the results with your team`.
-5. **Benchmark numbers.** Cut to a simple slide or the README table. Fill
-   every placeholder from `docs/benchmark-comparison-*.md`:
-   - Right design chosen: `[BENCHMARK: our system __% vs default practice __% vs plain LLM __%]`
-   - Wrong-decision rate (headline): `[BENCHMARK: our system __% vs default practice __% vs plain LLM __%]`
-   - Test-duration error: `[BENCHMARK: our system __ days vs __]`
-   - Cost/speed from the routing log: `[BENCHMARK: median seconds per question __ s; tokens __]`
-   - Golden set (S1–S5): `[BENCHMARK: __/5 right design]`
+5. **Benchmark numbers.** Cut to a simple slide or the README table
+   (source: `docs/benchmark-comparison-2026-12-19-main.md`, 17 hand-labelled
+   scenarios, `main` @ `8e99cdf`):
+   - Right design chosen: our system **71%** (12/17) vs default practice
+     (power calculator + standard A/B test) **53%** vs plain LLM **65%**.
+   - Wrong-decision rate (headline; wrong design OR main risk missed): our
+     system **47%** (8/17) vs default practice **82%** vs plain LLM **41%**.
+   - Test duration: our app reports power and the smallest detectable lift,
+     not a duration, so there is no duration-error number; its simulated
+     power differs from the textbook calculator by 16 points on average
+     (interference and clustering the calculator ignores).
+   - Cost/speed from the routing log: median **83 s** per question end to end
+     (about **23 s** of that is model time), median **41k tokens**.
+   - Golden set (S1–S5): **5/5** right design.
+   - Say it straight if asked: the plain LLM still names the main risk more
+     often; our gap is risks the plan invents or misses, not designs.
 
 **Narration (about 100 words):**
 > "Under the hood, every agent step runs through Nexus Auto, and the routing
@@ -311,7 +320,7 @@ reviewer revised or kept the card; that detail is in the routing log's
 > the results are scored. It even shows the attack-writing time by served
 > model. Before the card ships, a second model checks it against the same
 > rules. And on the benchmark of hand-labelled scenarios, our system chose the
-> right design `[BENCHMARK: __%]` of the time, against `[BENCHMARK: __%]` for a
+> right design 71% of the time, against 53% for a
 > power calculator plus a standard A/B test. Download the pre-registration and
 > the plain-language report to hand the plan to your team."
 

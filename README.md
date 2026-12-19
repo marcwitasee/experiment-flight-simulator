@@ -99,6 +99,31 @@ designs, so it asks for enough power to actually detect the effect. The
 report in English or Spanish. Two demo scenarios: a delivery-fee marketplace
 and B2B SaaS upgrades (account-level randomization).
 
+## Evaluation
+
+17 hand-labelled scenarios ([docs/benchmark-scenarios.md](docs/benchmark-scenarios.md),
+S1–S5 golden) run through three arms: (a) a standard power calculator that
+always recommends a user-level A/B test, (b) a plain LLM call with the
+question only, and (c) this app's full pipeline (intake → plan → simulation
++ sweeps → recommendation + second-model check). A decision is wrong when the
+design is not in the answer key's accepted set or the key's main risk is
+missed. Latest run (`main` @ `8e99cdf`, 2026-12-19,
+[report](docs/benchmark-comparison-2026-12-19-main.md),
+[run notes](docs/benchmark-run-notes-2026-12-19-main.md)):
+
+| Arm | Right design | Main risk flagged | Wrong-decision rate |
+| --- | --- | --- | --- |
+| (a) Power calculator + user-level | 9/17 (53%) | 2/14 | 14/17 (82%) |
+| (b) Plain LLM (question only) | 11/17 (65%) | 12/14 | 7/17 (41%) |
+| (c) This app | **12/17 (71%)** | 8/14 | 8/17 (47%) |
+
+Golden set S1–S5: 5/5 right design. Median 83 s and 41k tokens per question;
+no model fallbacks. The app picks the right design most often; the plain LLM
+still names the main risk more often — the gap is risks the plan adds without
+a reason (spurious "shared resource" leaks) and risks it misses (wrong metric,
+unit mismatch). Risk detection is keyword-based; see the run notes for the
+per-scenario audit.
+
 ## Stack
 
 Python (NumPy, pandas, statsmodels), Streamlit, Nexus Auto.
