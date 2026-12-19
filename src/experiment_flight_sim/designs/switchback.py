@@ -66,6 +66,9 @@ def estimate(data: pd.DataFrame, alpha: float = 0.05) -> dict:
         .agg(outcome=("outcome", "sum"), units=("n_units", "sum"), treated=("treated", "first"))
         .reset_index()
     )
+    # Drop empty cells (a cluster can draw zero units with many clusters and
+    # few users): 0 units would make 0/0 NaN and poison the whole estimate.
+    cells = cells[cells["units"] > 0]
     # Mean outcome per unit in the cell, so clusters of any size compare.
     cells["outcome"] = cells["outcome"] / cells["units"]
     control_mean = cells.loc[cells["treated"] == 0, "outcome"].mean()

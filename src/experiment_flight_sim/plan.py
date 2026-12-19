@@ -35,7 +35,18 @@ from experiment_flight_sim.simulation import (
 )
 from experiment_flight_sim.sweeps import FAILURE_SWEEPS
 
-PLAN_MAX_TOKENS = 4096
+# Roomy cap: routed reasoning models can spend the whole budget on hidden
+# reasoning before the JSON (seen live: Plan cut off at 4,096 completion
+# tokens returned no JSON and fell back to the deterministic plan).
+PLAN_MAX_TOKENS = 8192
+
+
+def _was_cut_off(response: Any, max_tokens: int) -> bool:
+    """True when the reply stopped at the token cap (reasoning models)."""
+    if getattr(response, "finish_reason", None) == "length":
+        return True
+    completion = getattr(response, "completion_tokens", None)
+    return completion is not None and completion >= max_tokens
 
 # Failures the Plan step may choose: the grid failures plus srm (P4: some
 # treated users never receive the change — eligibility, app versions, bugs).
@@ -59,8 +70,12 @@ Designs:
   (1, 2, 3 and 7-day blocks), not chosen by you.
 - "geo": whole groups are assigned to treatment or control once. Only usable
   when listed as available.
-- "cuped": user-level with a pre-period covariate adjustment. Only usable when
-  listed as available.
+- "cuped": user-level with a pre-period covariate adjustment (past behavior
+  predicts future behavior, so it gives more power at the same sample size).
+  Only usable when the user has pre-period data on the SAME users
+  (facts.pre_period_data is true) AND the change can be assigned per user
+  (target_level == "user"). If the user never mentioned past data on the same
+  users, do not choose cuped. It does not fix interference.
 
 Failure modes (the grid):
 - "none": no failure. ALWAYS include it as the reference column that bias is
@@ -133,6 +148,7 @@ def _facts(values: Mapping[str, Any]) -> dict[str, Any]:
         "minimum_effect_pct",
         "interference",
         "interference_note",
+        "pre_period_data",
         "target_level",
         "n_users",
         "n_groups",
@@ -148,7 +164,13 @@ def build_messages(values: Mapping[str, Any]) -> list[dict[str, str]]:
     payload = {
         "facts": _facts(values),
         "designs": [
-            {"name": d, "available": bool(is_simulated(d, "none"))} for d in DESIGNS
+            {
+                "name": d,
+                # CUPED needs pre-period data on the same users.
+                "available": bool(is_simulated(d, "none"))
+                and (d != "cuped" or values.get("pre_period_data") is True),
+            }
+            for d in DESIGNS
         ],
         "failures": list(PLAN_FAILURES),
         "swept_automatically": {
@@ -228,9 +250,15 @@ def parse_plan(payload: Any, values: Mapping[str, Any]) -> Plan:
         if not is_simulated(design, "none"):
             notes.append(f"Removed {design}: not simulated yet.")
             continue
-        if design == "user_level" and target != "user":
+        if design in ("user_level", "cuped") and target != "user":
+            # CUPED is a user-level split, so it has user_level's feasibility.
             notes.append(
-                "Removed user_level: the change can't be assigned per user in this setup."
+                f"Removed {design}: the change can't be assigned per user in this setup."
+            )
+            continue
+        if design == "cuped" and values.get("pre_period_data") is not True:
+            notes.append(
+                "Removed cuped: no pre-period data on the same users was mentioned."
             )
             continue
         if design == "switchback":
@@ -326,14 +354,25 @@ def plan(values: Mapping[str, Any], nexus: Any = None, log: Any = None) -> Plan:
     if nexus is None:
         return _fallback(values, "no model available")
     try:
+        messages = build_messages(values)
         response = nexus.complete(
-            build_messages(values),
+            messages,
             log=log,
             step="Plan",
             response_format=JSON_RESPONSE_FORMAT,
             max_tokens=PLAN_MAX_TOKENS,
             temperature=0.0,
         )
+        if _was_cut_off(response, PLAN_MAX_TOKENS):
+            # Retry once with double the budget, like intake_turn.
+            response = nexus.complete(
+                messages,
+                log=log,
+                step="Plan",
+                response_format=JSON_RESPONSE_FORMAT,
+                max_tokens=PLAN_MAX_TOKENS * 2,
+                temperature=0.0,
+            )
         return parse_plan(extract_json(response.text), values)
     except Exception as exc:  # noqa: BLE001 - fall back rather than break the app
         return _fallback(values, f"{type(exc).__name__}: {exc}")

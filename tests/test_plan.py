@@ -95,6 +95,11 @@ def test_build_messages_includes_facts_and_fixed_library():
     designs = {d["name"]: d["available"] for d in payload["designs"]}
     assert designs["user_level"] is True and designs["switchback"] is True
     assert designs["geo"] is True  # real plug-in is registered now
+    # CUPED is real, but only available when the user has pre-period data.
+    assert designs["cuped"] is False
+    with_data = build_messages({**FACTS, "pre_period_data": True})
+    available = {d["name"]: d["available"] for d in json.loads(with_data[1]["content"])["designs"]}
+    assert available["cuped"] is True
     assert payload["failures"] == list(PLAN_FAILURES)
     assert "srm" in payload["failures"]
     assert set(payload["swept_automatically"]) == {"spillover", "peeking", "carryover"}
@@ -109,17 +114,32 @@ def test_build_messages_includes_facts_and_fixed_library():
 
 def test_infeasible_designs_are_removed():
     payload = {**MODEL_PLAN, "designs": ["user_level", "switchback", "geo", "cuped"]}
-    # Location targeting: user_level is impossible; geo is real, cuped is a placeholder.
+    # Location targeting: user_level and cuped (a user-level split) are impossible;
+    # geo is real.
     result = parse_plan(payload, {**FACTS, "target_level": "location", "n_groups": 6})
     assert result.designs == ["switchback", "geo"]
     assert result.preferred_design is None
     assert any("Removed user_level" in note for note in result.notes)
-    assert any("Removed cuped" in note for note in result.notes)
+    assert (
+        "Removed cuped: the change can't be assigned per user in this setup."
+        in result.notes
+    )
 
-    # Switchback needs >= 2 groups.
+    # Switchback needs >= 2 groups; user_level and geo stay feasible. CUPED
+    # needs pre-period data on the same users (FACTS does not mention it).
     single = parse_plan(payload, {**FACTS, "n_groups": 1, "interference": ["none"]})
     assert single.designs == ["user_level", "geo"]
     assert any("Removed switchback" in note for note in single.notes)
+    assert (
+        "Removed cuped: no pre-period data on the same users was mentioned."
+        in single.notes
+    )
+    # With pre-period data stated, CUPED stays feasible.
+    with_data = parse_plan(
+        payload,
+        {**FACTS, "n_groups": 1, "interference": ["none"], "pre_period_data": True},
+    )
+    assert with_data.designs == ["user_level", "geo", "cuped"]
 
 
 def test_none_always_added_and_nothing_else_forced():
@@ -250,3 +270,25 @@ def test_switchback_dropped_above_group_cap():
     # The cap itself is allowed; one more group is not.
     assert "switchback" in parse_plan(payload, {**FACTS, "n_groups": 50}).designs
     assert "switchback" not in parse_plan(payload, {**FACTS, "n_groups": 51}).designs
+
+
+def test_plan_retries_once_when_cut_off_by_token_cap():
+    """A reasoning model can spend the whole budget on hidden reasoning and
+    return no JSON (seen live on S5 at 4,096 completion tokens)."""
+    budgets = []
+
+    class _CutoffNexus:
+        def complete(self, messages, *, log=None, step="agent", **kwargs):
+            budgets.append(kwargs.get("max_tokens"))
+            if len(budgets) == 1:
+                return SimpleNamespace(
+                    text="", finish_reason="length", completion_tokens=kwargs.get("max_tokens")
+                )
+            return SimpleNamespace(
+                text=json.dumps(MODEL_PLAN), finish_reason="stop", completion_tokens=500
+            )
+
+    result = plan(FACTS, nexus=_CutoffNexus())
+    assert result.source == "model"
+    assert result.designs == ["user_level", "switchback"]
+    assert budgets == [8192, 16384]

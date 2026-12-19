@@ -25,10 +25,11 @@ Given a plain-English experiment question, the app:
 1. **Intake** — a chat collects facts about the business and the test (change,
    metric, unit, baseline and period, smallest lift, duration, what users share
    that lets them affect each other, the finest level the change can be
-   assigned at, and the counts at those levels), keeps asking until the
-   required facts are filled or declined (then falls back to labelled
-   defaults), and confirms the setup before anything runs. It never asks the
-   user to choose a design and never recommends one.
+   assigned at, the counts at those levels, and whether they have past data on
+   the same users — needed to offer CUPED), keeps asking until the required
+   facts are filled or declined (then falls back to labelled defaults), and
+   confirms the setup before anything runs. It never asks the user to choose a
+   design and never recommends one.
 2. **Plan** — a model picks candidate designs and failure modes from the
    validated library, with a reason for each failure mode included or left out
    (it can include `srm` when some treated users cannot get the change). Plain
@@ -42,24 +43,41 @@ Given a plain-English experiment question, the app:
    (spillover 5–50% leak, peeking 2–28 looks, carryover 25–75%), reusing the
    grid rows for the default-intensity points instead of re-simulating them.
    When switchback is planned, block lengths 1, 2, 3 and 7 days are swept too.
-4. **Recommend** — a plain-language recommendation at the top of the results
-   page, with the runtime needed and the remaining risks. The agent pushes back
-   when the standard-practice design fails; it gets the plan rationale, the
-   sweep summary and the block-length sweep, and follows the step rules in
-   [docs/benchmark-scenarios.md](docs/benchmark-scenarios.md).
+4. **Recommend** — a structured plain-language card at the top of the results
+   page (title, one-sentence why with the key number in bold, Do bullets, Check
+   line) plus the remaining risks. The agent pushes back when the
+   standard-practice design fails; it gets the plan rationale, the sweep
+   summary and the block-length sweep, and follows the step rules in
+   [docs/benchmark-scenarios.md](docs/benchmark-scenarios.md). A
+   **second-opinion reviewer** then checks the card against the same rules
+   (R0–R13) in one more Nexus call and can revise it (the revised card must
+   pass the same validation and jargon check).
 
-The results page then shows a **design × failure matrix** in plain words
-("Holds up at every level tested", "Breaks at typical levels — ~27% low"),
-coloured red (fails at mild or typical strength), amber (only breaks when the
-problem is severe), green (holds across the tested range) or grey (couldn't
-simulate). When `srm` is planned it appears as one red bar under the matrix;
-otherwise the SRM guardrail note sits under the recommendation. A collapsed
-**See the math** section holds the plan rationale and notes, the metrics, the
-failure-intensity sweep tables and the block-length table. The routing log
-shows which model ran each agent step. Two demo scenarios: a delivery-fee
-marketplace and B2B SaaS upgrades (account-level randomization). A red team
-agent (stretch, in progress) attacks the chosen design with AI-written failure
-modules.
+The results page then shows a collapsed **Crash test**: a break-even grid
+(one row per design, one column per problem — nothing goes wrong / people
+influence each other / the effect lingers) with ✅ / ⚠️ / ❌ cells in plain
+words ("Works", "Never breaks", "Breaks past 20%", "Breaks at the smallest
+amount", "Doesn't apply") and a fix in breaking cells. Column subtitles carry
+the intake's per-risk likelihood for this user, guardrail cards cover peeking
+("stopping early when it looks good") and sample ratio mismatch (wording
+follows the intake risk rating), and a three-card legend explains the colours.
+A **Red team** card sits under it: AI-proposed attacks are written as Python
+failure modules, validated, simulated against every design and scored against
+the no-failure baseline; attacks that break the recommended design get a fix
+suggestion — a simulated design that passes the absolute limits on its own
+row under the attack (no credit for a baseline that already fails) and has at
+least 80% power to detect your effect — or "No design both holds up and has
+enough power to detect your effect". The 80% bar is deliberately higher than
+the 50% floor `summary.py` uses to call the "if everything goes to plan" cell
+"Works" / "Too small to detect": a crash-test cell says how much can go
+wrong, while a fix suggestion tells you to switch designs, so it asks for
+enough power to actually detect the effect. A collapsed **Show the math**
+section holds the plan rationale and
+notes, the raw grid, the failure-intensity sweep tables, the block-length
+table and the routing log (which model ran each agent step). The page also
+offers a pre-registration download and a plain-language report in English or
+Spanish. Two demo scenarios: a delivery-fee marketplace and B2B SaaS upgrades
+(account-level randomization).
 
 ## Stack
 
@@ -98,7 +116,7 @@ red build.
 | --- | --- | --- |
 | Statistical | Each design × failure cell, fixed seeds, 500 runs | No failure: bias < 5% of true effect, CI coverage 93–97%. Null: false-positive rate 3–7%. Each failure moves results in the expected direction |
 | Agent | The 5 golden questions | Spec JSON has every required field; recommendation names the expected design |
-| End to end | Golden question 1 in the deployed app | Runs in under 60 seconds and the matrix renders |
+| End to end | Golden question 1 in the deployed app | Runs in under 60 seconds and the crash test renders |
 
 Demo speed target: the default grid finishes in under 30 seconds.
 
@@ -110,9 +128,9 @@ both demo stories) live in [docs/test-cases.md](docs/test-cases.md).
 | Path | Purpose |
 | --- | --- |
 | `app.py` | Thin Streamlit launcher (imports the UI only under `__main__`, so spawned simulation workers stay small) |
-| `src/experiment_flight_sim/app_ui.py` | Streamlit UI: chat intake, confirm card, then the results workspace (recommendation, design × failure matrix, See the math, routing log) |
-| `src/experiment_flight_sim/` | Simulation engine (`simulation.py`, `engine.py`, `data.py`), designs, failure plug-ins (`failures/`), validation, sweeps and block-length sweep (`sweeps.py`), analytic power check (`analytic.py`), intake (`intake.py`), Plan step (`plan.py`), matrix text/colour (`matrix.py`), recommendation (`recommend.py`), Nexus client, routing log |
-| `tests/` | Contract, design, failure, sweep, matrix, Plan, routing, intake, recommendation, app, and Nexus tests (offline) |
+| `src/experiment_flight_sim/app_ui.py` | Streamlit UI: chat intake, confirm card, then the results workspace (recommendation card + second-opinion line, crash test, red team card, Show the math, routing log, downloads) |
+| `src/experiment_flight_sim/` | Simulation engine (`simulation.py`, `engine.py`, `data.py`), designs (`designs/`: user_level, switchback, geo, cuped), failure plug-ins (`failures/`), validation, sweeps and block-length sweep (`sweeps.py`), analytic power check (`analytic.py`), intake (`intake.py`), Plan step (`plan.py`), crash-test wording and guardrails (`summary.py`), results-page rendering (`results_view.py`), labels (`labels.py`), recommendation and second-opinion review (`recommend.py`), red team (`redteam.py`, `redteam_score.py`, `redteam_sandbox.py`), plain-language report EN/ES (`report.py`), Nexus client, routing log |
+| `tests/` | Contract, design (incl. CUPED), failure, sweep, summary, results-view, red-team, Plan, routing, intake, recommendation/review, report, app, and Nexus tests (offline) |
 | `docs/spec.md` | Product spec: pitch, scenarios, intake, designs, failure modes, agent flow, evaluation |
 | `docs/build-plan.md` | Roles, day-by-day schedule, testing, evaluation, stretch features |
 | `docs/interface-contract.md` | `run_simulation` signature, spec keys, returned columns, plug-in rules |
@@ -139,9 +157,9 @@ Optional environment variables:
 ### Chat intake (Nexus Auto)
 
 The app interviews you in chat and fills the spec from your answers, then
-switches to a results workspace with the chat docked as a read-only transcript
-("Edit setup" returns to the chat; "New experiment" starts fresh). The
-Recommend step also calls Nexus Auto.
+switches to a results workspace that opens with a compact summary of your
+question ("Edit setup" returns to the chat; "New experiment" starts fresh).
+The Recommend and second-opinion Review steps also call Nexus Auto.
 
 The API key is app-hosted: put `FIREWORKS_API_KEY` in Streamlit secrets
 (`.streamlit/secrets.toml` locally, or the app's secrets in Streamlit Cloud).
@@ -152,20 +170,21 @@ still works as a fallback:
 echo 'FIREWORKS_API_KEY=fw-...' > .env   # .env is gitignored
 ```
 
-The real engine runs `user_level` and `switchback` designs across the `none`,
-`spillover`, `srm`, `peeking`, and `carryover` failure modes. The Plan step
-chooses from `none`, `spillover`, `srm`, `peeking`, and `carryover`; `geo`,
-`cuped`, and the `novelty` failure mode have no plug-in yet and still return
-placeholder numbers, so Plan gates `geo`/`cuped` out (`is_simulated(design,
-"none")` turns them on automatically when a real plug-in lands).
+The real engine runs all four designs — `user_level`, `switchback`, `geo`
+(cluster-level) and `cuped` (pre-period covariate adjustment) — across the
+`none`, `spillover`, `srm`, `peeking`, and `carryover` failure modes. The
+Plan step chooses from `none`, `spillover`, `srm`, `peeking`, and `carryover`;
+the cut `novelty` failure mode is the only placeholder left.
 
 ## Open items
 
 - Per-transaction baseline period (a per-transaction metric still defaults to
   a weekly period; deferred).
 - A hard cap on `n_users` size.
-- Real geo/cluster and CUPED designs (currently gated out of the Plan).
-- Red team agent (in progress).
+- Intake does not yet ask how often results will be checked (the peeking sweep
+  covers 2–28 looks; the default is 7).
+- Red team fix suggestions name a surviving simulated design; parameter
+  re-tuning (longer turns, bigger clusters) is not built.
 
 ## Author
 

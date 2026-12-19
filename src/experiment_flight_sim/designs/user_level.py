@@ -31,6 +31,9 @@ def assign(data: pd.DataFrame, spec: dict, rng: np.random.Generator) -> np.ndarr
 
 def relative_lift(y_t: np.ndarray, y_c: np.ndarray) -> tuple[float, float]:
     """Relative lift mean(t)/mean(c) - 1 and its delta-method standard error."""
+    if len(y_t) == 0 or len(y_c) == 0:
+        # A failure module can leave one arm empty: no estimate is possible.
+        return float("nan"), float("inf")
     m_t, m_c = y_t.mean(), y_c.mean()
     var_m_t = y_t.var(ddof=1) / len(y_t)
     var_m_c = y_c.var(ddof=1) / len(y_c)

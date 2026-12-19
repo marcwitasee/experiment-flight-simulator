@@ -86,6 +86,7 @@ class _FakeNexus:
         self.parse_error = parse_error
         self.plan_text = json.dumps(PLAN)
         self.recommend_text = json.dumps(RECOMMENDATION)
+        self.review_text = json.dumps({"verdict": "pass", "issues": [], "revised": None})
         self.calls: list[tuple[str, list]] = []
 
     def complete(
@@ -99,6 +100,8 @@ class _FakeNexus:
             return SimpleNamespace(text=json.dumps(turn))
         if step == "Plan":
             return SimpleNamespace(text=self.plan_text)
+        if step == "Review":
+            return SimpleNamespace(text=self.review_text)
         return SimpleNamespace(text=self.recommend_text)
 
 
@@ -216,6 +219,20 @@ def test_intake_stage_is_chat_only(fake_nexus):
     assert len(at.multiselect) == 0
 
 
+def test_confirm_card_carries_pre_period_data(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    at.chat_input[0].set_value("Test a new checkout button on purchase rate.").run()
+    label = "Do you have past data on the same users (before the test)?"
+    idx = [s.label for s in at.selectbox].index(label)
+    at.selectbox[idx].set_value("yes")
+    run_button = [b for b in at.button if b.label == "Run simulation"][0]
+    run_button.click().run()
+
+    assert not at.exception
+    assert at.session_state["intake_context"]["pre_period_data"] is True
+
+
 def test_missing_key_shows_error_and_no_chat(monkeypatch):
     monkeypatch.setattr(NexusClient, "from_env", lambda **kwargs: None)
     at = AppTest.from_file(APP, default_timeout=60)
@@ -299,9 +316,11 @@ def test_confirm_moves_to_results_page(fake_nexus):
     # Peeking and SRM are guardrail cards, not columns.
     assert 'class="guardrail-card peeking"' in crash_html
     assert 'class="guardrail-card srm"' in crash_html
-    assert "Checking results early — affects every design the same way" in crash_html
+    assert "Stopping early when it looks good — affects every design the same way" in crash_html
     assert "Some people never get the change — affects every design the same way" in crash_html
-    assert "Sample ratio mismatch" in crash_html
+    # The fake intake gave no SRM rating -> the conservative "low" wording.
+    assert "Sample ratio mismatch is unlikely here" in crash_html
+    assert "160%" not in crash_html
     assert "How to read each box" in crash_html
     assert "Never breaks / Works" in crash_html
     # No raw spec keys anywhere on the page.
@@ -336,6 +355,13 @@ def test_confirm_moves_to_results_page(fake_nexus):
         "Download pre-registration" in str(el.proto.label)
         for el in at.get("download_button")
     )
+    # Plain-language report download (English/Spanish) is offered too.
+    assert any(
+        "Download plain-language report" in str(el.proto.label)
+        for el in at.get("download_button")
+    )
+    assert any(r.label == "Report language / Idioma del informe" for r in at.radio)
+    assert list(at.radio[0].options) == ["English", "Español"]
 
     # The Plan step chose the designs, failures and sweeps (validated by code).
     plan_result = at.session_state["plan"]
@@ -363,11 +389,63 @@ def test_confirm_moves_to_results_page(fake_nexus):
     assert "sweep_summary" in recommend_messages[1]["content"]
 
 
+def test_second_opinion_check_line_renders_and_is_logged(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+
+    assert not at.exception
+    markdown_html = "\n".join(m.value for m in at.markdown)
+    assert "Second-opinion check: passed." in markdown_html
+    # The reviewer is one extra Nexus call, logged as step "Review" with the
+    # recommendation card in its payload.
+    steps = [step for step, _ in fake_nexus.calls]
+    assert steps.count("Review") == 1
+    review_messages = [m for s, m in fake_nexus.calls if s == "Review"][0]
+    payload = json.loads(review_messages[1]["content"])
+    assert payload["recommendation_card"]["title"] == RECOMMENDATION["title"]
+    assert payload["recommendation_card"]["recommended_design"] == "switchback"
+    # Review runs right after Recommend, inside the same recommend_log.
+    assert steps.index("Recommend") < steps.index("Review")
+    assert at.session_state["review"].source == "passed"
+
+
+def test_second_opinion_revision_replaces_the_card(monkeypatch):
+    fake = _FakeNexus()
+    fake.review_text = json.dumps(
+        {
+            "verdict": "revise",
+            "issues": ["the why line does not give the key number"],
+            "revised": {
+                **RECOMMENDATION,
+                "title": "Take turns by region, switching every 5 days",
+                "why": "Splitting people 50/50 would show only **about 70% of the real effect**.",
+            },
+        }
+    )
+    _use_fake_nexus(monkeypatch, fake)
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+
+    assert not at.exception
+    markdown_html = "\n".join(m.value for m in at.markdown)
+    assert "Take turns by region, switching every 5 days" in markdown_html
+    assert "Second-opinion check: revised" in markdown_html
+    assert "the why line does not give the key number" in markdown_html
+    assert at.session_state["recommendation"].title == (
+        "Take turns by region, switching every 5 days"
+    )
+
+
 def test_fallback_plan_shows_reason_caption(monkeypatch):
     fake = _FakeNexus()
     fake.plan_text = "not json"
     _use_fake_nexus(monkeypatch, fake)
-    at = AppTest.from_file(APP, default_timeout=60)
+    # The fallback plan sweeps peeking + carryover over three designs (the
+    # model plan skips peeking), which takes ~85 s on Windows process spawn;
+    # ~20 s on Linux CI. 180 s keeps the assertions untouched.
+    at = AppTest.from_file(APP, default_timeout=180)
     at.run()
     _run_intake_to_results(at)
 
@@ -509,6 +587,114 @@ def test_ready_with_missing_field_keeps_asking(monkeypatch):
     assert not any(b.label == "Run simulation" for b in at.button)
 
 
+def test_confirm_card_waits_when_model_is_not_ready(monkeypatch):
+    # Every required field is stored, but the model still wants a turn to
+    # clarify something: the confirm card must wait for the answer, and the
+    # "Looks complete" button is the way in meanwhile.
+    _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=[
+        {
+            "fields": FULL_FIELDS,
+            "declined": [],
+            "conflicts": [],
+            "reply": "One last check: will you look at results daily?",
+            "ready": False,
+        },
+        {
+            "fields": {},
+            "declined": [],
+            "conflicts": [],
+            "reply": "I have everything I need — confirm the setup below.",
+            "ready": True,
+        },
+    ]))
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    at.chat_input[0].set_value("Here are all the details.").run()
+
+    assert not at.exception
+    assert at.session_state["intake"].complete()
+    assert at.session_state["chat"][-1]["content"].startswith("One last check")
+    assert not any(b.label == "Run simulation" for b in at.button)
+    assert any(b.label == "Looks complete: review settings" for b in at.button)
+
+    at.chat_input[0].set_value("No, only at the end.").run()
+    assert not at.exception
+    assert any(b.label == "Run simulation" for b in at.button)
+
+
+def test_confirm_card_opens_from_the_looks_complete_button(monkeypatch):
+    # Fields complete, model never says ready: the button must open the card
+    # so the flow cannot dead-end on a missing ready flag.
+    _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=[
+        {
+            "fields": FULL_FIELDS,
+            "declined": [],
+            "conflicts": [],
+            "reply": "One last check: will you look at results daily?",
+            "ready": False,
+        },
+    ]))
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    at.chat_input[0].set_value("Here are all the details.").run()
+
+    assert not at.exception
+    assert not any(b.label == "Run simulation" for b in at.button)
+    button = [b for b in at.button if b.label == "Looks complete: review settings"][0]
+    button.click().run()
+
+    assert not at.exception
+    assert at.session_state.get("confirm_open") is True
+    assert any(b.label == "Run simulation" for b in at.button)
+
+
+def test_confirm_card_shows_when_ready_even_if_reply_still_asks_a_question(monkeypatch):
+    # The model set ready but its reply still asks something. The old "?"
+    # check blocked the card forever on any question mark; the ready flag is
+    # the only signal now, so the card shows.
+    _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=[
+        {
+            "fields": FULL_FIELDS,
+            "declined": [],
+            "conflicts": [],
+            "reply": "Almost there — should the metric be orders or purchases?",
+            "ready": True,
+        },
+    ]))
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    at.chat_input[0].set_value("Here are all the details.").run()
+
+    assert not at.exception
+    assert at.session_state["intake"].complete()
+    assert at.session_state["intake"].ready
+    assert any(b.label == "Run simulation" for b in at.button)
+    assert not any(b.label == "Looks complete: review settings" for b in at.button)
+
+
+def test_confirm_card_shows_when_model_is_silent_and_fields_complete(monkeypatch):
+    # No reply to wait on and no ready flag: the button opens the card.
+    _use_fake_nexus(monkeypatch, _FakeNexus(parse_turns=[{
+        "fields": FULL_FIELDS,
+        "declined": [],
+        "conflicts": [],
+        "reply": "",
+        "ready": False,
+    }]))
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    at.chat_input[0].set_value("Here are all the details.").run()
+
+    assert not at.exception
+    assert at.session_state["intake"].complete()
+    assert at.session_state["chat"][-1]["content"].startswith("I have everything I need")
+    assert not any(b.label == "Run simulation" for b in at.button)
+    button = [b for b in at.button if b.label == "Looks complete: review settings"][0]
+    button.click().run()
+    assert not at.exception
+    assert any(b.label == "Run simulation" for b in at.button)
+
+
 def test_edit_setup_returns_to_intake_with_chat_intact(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
@@ -593,6 +779,39 @@ def test_everyone_with_one_group_shows_no_runnable_design(monkeypatch):
     assert any("Global-only rollouts" in w.value for w in at.warning)
 
 
+def test_srm_guardrail_card_follows_the_intake_risk_rating(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+    at.session_state["intake"].risk_ratings["srm"] = {
+        "level": "high",
+        "why": "old app versions",
+    }
+    at.run()
+
+    assert not at.exception
+    crash = [e for e in at.expander if e.label.startswith("Crash test")][0]
+    crash_html = "\n".join(m.value for m in crash.markdown)
+    assert "For your setup: old app versions." in crash_html
+    assert "160%" in crash_html
+    assert "old app versions · likely HIGH for you" in crash_html
+
+
+def test_plain_report_download_switches_to_spanish(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+
+    at.radio[0].set_value("Español").run()
+    assert not at.exception
+    buttons = at.get("download_button")
+    report_buttons = [
+        el for el in buttons if "Download plain-language report" in str(el.proto.label)
+    ]
+    assert report_buttons
+    assert at.radio[0].value == "Español"
+
+
 def test_srm_is_a_guardrail_card_not_a_crash_test_column(monkeypatch):
     fake = _FakeNexus()
     fake.plan_text = json.dumps({
@@ -655,6 +874,30 @@ def test_nan_results_render_cant_run(monkeypatch):
     assert "crash-cell red" in crash_html
 
 
+def test_redteam_table_receives_the_crash_table(monkeypatch, fake_nexus):
+    import experiment_flight_sim.app_ui as app_ui
+
+    seen = {}
+    real = app_ui.redteam_table_html
+
+    def spy(report, group_label="", crash_table=None):
+        seen["crash_table"] = crash_table
+        return real(report, group_label=group_label, crash_table=crash_table)
+
+    monkeypatch.setattr(app_ui, "redteam_table_html", spy)
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _run_intake_to_results(at)
+    at.session_state["redteam_report"] = _fake_redteam_report()
+    at.session_state["redteam_log"] = _fake_redteam_log()
+    at.run()
+
+    assert not at.exception
+    table = seen.get("crash_table")
+    assert table is not None and not table.empty
+    assert {"design", "problem", "verdict"} <= set(table.columns)
+
+
 def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
@@ -682,7 +925,10 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     assert 'class="redteam-table"' in markdown_html
     assert "Courier backlog" in markdown_html
     assert "Broke: underestimates the lift by about 30% (bias)" in markdown_html
-    assert "no fix suggested yet" in markdown_html
+    assert (
+        "No design both holds up and has enough power to detect your effect"
+        in markdown_html
+    )
     # Rejected attack is greyed out with a plain reason.
     assert 'class="attack-rejected"' in markdown_html
     assert "“Regional outage”" in markdown_html
@@ -763,7 +1009,7 @@ def test_peeking_sweep_heading_uses_plain_words(monkeypatch):
     math = [e for e in at.expander if e.label.startswith("Show the math")][0]
     math_markdown = "\n".join(m.value for m in math.markdown)
     assert (
-        "**Checking results early** — number of looks over the test: 2, 4, 7, 14, 28"
+        "**Stopping early when it looks good** — number of looks over the test: 2, 4, 7, 14, 28"
         in math_markdown
     )
     assert "peek_daily" not in math_markdown

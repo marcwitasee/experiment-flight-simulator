@@ -24,7 +24,12 @@ from experiment_flight_sim.labels import (
     design_small_print,
     design_title,
 )
-from experiment_flight_sim.redteam import RedTeamReport
+from experiment_flight_sim.recommend import ReviewResult
+from experiment_flight_sim.redteam import (
+    NO_FIX_MESSAGE,
+    RedTeamReport,
+    suggest_fix_for_attack,
+)
 from experiment_flight_sim.redteam_score import BROKE, COULDN_T_SCORE, HELD, score_row
 
 # verdict -> colour key (same pastel family as the old matrix)
@@ -36,6 +41,7 @@ _VERDICT_COLOR: dict[str, str] = {
     "needs_turns": "amber",
     "breaks_at_smallest": "red",
     "cant_run": "red",
+    "not_applicable": "grey",
 }
 _COLORS: dict[str, tuple[str, str, str]] = {
     # (background, text, border)
@@ -365,6 +371,38 @@ def recommendation_html(
     )
 
 
+def review_note_html(review: ReviewResult | None) -> str:
+    """Small, unobtrusive second-opinion line shown under the recommendation card.
+
+    Plain language only: says whether a second model checked the card, and if
+    it changed it, the first issue in plain words. When the reviewer proposed a
+    different design, the visible note "Second opinion disagrees: <reason>"
+    is shown instead — the design choice stays with the simulation numbers.
+    Empty when there is no review (for example a deterministic fallback
+    recommendation).
+    """
+    if review is None:
+        return ""
+    issue = review.issues[0] if review.issues else ""
+    if review.disagreement:
+        text = review.disagreement
+    elif review.source == "passed":
+        text = "Second-opinion check: passed."
+    elif review.source == "revised":
+        text = "Second-opinion check: revised"
+        text += f" ({issue})." if issue else "."
+    elif review.source == "kept":
+        text = "Second-opinion check: suggested changes, but the rewrite failed our checks"
+        text += f" ({issue}); original card kept." if issue else "; original card kept."
+    else:
+        text = "Second-opinion check unavailable."
+    return (
+        '<div class="review-note" style="font-size:0.82rem;opacity:0.75;'
+        'margin:-4px 0 10px 4px;">'
+        f"🔎 {_esc(text)}</div>"
+    )
+
+
 # ------------------------------------------------------------------ red team
 def _report_baseline(report: RedTeamReport) -> Mapping[str, Any] | None:
     """The no-failure row for the recommended design (None when not kept)."""
@@ -408,8 +446,16 @@ def _verdict_phrase(verdict: Mapping[str, Any]) -> str:
     return f"Couldn't score: {verdict['reason']}"
 
 
-def redteam_table_html(report: RedTeamReport) -> str:
-    """Attack table: plain story, verdict + reason for the recommended design, fix or note."""
+def redteam_table_html(
+    report: RedTeamReport,
+    group_label: str = "",
+    crash_table: Any = None,
+) -> str:
+    """Attack table: plain story, verdict + reason for the recommended design, fix or note.
+
+    ``crash_table`` (the crash-test summary DataFrame) lets a fix suggestion
+    avoid recommending a design the crash test already flags as breaking.
+    """
     head = (
         '<tr><th style="text-align:left;padding:6px 8px;">What could go wrong</th>'
         '<th style="text-align:left;padding:6px 8px;">What it did to the recommended design</th>'
@@ -441,7 +487,9 @@ def redteam_table_html(report: RedTeamReport) -> str:
         verdict = score_row(row, baseline)
         icon = _verdict_icon(str(verdict["verdict"]))
         if verdict["verdict"] == BROKE:
-            note = "no fix suggested yet"
+            note = suggest_fix_for_attack(
+                report, attack, group_label, crash_table=crash_table
+            ) or NO_FIX_MESSAGE
         elif verdict["verdict"] == COULDN_T_SCORE:
             note = "check the attack's code"
         else:
@@ -551,7 +599,7 @@ def preregistration_markdown(
         f"- Duration: {context.get('duration_days', '')} days",
         f"- People in the test: {context.get('n_users', '')}",
         f"- Groups: {context.get('n_groups', '')} {group_label}".rstrip(),
-        f"- What is shared: {', '.join(context.get('interference') or [])}",
+        f"- What is shared: {_interference_subtitle(context.get('interference'))}",
         "",
         "## Design",
         f"- Chosen design: {rec.get('title', '')} "

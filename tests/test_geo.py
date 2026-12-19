@@ -125,3 +125,24 @@ def test_peeking_works_with_geo():
     assert np.isfinite(seven["false_positive_rate"])
     assert seven["false_positive_rate"] > 0.07
     assert seven["false_positive_rate"] > one_look["false_positive_rate"]
+
+
+def test_geo_estimate_ignores_clusters_with_zero_units():
+    """Many clusters, few users (S5: 1,200 companies, 15,000 users): a cluster
+    can draw no units, so its row is 0 units / 0 outcome and must not turn the
+    estimate into NaN."""
+    import pandas as pd
+
+    data = pd.DataFrame({
+        "cluster_id": [0, 1, 2, 3, 4, 5],
+        "n_units": [0, 10, 10, 10, 10, 10],
+        "outcome": [0, 5, 6, 10, 11, 12],
+        "treated": [0, 0, 0, 1, 1, 1],
+    })
+    result = geo.estimate(data)
+    assert all(
+        np.isfinite(result[k]) for k in ("effect", "se", "ci_low", "ci_high")
+    )
+    without = geo.estimate(data.iloc[1:].reset_index(drop=True))
+    for key in ("effect", "se", "ci_low", "ci_high", "p_value"):
+        assert result[key] == pytest.approx(without[key])

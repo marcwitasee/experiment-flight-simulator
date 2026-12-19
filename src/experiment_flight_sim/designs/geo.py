@@ -77,13 +77,16 @@ def estimate(data: pd.DataFrame, alpha: float = 0.05) -> dict:
     cluster = data["cluster_id"].to_numpy()
     n_clusters = int(cluster.max()) + 1
     counts = np.bincount(cluster, minlength=n_clusters)
-    present = counts > 0
     outcome = np.bincount(
         cluster, weights=data["outcome"].to_numpy(dtype=float), minlength=n_clusters
     )
     units = np.bincount(
         cluster, weights=data["n_units"].to_numpy(dtype=float), minlength=n_clusters
     )
+    # A cluster can draw zero units when there are many clusters and few users
+    # (e.g. 1,200 companies, 15,000 users): its row carries 0 units and 0
+    # outcome, so 0/0 would poison the whole cell with NaN. Treat it as absent.
+    present = (counts > 0) & (units > 0)
     # Assignment is constant within a cluster; read each cluster's arm from its
     # first row (np.unique returns first-occurrence indices).
     unique_ids, first_row = np.unique(cluster, return_index=True)

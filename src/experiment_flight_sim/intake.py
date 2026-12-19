@@ -45,6 +45,9 @@ SIMULATION_DEFAULTS: dict[str, Any] = {
     "novelty_mult": 3.0,
     "novelty_half_life": 5.0,
     "carryover": 0.50,
+    # CUPED pre-period length in days (approved 2026-12-18; see
+    # docs/interface-contract.md). Default: a pre period as long as the test.
+    "pre_days": _DEFAULT_DAYS,
 }
 
 # What users share that lets one user's treatment affect another (spillover).
@@ -77,6 +80,7 @@ INTAKE_DEFAULTS: dict[str, Any] = {
     "group_label": "",
     "group_size": None,
     "interference_note": "",
+    "pre_period_data": None,
     "duration_days": _DEFAULT_DAYS,
 }
 
@@ -97,6 +101,7 @@ FIELD_NAMES: tuple[str, ...] = (
     "group_label",
     "group_size",
     "interference_note",
+    "pre_period_data",
 )
 
 # Always required (unless declined).
@@ -117,7 +122,7 @@ CORE_FIELDS: tuple[str, ...] = (
 # Required only when interference is not "none" or target_level is not "user".
 GROUP_FIELDS: tuple[str, ...] = ("n_groups", "group_label")
 # Optional context, never blocking.
-OPTIONAL_FIELDS: tuple[str, ...] = ("group_size", "interference_note")
+OPTIONAL_FIELDS: tuple[str, ...] = ("group_size", "interference_note", "pre_period_data")
 
 # Agent-only risk likelihood ratings (never part of the simulation contract).
 # Intake infers how likely each failure mode is for this user; the UI shows a
@@ -213,6 +218,10 @@ Return ONLY a single JSON object with these keys:
   - "n_groups": integer, how many groups at the target level (cities, stores,
     accounts, teams); 1 when there are no groups
   - "group_size": integer, typical number of users per group (optional)
+  - "pre_period_data": true only when the user says they have data on the SAME
+    users from before the test (past purchases, past activity, e.g. "last 3
+    months of history"); false when they say they do not; omit or null when
+    they do not mention it. Never ask a separate question for this.
   - "group_label": string, what a group is called (e.g., "city", "store",
     "company", "friend group")
   - "duration_days": integer, planned test length in days
@@ -245,7 +254,7 @@ Required fields (ask about every one unless the user declines it):
 __REQUIRED_FIELDS__.
 Conditional fields: "n_groups" and "group_label" are required when interference
 is not ["none"] or target_level is not "user". Otherwise "n_groups", "group_label",
-"group_size" and "interference_note" are optional.
+"group_size", "interference_note" and "pre_period_data" are optional.
 
 Rules:
 - Never recommend, rank or promise designs. Do not say which randomization level
@@ -328,6 +337,19 @@ def _to_number(value: Any) -> float | None:
             return float(cleaned)
         except ValueError:
             return None
+    return None
+
+
+def _to_bool(value: Any) -> bool | None:
+    """Parse a yes/no fact; None when absent or unclear."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("true", "yes", "y"):
+            return True
+        if lowered in ("false", "no", "n"):
+            return False
     return None
 
 
@@ -480,6 +502,10 @@ def parse_extraction(payload: Any) -> dict[str, Any]:
         cleaned = _clean_text(payload.get(name))
         if cleaned:
             out[name] = cleaned
+
+    pre_period = _to_bool(payload.get("pre_period_data"))
+    if pre_period is not None:
+        out["pre_period_data"] = pre_period
 
     duration = _to_number(payload.get("duration_days"))
     if duration is not None and 1 <= duration <= 90:
@@ -792,6 +818,11 @@ class IntakeSession:
     conflicts: list[dict[str, str]] = field(default_factory=list)
     # Agent-only likelihood ratings {risk: {"level", "why"}}; see RISK_KEYS.
     risk_ratings: dict[str, dict[str, str]] = field(default_factory=dict)
+    # The last model turn's "ready" flag: True only when the model says every
+    # required field is collected or declined. The app waits for it (and for a
+    # reply with no question) before showing the confirm card, so the card does
+    # not jump ahead of a turn the model still wants to clarify something on.
+    ready: bool = False
 
     def update(self, result: Mapping[str, Any]) -> None:
         """Merge one parsed intake turn (see parse_intake_response) into the session."""
@@ -822,6 +853,8 @@ class IntakeSession:
         # Risk ratings refine turn by turn: re-validate (update() may be called
         # with a raw payload) and keep earlier ratings for risks not re-sent.
         self.risk_ratings.update(parse_risk_ratings(result.get("risk_ratings")))
+        # Readiness is per turn, not cumulative: the latest turn's flag wins.
+        self.ready = bool(result.get("ready"))
 
     def _check_count_consistency(self, new_fields: Mapping[str, Any]) -> None:
         """Reject contradictory n_users / n_groups / group_size (>20% apart).

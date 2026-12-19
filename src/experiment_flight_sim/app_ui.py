@@ -35,12 +35,18 @@ from experiment_flight_sim.intake import (
 from experiment_flight_sim.labels import PROBLEM_TITLES, design_title
 from experiment_flight_sim.nexus import NexusClient
 from experiment_flight_sim.plan import plan as run_plan
-from experiment_flight_sim.recommend import DESIGN_LABELS, FAILURE_LABELS, recommend
+from experiment_flight_sim.recommend import (
+    DESIGN_LABELS,
+    FAILURE_LABELS,
+    recommend,
+    review_recommendation,
+)
 from experiment_flight_sim.redteam import (
     attack_writing_timing,
     redteam_timings,
     run_red_team,
 )
+from experiment_flight_sim.report import plain_report_markdown
 from experiment_flight_sim.results_view import (
     catch_rate_sentence,
     crash_test_caption,
@@ -52,6 +58,7 @@ from experiment_flight_sim.results_view import (
     redteam_n_written,
     redteam_table_html,
     redteam_timing_html,
+    review_note_html,
     step_bar_html,
 )
 from experiment_flight_sim.summary import crash_test_summary, guardrails
@@ -95,6 +102,19 @@ INTRO = (
     "are you considering, and on what metric? I'll ask a few follow-ups, then "
     "crash-test designs against simulated failure modes."
 )
+
+
+def _confirm_card_ready(intake: IntakeSession) -> bool:
+    """True when the setup can be confirmed.
+
+    Every required field is resolved (extracted or declined), there is no
+    unresolved conflict, and the model's last turn said it was ready. The old
+    "no question mark in the reply" check is gone: it was brittle (any "?" in
+    a statement blocked the card forever with no way forward). When the fields
+    are complete but the model has not said ready, the "Looks complete" button
+    is the way in, so the flow cannot dead-end.
+    """
+    return intake.complete() and not intake.conflicts and intake.ready
 
 
 @st.cache_data(show_spinner=False)
@@ -165,9 +185,11 @@ def _reset_experiment() -> None:
         "plan_log",
         "recommendation",
         "recommend_log",
+        "review",
         "redteam_report",
         "redteam_log",
         "intake_context",
+        "confirm_open",
     ):
         st.session_state.pop(key, None)
     st.session_state["stage"] = "intake"
@@ -182,8 +204,7 @@ def main() -> None:
 
     st.title("Experiment Flight Simulator")
     st.caption(
-        "Crash-test an A/B test design against simulated failure scenarios. "
-        "Designs without a plug-in yet (geo, CUPED) still show placeholder numbers."
+        "Crash-test an A/B test design against simulated failure scenarios."
     )
 
     st.session_state.setdefault("stage", "intake")
@@ -257,7 +278,20 @@ def main() -> None:
             st.session_state["chat"].append({"role": "assistant", "content": reply})
             st.rerun()
 
-        if intake.complete() and not intake.conflicts:
+        complete_no_conflict = intake.complete() and not intake.conflicts
+        if complete_no_conflict and not intake.ready and not st.session_state.get(
+            "confirm_open"
+        ):
+            # Code sees every required field but the model has not said it is
+            # ready (it may want another turn, or may just never set the
+            # flag): offer a manual way in so the flow cannot dead-end.
+            if st.button("Looks complete: review settings"):
+                st.session_state["confirm_open"] = True
+                st.rerun()
+
+        if complete_no_conflict and (
+            intake.ready or st.session_state.get("confirm_open")
+        ):
             values = intake.values()
             defaulted = intake.defaults_used()
             with st.form("confirm_intake"):
@@ -329,6 +363,24 @@ def main() -> None:
                     index=list(TARGET_LEVELS).index(values.get("target_level") or "user"),
                     format_func=lambda t: TARGET_LEVEL_LABELS.get(t, t),
                 )
+                pre_options = ["unknown", "yes", "no"]
+                pre_labels = {
+                    "unknown": "Not mentioned / not sure",
+                    "yes": "Yes",
+                    "no": "No",
+                }
+                raw_pre = values.get("pre_period_data")
+                pre_default = (
+                    "yes" if raw_pre is True else ("no" if raw_pre is False else "unknown")
+                )
+                pre_period = st.selectbox(
+                    "Do you have past data on the same users (before the test)?",
+                    options=pre_options,
+                    index=pre_options.index(pre_default),
+                    format_func=lambda v: pre_labels[v],
+                    help="Needed to test the CUPED design (using past behavior to "
+                    "need fewer people).",
+                )
                 col1, col2, col3 = st.columns(3)
                 n_users = col1.number_input(
                     "Users in the test", min_value=1, max_value=100_000_000,
@@ -367,6 +419,7 @@ def main() -> None:
                         "minimum_effect_pct": float(effect),
                         "interference": list(interference),
                         "interference_note": str(values.get("interference_note") or ""),
+                        "pre_period_data": {"yes": True, "no": False}.get(pre_period),
                         "target_level": target_level,
                         "n_users": int(n_users),
                         "n_groups": int(n_groups),
@@ -384,6 +437,7 @@ def main() -> None:
                         "plan_notes",
                         "recommendation",
                         "recommend_log",
+                        "review",
                         "redteam_report",
                         "redteam_log",
                     ):
@@ -464,8 +518,16 @@ def main() -> None:
     )
 
     recommendation = st.session_state.get("recommendation")
+    review = st.session_state.get("review")
     if recommendation is None:
         recommend_log = RoutingLog()
+        recommend_context = {
+            **intake_context,
+            "plan_notes": plan_notes,
+            "plan_rationale": plan_result.rationale,
+            "block_sweep": block_sweep_context,
+        }
+        sweep_rows = sweep_summary(sweeps) if not sweeps.empty else None
         with st.spinner("Writing recommendation…"):
             recommendation = recommend(
                 spec,
@@ -475,16 +537,27 @@ def main() -> None:
                 nexus=nexus,
                 log=recommend_log,
                 preferred_design=preferred_design,
-                context={
-                    **intake_context,
-                    "plan_notes": plan_notes,
-                    "plan_rationale": plan_result.rationale,
-                    "block_sweep": block_sweep_context,
-                },
-                sweep_summary=sweep_summary(sweeps) if not sweeps.empty else None,
+                context=recommend_context,
+                sweep_summary=sweep_rows,
             )
+        if recommendation.source == "model":
+            with st.spinner("Second-opinion check…"):
+                review = review_recommendation(
+                    recommendation,
+                    spec,
+                    list(designs),
+                    list(failures),
+                    results,
+                    nexus=nexus,
+                    log=recommend_log,
+                    preferred_design=preferred_design,
+                    context=recommend_context,
+                    sweep_summary=sweep_rows,
+                )
+            recommendation = review.recommendation or recommendation
         st.session_state["recommendation"] = recommendation
         st.session_state["recommend_log"] = recommend_log
+        st.session_state["review"] = review
 
     # Crash test (break-even grid + guardrails) and the recommendation card.
     crash = crash_test_summary(
@@ -494,7 +567,19 @@ def main() -> None:
         best_block_days=best_block,
         block_sweep=block_table if not block_table.empty else None,
     )
-    guards = guardrails(spec, sweeps, DEFAULT_RUNS, design=recommendation.design)
+    intake_session = st.session_state.get("intake")
+    risk_ratings = (
+        {key: intake_session.risk_rating(key) for key in RISK_KEYS}
+        if intake_session is not None
+        else None
+    )
+    guards = guardrails(
+        spec,
+        sweeps,
+        DEFAULT_RUNS,
+        design=recommendation.design,
+        risk_ratings=risk_ratings,
+    )
     rec_block_days = best_block if recommendation.design == "switchback" else None
     rec_none = crash[
         (crash["design"] == recommendation.design) & (crash["problem"] == "none")
@@ -527,6 +612,7 @@ def main() -> None:
     if nav1.button("Edit setup", width="stretch"):
         st.session_state["stage"] = "intake"
         st.session_state.pop("recommendation", None)
+        st.session_state.pop("review", None)
         st.session_state.pop("redteam_report", None)
         st.session_state.pop("redteam_log", None)
         st.rerun()
@@ -551,6 +637,8 @@ def main() -> None:
         ),
         unsafe_allow_html=True,
     )
+    if review is not None:
+        st.markdown(review_note_html(review), unsafe_allow_html=True)
     if recommendation.source == "fallback":
         reason = recommendation.fallback_reason or "model unavailable"
         st.caption(f"Deterministic fallback — {reason}")
@@ -562,12 +650,6 @@ def main() -> None:
     ):
         st.markdown("### How much can go wrong before each design breaks?")
         st.caption(crash_test_caption(DEFAULT_RUNS))
-        intake_session = st.session_state.get("intake")
-        risk_ratings = (
-            {key: intake_session.risk_rating(key) for key in RISK_KEYS}
-            if intake_session is not None
-            else None
-        )
         st.markdown(
             crash_test_html(
                 crash,
@@ -614,7 +696,10 @@ def main() -> None:
             table_col, timing_col = st.columns([2.2, 1])
             with table_col:
                 st.markdown(
-                    redteam_table_html(redteam_report), unsafe_allow_html=True
+                    redteam_table_html(
+                        redteam_report, group_label=group_label, crash_table=crash
+                    ),
+                    unsafe_allow_html=True,
                 )
                 if redteam_report.skipped_designs:
                     st.caption(
@@ -968,6 +1053,43 @@ def main() -> None:
         file_name="pre-registration.md",
         mime="text/markdown",
         width="stretch",
+    )
+
+    # ---- 6. Plain-language report download (English or Spanish)
+    report_language = st.radio(
+        "Report language / Idioma del informe",
+        options=["English", "Español"],
+        horizontal=True,
+        key="report_language",
+    )
+    report_lang = "es" if report_language == "Español" else "en"
+    report_text = plain_report_markdown(
+        intake_context,
+        {
+            "design": recommendation.design,
+            "title": recommendation.title,
+            "why": recommendation.why,
+            "do": list(recommendation.do),
+            "check": recommendation.check,
+            "remaining_risks": list(recommendation.remaining_risks),
+        },
+        crash,
+        guards,
+        list(designs),
+        best_block_days=rec_block_days,
+        lang=report_lang,
+    )
+    st.download_button(
+        "⬇ Download plain-language report — share the results with your team",
+        data=report_text,
+        file_name=(
+            "informe-del-experimento.md"
+            if report_lang == "es"
+            else "experiment-report.md"
+        ),
+        mime="text/markdown",
+        width="stretch",
+        key="download_plain_report",
     )
 
 

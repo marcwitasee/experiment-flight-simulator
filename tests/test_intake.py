@@ -222,6 +222,12 @@ def test_session_pending_order_and_completion():
     assert session.complete()
     assert session.complete()
     assert session.pending() == []
+    assert session.ready is False  # no "ready" flag in the result yet
+
+    session.update({"fields": {}, "ready": True})
+    assert session.ready is True
+    session.update({"fields": {}, "ready": False})
+    assert session.ready is False  # per turn: the latest flag wins
 
 
 def test_declined_fields_resolve_the_interview_with_defaults():
@@ -469,8 +475,9 @@ def test_to_simulation_spec_maps_groups_to_regions():
 
 
 # Spec keys required by docs/interface-contract.md (block_days and metric_type
-# are optional). The build plan's Agent-layer rule is "Spec JSON has every
-# required field".
+# are optional; pre_days is optional but has a default in SIMULATION_DEFAULTS,
+# so to_simulation_spec always emits it). The build plan's Agent-layer rule is
+# "Spec JSON has every required field".
 CONTRACT_SPEC_KEYS = (
     "n_users",
     "n_regions",
@@ -484,6 +491,7 @@ CONTRACT_SPEC_KEYS = (
     "novelty_mult",
     "novelty_half_life",
     "carryover",
+    "pre_days",
 )
 
 
@@ -875,6 +883,21 @@ def test_intake_prompt_counts_people_not_events():
     assert "Never compute or derive a count yourself" in prompt
     assert "do not multiply rates by days, stores or users" in prompt
     assert "ask how many unique customers that is, or record n_users in declined" in prompt
+
+
+def test_pre_period_data_is_parsed_and_optional():
+    """CUPED needs pre-period data on the same users: a factual, optional field."""
+    assert parse_extraction({"pre_period_data": True}) == {"pre_period_data": True}
+    assert parse_extraction({"pre_period_data": "yes"}) == {"pre_period_data": True}
+    assert parse_extraction({"pre_period_data": "no"}) == {"pre_period_data": False}
+    assert parse_extraction({"pre_period_data": "maybe"}) == {}
+    session = IntakeSession()
+    assert session.values()["pre_period_data"] is None
+    session.update({"fields": {"pre_period_data": True}})
+    assert session.values()["pre_period_data"] is True
+    prompt = " ".join(INTAKE_SYSTEM_PROMPT.split())
+    assert '"pre_period_data"' in prompt
+    assert "Never ask a separate question for this" in prompt
 
 
 def test_plan_designs_caps_switchback_groups():

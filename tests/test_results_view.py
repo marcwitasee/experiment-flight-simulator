@@ -26,6 +26,7 @@ from experiment_flight_sim.results_view import (
     redteam_n_written,
     redteam_table_html,
     redteam_timing_html,
+    review_note_html,
     risk_subtitle,
     step_bar_html,
 )
@@ -154,13 +155,20 @@ def test_crash_test_html_has_verdict_colours_fixes_and_legend():
     assert 'class="crash-cell amber"' in html
     assert "Breaks past 50%" in html
     assert "<b>Fix:</b> switch every 7 days and skip the first day of each turn" in html
+    # user_level never switches arms -> carryover doesn't apply (grey, neutral icon).
+    assert 'class="crash-cell grey"' in html
+    assert "➖ Doesn't apply" in html
+    assert (
+        "everyone stays in the same group for the whole test, so a lingering "
+        "effect cannot cross between groups" in html
+    )
     # works cell carries the power sentence.
     assert "Works" in html
     assert "catches a real effect of your size 95 times out of 100" in html
     # guardrail cards instead of columns.
     assert 'class="guardrail-card peeking"' in html
     assert 'class="guardrail-card srm"' in html
-    assert "Checking results early — affects every design the same way" in html
+    assert "Stopping early when it looks good — affects every design the same way" in html
     assert "Some people never get the change — affects every design the same way" in html
     assert "1 in 7" in html  # 1/0.145 rounded
     # legend
@@ -190,6 +198,20 @@ def test_crash_test_html_shows_risk_ratings_in_columns_and_cards():
     assert "old app versions · likely HIGH for you" in html
     # The facts subtitle is replaced by the rating when a rating exists.
     assert "people share couriers, inventory or capacity" not in html
+
+
+def test_crash_test_html_renders_the_srm_message_for_the_rating():
+    table = _summary()
+    _, sweeps = _frames()
+    ratings = {"srm": {"level": "low", "why": "the app is on one platform"}}
+    guards = guardrails(
+        dict(SIMULATION_DEFAULTS), sweeps, N_RUNS, risk_ratings=ratings
+    )
+    html = crash_test_html(table, guards, risk_ratings=ratings)
+    assert "Sample ratio mismatch is unlikely here" in html
+    assert "160%" not in html
+    # The rating subtitle line is still rendered under the card.
+    assert "the app is on one platform · likely LOW for you" in html
 
 
 def test_crash_test_html_escapes_text():
@@ -244,6 +266,49 @@ def test_recommendation_html_renders_the_structured_card():
     assert "<b>Check before trusting results:</b> the split of cities is close to 50/50." in html
 
 
+def test_review_note_html_variants_are_small_and_plain():
+    from experiment_flight_sim.recommend import ReviewResult
+
+    assert review_note_html(None) == ""
+
+    passed = review_note_html(ReviewResult("pass", [], None, "passed"))
+    assert "Second-opinion check: passed." in passed
+    assert 'class="review-note"' in passed
+
+    revised = review_note_html(
+        ReviewResult("revise", ["missing the key number"], None, "revised")
+    )
+    assert "Second-opinion check: revised" in revised
+    assert "missing the key number" in revised
+
+    revised_no_issue = review_note_html(ReviewResult("revise", [], None, "revised"))
+    assert "Second-opinion check: revised." in revised_no_issue
+
+    kept = review_note_html(
+        ReviewResult("revise", ["wrong design"], None, "kept", reason="ValueError: x")
+    )
+    assert "original card kept" in kept
+    assert "wrong design" in kept
+
+    unavailable = review_note_html(
+        ReviewResult("unavailable", [], None, "unavailable", reason="RuntimeError: x")
+    )
+    assert "Second-opinion check unavailable." in unavailable
+
+    # The reviewer proposed a different design: the visible disagreement note
+    # replaces the generic line (the original design stays on the card).
+    disagree = review_note_html(
+        ReviewResult(
+            "revise", ["a plain split would do"], None, "kept",
+            disagreement="Second opinion disagrees: a plain split would do",
+        )
+    )
+    assert "Second opinion disagrees: a plain split would do" in disagree
+    assert 'class="review-note"' in disagree
+    for html in (passed, revised, kept, unavailable, disagree):
+        assert "<script>" not in html
+
+
 # ------------------------------------------------------------------ step bar
 def test_step_bar_marks_done_and_todo_steps():
     html = step_bar_html([True, True, True, True, False], simulated_experiments=8000)
@@ -263,10 +328,10 @@ def test_question_summary_counts_followups():
 
 
 # ------------------------------------------------------------------ red team
-def _attack_row(design, bias_pct, fpr=0.05, cov=0.95):
+def _attack_row(design, bias_pct, fpr=0.05, cov=0.95, power=0.9):
     return {
         "design": design, "bias_pct": bias_pct,
-        "false_positive_rate": fpr, "ci_coverage": cov,
+        "false_positive_rate": fpr, "ci_coverage": cov, "power": power,
     }
 
 
@@ -310,7 +375,10 @@ def test_redteam_table_html_verdict_reason_and_rejected_row():
     assert "Driver backlog lasts longer than a turn" in html
     # switchback, -12% bias and 90% coverage: broke on bias and coverage.
     assert "Broke: underestimates the lift by about 12% (bias)" in html
-    assert "❌ no fix suggested yet" in html
+    # The alternative design (user_level) held against this attack, so the
+    # note suggests switching to it instead of a placeholder.
+    assert "❌ Use Split people — it held against this attack" in html
+    assert "no fix suggested yet" not in html
     # rejected row is greyed and carries a plain reason
     assert 'class="attack-rejected"' in html
     assert "“Regional outage”" in html
@@ -332,6 +400,126 @@ def test_redteam_table_marks_a_holding_attack():
     assert "Held up" in html  # switchback, -2% bias
     assert "✅ —" in html
     assert "0 broke the recommended design" in redteam_headline(report)
+
+
+def test_redteam_table_says_when_no_design_held():
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", -20.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    html = redteam_table_html(report)
+    assert (
+        "❌ No design both holds up and has enough power to detect your effect"
+        in html
+    )
+    assert "no fix suggested yet" not in html
+
+
+def test_redteam_table_skips_an_underpowered_fix():
+    # The alternative held against the attack but is too weak to detect the
+    # effect: the note must not suggest switching to it.
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 1.0, power=0.5),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    html = redteam_table_html(report)
+    assert (
+        "❌ No design both holds up and has enough power to detect your effect"
+        in html
+    )
+    assert "Use Split people" not in html
+
+
+def test_redteam_table_uses_group_label_in_the_fix():
+    report = _report()
+    report.designs = ["geo", "switchback"]
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("geo", 1.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    html = redteam_table_html(report, group_label="city")
+    assert "❌ Use Split whole cities — it held against this attack" in html
+
+
+def _crash_table(verdicts):
+    return pd.DataFrame([
+        {"design": design, "problem": "spillover", "verdict": verdict}
+        for design, verdict in verdicts.items()
+    ])
+
+
+def test_redteam_table_with_crash_table_prefers_a_healthy_survivor():
+    report = _report()
+    report.designs = ["user_level", "geo", "switchback"]
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 1.0),
+        _attack_row("geo", 1.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    crash = _crash_table({
+        "switchback": "works",
+        "user_level": "breaks_at_smallest",
+        "geo": "never_breaks",
+    })
+    html = redteam_table_html(report, crash_table=crash)
+    assert (
+        "❌ Use Split whole regions — it held against this attack and holds up "
+        "in the crash test" in html
+    )
+    assert "Use Split people" not in html
+
+
+def test_redteam_table_with_crash_table_caves_when_all_survivors_break_elsewhere():
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 1.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    crash = _crash_table({
+        "switchback": "works",
+        "user_level": "breaks_at_smallest",
+    })
+    html = redteam_table_html(report, crash_table=crash)
+    assert (
+        "❌ Use Split people — it held against this attack, but it breaks "
+        "elsewhere (see the crash test)" in html
+    )
+    assert "holds up in the crash test" not in html
+
+
+def test_redteam_table_without_crash_table_keeps_the_old_suggestion():
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 1.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    html = redteam_table_html(report)
+    assert "❌ Use Split people — it held against this attack" in html
+    assert "crash test" not in html
+
+
+def test_redteam_table_couldnt_score_keeps_its_note():
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 1.0),
+        {
+            "design": "switchback", "bias_pct": float("nan"),
+            "false_positive_rate": float("nan"), "ci_coverage": float("nan"),
+            "note": "MemoryError: unable to allocate array",
+        },
+    ]
+    html = redteam_table_html(report)
+    assert "⚠️ check the attack's code" in html
+    assert "Use Split people" not in html
 
 
 def test_redteam_timing_html_rows_and_total():
@@ -406,3 +594,6 @@ def test_preregistration_markdown_has_setup_design_and_checks():
     assert "Check before trusting results: the split of cities is close to 50/50" in text
     assert "Split people (standard A/B test)" in text
     assert "Take turns by city (switchback, turns of several days)" in text
+    # What is shared is plain words, not the raw intake code.
+    assert "What is shared: people share couriers, inventory or capacity" in text
+    assert "shared_supply" not in text

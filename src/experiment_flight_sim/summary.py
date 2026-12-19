@@ -43,6 +43,7 @@ ICONS: dict[str, str] = {
     "needs_turns": "⚠️",
     "breaks_at_smallest": "❌",
     "cant_run": "❌",
+    "not_applicable": "➖",
 }
 
 CANT_RUN_HEADLINE = "Can't run with your setup"
@@ -292,6 +293,21 @@ def _block_sweep_cell(
     )
 
 
+def _carryover_not_applicable_cell(design: str) -> dict[str, object]:
+    """Carryover for a design where every unit/cluster stays in one arm.
+
+    Only a switchback varies treatment over time, so a lingering effect cannot
+    cross between arms anywhere else (see ``failures/carryover.py``).
+    """
+    return _cell(
+        design, "carryover", "not_applicable", None,
+        "Doesn't apply",
+        "everyone stays in the same group for the whole test, so a lingering "
+        "effect cannot cross between groups",
+        "",
+    )
+
+
 def crash_test_summary(
     grid: pd.DataFrame,
     sweeps: pd.DataFrame,
@@ -334,6 +350,11 @@ def crash_test_summary(
         grid_row = none_rows.iloc[0].to_dict() if len(none_rows) else None
         rows.append(_none_cell(design, grid_row))
         for problem in ("spillover", "carryover"):
+            if problem == "carryover" and design != "switchback":
+                # Only a switchback varies treatment over time; other designs
+                # (user_level, geo, a future cuped) never switch arms.
+                rows.append(_carryover_not_applicable_cell(design))
+                continue
             if problem == "carryover" and design == "switchback" and block_sweep is not None:
                 rows.append(_block_sweep_cell(design, block_sweep, n_runs))
                 continue
@@ -370,11 +391,44 @@ def _peeking_fpr(sweeps: pd.DataFrame, looks: int, design: str) -> float | None:
     return float(rates.max()) if len(rates) else None
 
 
+def _srm_message(loss_pct: int, rating: Mapping[str, object] | None) -> str:
+    """SRM guardrail message following the intake's risk rating.
+
+    A missing rating (or medium/high) keeps the concrete 160% example; none/low
+    give a short calm note that still asks for the 50/50 split check.
+    """
+    level = str((rating or {}).get("level") or "").strip().lower()
+    why = str((rating or {}).get("why") or "").strip().rstrip(".")
+    if level == "none":
+        reason = f" — {why}" if why else ""
+        return (
+            f"Sample ratio mismatch isn't expected to be a problem here{reason}. "
+            "It is still worth checking that the split is close to 50/50 "
+            "(a chi-square test) before trusting results."
+        )
+    if level == "low":
+        reason = f": {why}" if why else ""
+        return (
+            f"Sample ratio mismatch is unlikely here{reason}. Still check that the "
+            "split is close to 50/50 (a chi-square test) before trusting results."
+        )
+    flagged = f" For your setup: {why}." if why else ""
+    return (
+        "Sample ratio mismatch isn't in the grid because it breaks every design "
+        f"the same way.{flagged} If even {loss_pct}% of your least-active treated "
+        "users silently drop out (for example, the new version crashes on old "
+        "phones), the treated group looks better than it is: the estimate is biased "
+        "upward by about 160% and every design here would call it a win. Check that "
+        "the split is close to 50/50 (a chi-square test) before trusting any result."
+    )
+
+
 def guardrails(
     spec: Mapping[str, object],
     sweeps: pd.DataFrame,
     n_runs: int,
     design: str | None = None,
+    risk_ratings: Mapping[str, Mapping[str, object]] | None = None,
 ) -> list[dict[str, object]]:
     """Plain-language guardrail notes: peeking and sample ratio mismatch.
 
@@ -382,7 +436,9 @@ def guardrails(
     crash-test cells: they break every design the same way, so the fix is about
     process, not design choice. ``design`` is the recommended design — the
     peeking message quotes that design's false-win rate at the user's check
-    frequency (user_level when not given).
+    frequency (user_level when not given). ``risk_ratings`` is the intake's
+    per-risk rating mapping (``{risk: {"level", "why"}}``); the SRM message
+    follows the ``srm`` rating, and None keeps the medium/high wording.
     """
     full_spec = {**SIMULATION_DEFAULTS, **(dict(spec) if spec else {})}
     looks = int(full_spec["peek_daily"])
@@ -392,37 +448,32 @@ def guardrails(
     if fpr is not None and fpr > 0 and np.isfinite(fpr):
         odds = round(1.0 / fpr)
         message = (
-            f"Looking at results {looks} times over {days} days raises the chance "
-            f"of a false win from 1 in 20 to about 1 in {odds}."
+            f"Checking results {looks} times over {days} days and stopping at the "
+            "first good-looking result raises the chance of a false win from "
+            f"1 in 20 to about 1 in {odds}."
         )
     else:
         message = (
-            f"Looking at results {looks} times over {days} days raises the chance "
-            "of a false win well above the intended 1 in 20."
+            f"Checking results {looks} times over {days} days and stopping at the "
+            "first good-looking result raises the chance of a false win well above "
+            "the intended 1 in 20."
         )
     peeking = {
         "problem": "peeking",
-        "title": "Checking results early",
+        "title": "Stopping early when it looks good",
         "message": message,
         "fixes": [
-            "pick the end date now and don't stop early",
+            "pick the end date now and don't stop at the first good-looking result",
             "if you want to stop early, use a sequential test, e.g. O'Brien-Fleming",
         ],
     }
 
     loss_pct = round(100 * float(full_spec["srm_loss"]))
+    ratings = risk_ratings or {}
     srm = {
         "problem": "srm",
         "title": "Some people never get the change",
-        "message": (
-            "Sample ratio mismatch isn't in the grid because it breaks every design "
-            f"the same way. If even {loss_pct}% of your least-active treated users "
-            "silently drop out (for example, the new version crashes on old phones), "
-            "the treated group looks better than it is: the estimate is biased "
-            "upward by about 160% and every design here would call it a win. Check "
-            "that the split is close to 50/50 (a chi-square test) before trusting "
-            "any result."
-        ),
+        "message": _srm_message(loss_pct, ratings.get("srm")),
         "fixes": [
             "check that the split is close to 50/50 (a chi-square test) "
             "before trusting results"
