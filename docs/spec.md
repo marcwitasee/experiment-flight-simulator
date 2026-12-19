@@ -48,6 +48,10 @@ a failure intensity.
    - `n_users`, `n_groups`, `group_label`, `group_size` — counts at those
      levels. `n_groups` and `group_label` are required only when interference
      is not `none` or the target is not `user`; `group_size` is optional.
+   - `pre_period_data` — optional factual flag, true only when the user says
+     they have data on the same users from before the test. CUPED is offered
+     only when it is true; intake never asks a separate question for it (the
+     confirm card lets the user set it).
 2. The model never recommends, ranks or promises a design. If the user asks
    what to do, it says the simulation will compare designs and moves on.
 3. Plain code validates and coerces every value, tracks missing and declined

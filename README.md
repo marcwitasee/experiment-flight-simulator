@@ -25,10 +25,11 @@ Given a plain-English experiment question, the app:
 1. **Intake** — a chat collects facts about the business and the test (change,
    metric, unit, baseline and period, smallest lift, duration, what users share
    that lets them affect each other, the finest level the change can be
-   assigned at, and the counts at those levels), keeps asking until the
-   required facts are filled or declined (then falls back to labelled
-   defaults), and confirms the setup before anything runs. It never asks the
-   user to choose a design and never recommends one.
+   assigned at, the counts at those levels, and whether they have past data on
+   the same users — needed to offer CUPED), keeps asking until the required
+   facts are filled or declined (then falls back to labelled defaults), and
+   confirms the setup before anything runs. It never asks the user to choose a
+   design and never recommends one.
 2. **Plan** — a model picks candidate designs and failure modes from the
    validated library, with a reason for each failure mode included or left out
    (it can include `srm` when some treated users cannot get the change). Plain
