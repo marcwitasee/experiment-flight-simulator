@@ -75,7 +75,10 @@ Designs:
   Only usable when the user has pre-period data on the SAME users
   (facts.pre_period_data is true) AND the change can be assigned per user
   (target_level == "user"). If the user never mentioned past data on the same
-  users, do not choose cuped. It does not fix interference.
+  users, do not choose cuped. It is a power booster only: it does not fix
+  interference, and it does not fix srm (sample ratio mismatch) — when some
+  treated users never get the change, cuped only hides part of the damage.
+  Never choose it for those reasons.
 
 Failure modes (the grid):
 - "none": no failure. ALWAYS include it as the reference column that bias is

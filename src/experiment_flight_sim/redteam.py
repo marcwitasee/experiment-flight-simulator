@@ -450,7 +450,11 @@ def suggest_fix_for_attack(
     Uses the same attack's rows on the other designs simulated. A design
     qualifies only when it passes the absolute pass limits on its own row
     under the attack (no baseline credit) and has power >=
-    ``MIN_POWER_FOR_FIX`` there:
+    ``MIN_POWER_FOR_FIX`` there. CUPED is never a fix candidate: it is a power
+    booster (variance reduction), not robustness, and when it appears to hold
+    under an attack that loses or corrupts treated units that is the same
+    artifact that makes it look like an SRM fix — the pre-period covariate
+    partly corrects for who dropped out (see ``recommend.cuped_power_eligible``).
 
     - the first qualifying design (in ``report.designs`` order) is suggested:
       "Use Split whole regions — it held against this attack";
@@ -482,6 +486,10 @@ def suggest_fix_for_attack(
         for design in rows_by_design
         if design not in candidates and design != recommended
     ]
+    # CUPED is never suggested as a fix: it reduces noise, it does not add
+    # robustness, and its apparent survival under a data-loss attack is the
+    # SRM-masking artifact (see the docstring).
+    candidates = [design for design in candidates if design != "cuped"]
     survivors: list[str] = []
     for design in candidates:
         alt_row = rows_by_design.get(design)

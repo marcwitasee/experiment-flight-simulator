@@ -14,6 +14,7 @@ from experiment_flight_sim.recommend import (
     ReviewResult,
     build_messages,
     build_review_messages,
+    cuped_power_eligible,
     fallback_recommendation,
     parse_recommendation,
     parse_review,
@@ -579,6 +580,162 @@ def test_recommend_prompt_has_rules_and_plain_language_style():
     assert "recommended_design" in prompt
     for key in ('"title"', '"why"', '"do"', '"check"'):
         assert key in prompt
+
+
+def test_recommend_prompt_forbids_choosing_a_design_on_the_srm_row():
+    prompt = " ".join(
+        build_messages(SPEC, ["user_level"], ["peeking"], _results())[0]["content"].split()
+    )
+    assert "The srm row never decides the design" in prompt
+    assert "CUPED is a power booster only" in prompt
+    assert "Never recommend CUPED because its srm row looks less bad" in prompt
+
+
+# ------------------------------------------------- CUPED is not an SRM fix (S11)
+def _s11_results() -> pd.DataFrame:
+    """The S11 grid from the 2026-12-18 run (200 runs, seed 42).
+
+    Under srm (20% of treated users on old app versions never get the change)
+    user_level shows 163% bias and cuped 85% — the pre-period covariate partly
+    corrects for who dropped out, without fixing anything. cuped's no-failure
+    power is 98% vs 89% for a plain split.
+    """
+    cells = {
+        "user_level": {
+            "none": (2.59, 0.03, 0.89, 0.95),
+            "srm": (163.04, 1.0, 1.0, 0.0),
+            "peeking": (1.9, 0.145, 0.94, 0.985),
+            "carryover": (-3.59, 0.035, 0.87, 0.96),
+        },
+        "cuped": {
+            "none": (-2.12, 0.045, 0.98, 0.965),
+            "srm": (84.91, 0.82, 1.0, 0.145),
+            "peeking": (-2.08, 0.16, 0.965, 0.945),
+            "carryover": (1.21, 0.055, 0.96, 0.92),
+        },
+    }
+    rows = []
+    for design, by_failure in cells.items():
+        for failure, (bias, fpr, power, coverage) in by_failure.items():
+            rows.append(
+                {
+                    "design": design,
+                    "failure": failure,
+                    "bias_pct": bias,
+                    "false_positive_rate": fpr,
+                    "power": power,
+                    "ci_coverage": coverage,
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+S11_DESIGNS = ["user_level", "cuped"]
+S11_FAILURES = ["none", "srm", "peeking", "carryover"]
+
+CUPED_CARD = {
+    "recommended_design": "cuped",
+    "title": "Split customers 50/50, adjust with past order history",
+    "why": "Adjusting for each customer's past orders spots the 3% lift "
+    "**98 times out of 100** versus 89 for a plain split.",
+    "do": [
+        "randomize only customers on the latest app version",
+        "check the customer split is near 50/50",
+    ],
+    "check": "old app versions cannot load the new checkout",
+    "remaining_risks": ["srm"],
+}
+
+
+def test_cuped_power_eligible_needs_pre_period_data_and_a_power_win():
+    results = _s11_results()
+    # S11's cuped does catch the effect more often (0.98 vs 0.89), but the
+    # user never said they have pre-period data on the same users.
+    assert cuped_power_eligible(results, pre_period_data=True) is True
+    assert cuped_power_eligible(results, pre_period_data=False) is False
+    assert cuped_power_eligible(results, pre_period_data=None) is False
+    # Equal power is not a power ground.
+    tied = results.copy()
+    tied.loc[
+        (tied["design"] == "cuped") & (tied["failure"] == "none"), "power"
+    ] = 0.89
+    assert cuped_power_eligible(tied, pre_period_data=True) is False
+
+
+def test_s11_model_cuped_choice_is_rejected_without_pre_period_data():
+    """S11: the model picked cuped off the back of its smaller srm damage."""
+    rec = recommend(
+        SPEC,
+        S11_DESIGNS,
+        S11_FAILURES,
+        _s11_results(),
+        nexus=_fake_nexus(json.dumps(CUPED_CARD)),
+        preferred_design="user_level",
+        context={"pre_period_data": None},
+    )
+    assert rec.source == "fallback"
+    assert rec.design == "user_level"
+    assert "cuped" in (rec.fallback_reason or "")
+    assert "power grounds" in (rec.fallback_reason or "")
+
+
+def test_s11_cuped_is_allowed_on_power_grounds_with_pre_period_data():
+    rec = recommend(
+        SPEC,
+        S11_DESIGNS,
+        S11_FAILURES,
+        _s11_results(),
+        nexus=_fake_nexus(json.dumps(CUPED_CARD)),
+        preferred_design="user_level",
+        context={"pre_period_data": True},
+    )
+    assert rec.source == "model"
+    assert rec.design == "cuped"
+
+
+def test_s11_fallback_never_picks_cuped_because_of_the_srm_row():
+    # Without pre-period data cuped is excluded outright: user_level wins.
+    rec = fallback_recommendation(SPEC, _s11_results())
+    assert rec.design == "user_level"
+    # With pre-period data cuped is eligible on power grounds (98% vs 89%),
+    # and the srm row is not part of the ranking.
+    rec = fallback_recommendation(
+        SPEC, _s11_results(), context={"pre_period_data": True}
+    )
+    assert rec.design == "cuped"
+
+
+def test_cuped_is_not_chosen_when_only_the_srm_row_favours_it():
+    # cuped is slightly weaker on the no-failure row (0.88 vs 0.90) but its
+    # srm row is half as bad (80 vs 160). Even with pre-period data, that is
+    # not a power ground: neither the model's choice nor the fallback may
+    # pick cuped here.
+    results = _s11_results()
+    results.loc[
+        (results["design"] == "cuped") & (results["failure"] == "none"), "power"
+    ] = 0.88
+    results.loc[
+        (results["design"] == "user_level") & (results["failure"] == "none"), "power"
+    ] = 0.90
+    results.loc[
+        (results["design"] == "cuped") & (results["failure"] == "srm"), "bias_pct"
+    ] = 80.0
+    results.loc[
+        (results["design"] == "user_level") & (results["failure"] == "srm"), "bias_pct"
+    ] = 160.0
+    context = {"pre_period_data": True}
+
+    rec = recommend(
+        SPEC,
+        S11_DESIGNS,
+        S11_FAILURES,
+        results,
+        nexus=_fake_nexus(json.dumps(CUPED_CARD)),
+        context=context,
+    )
+    assert rec.source == "fallback"
+    assert rec.design == "user_level"
+    assert fallback_recommendation(SPEC, results, context=context).design == "user_level"
 
 
 def _cutoff_then_valid_nexus(content: str) -> tuple[NexusClient, list[int]]:
