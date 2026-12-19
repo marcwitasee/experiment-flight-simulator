@@ -475,8 +475,9 @@ def test_to_simulation_spec_maps_groups_to_regions():
 
 
 # Spec keys required by docs/interface-contract.md (block_days and metric_type
-# are optional). The build plan's Agent-layer rule is "Spec JSON has every
-# required field".
+# are optional; pre_days is optional but has a default in SIMULATION_DEFAULTS,
+# so to_simulation_spec always emits it). The build plan's Agent-layer rule is
+# "Spec JSON has every required field".
 CONTRACT_SPEC_KEYS = (
     "n_users",
     "n_regions",
@@ -490,6 +491,7 @@ CONTRACT_SPEC_KEYS = (
     "novelty_mult",
     "novelty_half_life",
     "carryover",
+    "pre_days",
 )
 
 

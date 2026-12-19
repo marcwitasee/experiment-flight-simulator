@@ -1905,6 +1905,7 @@ def run_ours_arm(
             "source": review_result.source,
             "issues": list(review_result.issues),
             "reason": review_result.reason,
+            "disagreement": review_result.disagreement,
             "design_before": recommendation.design,
             "design_after": adopted.design,
             "title_before": recommendation.title,
@@ -2916,7 +2917,7 @@ def build_report(
 def load_results(path: Path) -> dict[str, Any]:
     if path.is_file():
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("scenarios"), dict):
                 return data
         except json.JSONDecodeError:
@@ -2927,7 +2928,7 @@ def load_results(path: Path) -> dict[str, Any]:
 def save_results(path: Path, results: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(results, indent=2, ensure_ascii=False))
+    tmp.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)
 
 
@@ -2998,7 +2999,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    scenarios = parse_scenarios(args.scenarios.read_text())
+    scenarios = parse_scenarios(args.scenarios.read_text(encoding="utf-8"))
     if not scenarios:
         print(f"no scenarios parsed from {args.scenarios}", file=sys.stderr)
         return 2
@@ -3073,13 +3074,15 @@ def main(argv: list[str] | None = None) -> int:
             compare_to = None
     report = build_report(
         results,
-        parse_scenarios(args.scenarios.read_text()),
+        parse_scenarios(args.scenarios.read_text(encoding="utf-8")),
         args.results,
         compare_to=compare_to,
         compare_to_path=compare_to_path,
     )
     args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(report)
+    # encoding="utf-8": the report contains arrows and em dashes, and the
+    # Windows default (cp1252) raises UnicodeEncodeError on them.
+    args.report.write_text(report, encoding="utf-8")
     save_results(args.results, results)
     print(f"Wrote {args.results}")
     print(f"Wrote {args.report}")
