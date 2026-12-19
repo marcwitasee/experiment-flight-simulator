@@ -166,6 +166,46 @@ def _noise_rule_layer(
     return alt.Chart(data).mark_rule(**mark_kwargs).encode(**encoding)
 
 
+def _value_domain(values: pd.Series) -> list[float] | None:
+    """Y-axis domain from the plotted values (and 0), not the noise bars.
+
+    A very noisy design (geo with ~20 groups) has ±150-point noise bars; letting
+    them set the axis squashes every real line flat. The axis follows the
+    estimates instead and long noise bars are clipped at the plot edge, which
+    still reads as "very noisy".
+    """
+    finite = pd.to_numeric(values, errors="coerce").dropna()
+    finite = finite[finite.abs() < float("inf")]
+    if finite.empty:
+        return None
+    lo = min(float(finite.min()), 0.0)
+    hi = max(float(finite.max()), 0.0)
+    span = max(hi - lo, 10.0)
+    pad = 0.25 * span
+    return [lo - pad, hi + pad]
+
+
+def _clamp_y(chart: alt.LayerChart, domain: list[float] | None) -> alt.LayerChart:
+    """Pin every layer's y scale to ``domain`` and clip marks to the plot."""
+    if domain is None:
+        return chart
+    for layer in chart.layer:
+        encoding = getattr(layer, "encoding", None)
+        y = getattr(encoding, "y", alt.Undefined) if encoding is not None else alt.Undefined
+        if y is not alt.Undefined and hasattr(y, "scale"):
+            # The domain always includes 0, so bars keep their zero baseline.
+            y.scale = alt.Scale(domain=domain, nice=False)
+        mark = layer.mark
+        mark_type = mark if isinstance(mark, str) else getattr(mark, "type", None)
+        if mark_type in ("rule", "line", "point"):
+            # Clip only the thin marks (long noise bars run to the plot edge).
+            if isinstance(mark, str):
+                layer.mark = alt.MarkDef(type=mark, clip=True)
+            else:
+                mark.clip = True
+    return chart
+
+
 def _label(mapping: Mapping[str, str] | None, key: Any) -> str:
     """Return the display label for ``key``, falling back to the key itself."""
     key_str = str(key)
@@ -310,7 +350,7 @@ def raw_results_chart(
         opacity=_BAR_NOISE_RULE_OPACITY,
         mark_color=_BAR_NOISE_RULE_COLOR,
     )
-    return alt.layer(bars, _zero_rule(title), noise)
+    return _clamp_y(alt.layer(bars, _zero_rule(title), noise), _value_domain(data["value"]))
 
 
 def _sweep_x(failure: str) -> tuple[str, float]:
@@ -412,7 +452,9 @@ def sweep_chart(
         color=alt.Color("design:N", scale=color_scale, legend=design_legend),
         extra_encoding={"detail": alt.Detail("measure:N")},
     )
-    return alt.layer(_zero_rule(y_title), noise, lines, points)
+    return _clamp_y(
+        alt.layer(_zero_rule(y_title), noise, lines, points), _value_domain(data["value"])
+    )
 
 
 def block_length_chart(
@@ -513,4 +555,4 @@ def block_length_chart(
             .encode(x="block_days:Q", y=alt.value(0), text="label:N")
         )
         layers += [rule, text]
-    return alt.layer(*layers)
+    return _clamp_y(alt.layer(*layers), _value_domain(data["value"]))

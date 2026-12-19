@@ -556,3 +556,24 @@ def test_no_layer_suppresses_the_shared_legend(builder, noise_frames):
     colors = [enc["color"] for enc in encodings if "color" in enc]
     assert colors
     assert all(c.get("legend", {}) is not None for c in colors)
+
+
+def test_y_axis_follows_the_estimates_not_the_noise_bars():
+    frame = pd.DataFrame(
+        {
+            "design": ["geo", "user_level"],
+            "failure": ["none", "none"],
+            "bias_pct": [-20.0, 1.0],
+            "sd_estimate": [0.30, 0.01],
+            "true_effect": [0.03, 0.03],
+        }
+    )
+    spec = _spec(raw_results_chart(frame))
+    bars = _main_layer(spec, "bar")
+    lo, hi = bars["encoding"]["y"]["scale"]["domain"]
+    # Estimates span -20..0 (0 always included); padded, but nowhere near the
+    # geo noise bar (about ±420 points at 200 runs).
+    assert -40 < lo < -20 and 0 < hi < 15
+    rules = [layer for layer in spec["layer"] if layer["mark"]["type"] == "rule"]
+    assert all(layer["mark"].get("clip") for layer in rules)
+    assert not bars["mark"].get("clip")
