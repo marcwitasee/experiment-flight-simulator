@@ -16,6 +16,7 @@ from experiment_flight_sim.redteam_score import (
     COULDN_T_SCORE,
     HELD,
     MAX_PLAUSIBLE_BIAS_PCT,
+    TOO_NOISY,
     damage_score,
     passes,
     score_row,
@@ -26,7 +27,9 @@ BASE = {
     "design": "switchback",
     "n_runs": 200,
     "true_effect": 0.03,
-    "sd_estimate": 0.0,
+    # No spread given: the pass limits stay at the plain 5% bias band (a
+    # spread of 0 is "degenerate" under #9, so it is not a neutral placeholder).
+    "sd_estimate": None,
     "bias_pct": 0.0,
     "false_positive_rate": 0.05,
     "power": 0.9,
@@ -98,7 +101,7 @@ def test_multiple_reasons_are_joined_in_order():
 def test_limits_follow_pass_limits_not_fixed_bands():
     # 12% bias is a break at 500 runs with no noise, but inside the widened
     # limit at 200 runs when the design's own sd is large.
-    quiet = row(bias_pct=12.0, n_runs=500, sd_estimate=0.0)
+    quiet = row(bias_pct=12.0, n_runs=500, sd_estimate=None)
     noisy = row(bias_pct=12.0, n_runs=200, sd_estimate=0.02)
     assert pass_limits(200, 0.02, 0.03)["bias_max_pct"] > 12.0
     assert score_row(quiet, row(n_runs=500))["verdict"] == BROKE
@@ -613,3 +616,41 @@ def test_fix_without_crash_table_keeps_the_old_behavior():
     assert suggest_fix_for_attack(report, attack, crash_table=None) == (
         "Use Split people — it held against this attack"
     )
+
+
+# ---------------------------------------------- degenerate and too noisy (#9, #26)
+def test_degenerate_attack_with_zero_spread_is_couldnt_score():
+    """#9: an attack that leaves the same estimate in every run (floating
+    point zero spread, e.g. 1e-17) wiped out the signal — not a break."""
+    for sd in (0.0, 1e-17):
+        verdict = score_row(row(bias_pct=-100.0, sd_estimate=sd), row())
+        assert verdict["verdict"] == COULDN_T_SCORE
+        assert verdict["reason"] == "the attack wiped out the signal, check the attack"
+        assert verdict["passes"] is False
+    assert math.isnan(damage_score(row(bias_pct=-100.0, sd_estimate=1e-17), row()))
+
+
+def test_large_but_valid_attack_still_broke():
+    """#9: a huge attack with a normal spread is still a break, not degenerate."""
+    verdict = score_row(row(bias_pct=-60.0, sd_estimate=0.03), row())
+    assert verdict["verdict"] == BROKE
+    assert verdict["damage"] > 0
+
+
+def test_held_becomes_too_noisy_when_the_design_cannot_detect_the_effect():
+    """#26: under summary.POWER_FLOOR a held verdict means little; broke stays
+    broke, and the floor is the crash test's own (0.5)."""
+    weak = row(power=0.3)
+    verdict = score_row(row(bias_pct=1.0), weak)
+    assert verdict["verdict"] == TOO_NOISY
+    assert verdict["reason"] == (
+        "this design can't detect your effect, so passing means little"
+    )
+    assert verdict["passes"] is False
+    # Broke stays broke even when the baseline is underpowered.
+    assert score_row(row(bias_pct=-38.0), weak)["verdict"] == BROKE
+    # A powered baseline keeps the plain held verdict.
+    assert score_row(row(bias_pct=1.0), row(power=0.9))["verdict"] == HELD
+    # The threshold is POWER_FLOOR (0.5), not a new number.
+    assert score_row(row(bias_pct=1.0), row(power=0.49))["verdict"] == TOO_NOISY
+    assert score_row(row(bias_pct=1.0), row(power=0.5))["verdict"] == HELD

@@ -10,8 +10,10 @@ design's no-failure baseline (the grid's ``none`` row):
   any excess over it breaks the design; where the baseline is already over a
   limit, the attack breaks it only by adding at least one more full limit of
   excess (relative excess >= 1). Otherwise the design *held*. A row that
-  cannot be scored (error note, missing/NaN metric, or an implausible
-  |bias| > 300%) is *couldn't score*.
+  cannot be scored (error note, missing/NaN metric, an implausible
+  |bias| > 300%, or a spread at floating-point zero — the attack wiped out
+  the signal) is *couldn't score*. A *held* verdict becomes *too noisy to
+  tell* when the design's no-failure power is below summary.POWER_FLOOR.
 - ``damage`` is the largest excess over the limits as a multiple of the limit
   (e.g. 30% bias with a 5% limit -> (30 - 5) / 5 = 5.0), relative to the
   baseline. It is used only for ranking: broke first (highest damage first),
@@ -29,6 +31,7 @@ import math
 import re
 from collections.abc import Mapping
 
+from experiment_flight_sim.summary import POWER_FLOOR
 from experiment_flight_sim.validation import pass_limits
 
 # A |bias| above this is not a believable measurement of the design; the
@@ -36,13 +39,20 @@ from experiment_flight_sim.validation import pass_limits
 MAX_PLAUSIBLE_BIAS_PCT = 300.0
 # Validation band when a row does not carry its own run count.
 DEFAULT_N_RUNS = 500
+# A spread at or below this fraction of the effect scale is floating-point
+# zero: every run produced the same estimate, so the attack wiped out the
+# signal (issue #9). This is a numerical tolerance, not a tuned threshold.
+DEGENERATE_SD_TOL = 1e-9
 
 BROKE = "broke"
 HELD = "held"
 COULDN_T_SCORE = "couldn't score"
+TOO_NOISY = "too noisy to tell"
 
 _REASON_MISSING = "couldn't measure the result"
 _REASON_IMPLAUSIBLE = "result not believable (bias over 300%), check the attack's code"
+_REASON_DEGENERATE = "the attack wiped out the signal, check the attack"
+_REASON_TOO_NOISY = "this design can't detect your effect, so passing means little"
 
 _ERROR_NOTE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)$", re.DOTALL)
 _ERROR_HINTS = {
@@ -118,8 +128,37 @@ def break_reasons(metrics: Mapping[str, object]) -> list[str]:
 
 
 def passes(metrics: Mapping[str, object]) -> bool:
-    """True only when the verdict is ``held`` (not broke, not couldn't score)."""
+    """True only when the verdict is ``held`` (not broke, couldn't score, or
+    too noisy to tell)."""
     return score_row(metrics)["verdict"] == HELD
+
+
+def _degenerate_spread(metrics: Mapping[str, object]) -> bool:
+    """True when the runs produced no real variation in the estimate (#9).
+
+    Defined by the spread (``sd_estimate``), never by a bias value: a spread
+    at or below ``DEGENERATE_SD_TOL`` times the effect scale is floating-point
+    zero (e.g. an attack that erases the treatment in both arms leaves the
+    same ~0 estimate in every run). A missing/NaN spread is not judged here.
+    """
+    sd = _finite(metrics.get("sd_estimate"))
+    if sd is None:
+        return False
+    effect = _finite(metrics.get("true_effect"))
+    scale = max(1.0, abs(effect)) if effect is not None else 1.0
+    return sd <= DEGENERATE_SD_TOL * scale
+
+
+def _below_power_floor(baseline: Mapping[str, object] | None) -> bool:
+    """True when the design's no-failure power is under summary.POWER_FLOOR.
+
+    Reuses the crash test's own "too small to detect" floor (#26) instead of
+    a new threshold; a missing power or baseline is not judged here.
+    """
+    if baseline is None:
+        return False
+    power = _finite(baseline.get("power"))
+    return power is not None and power < POWER_FLOOR
 
 
 def _unscorable_reason(
@@ -148,6 +187,8 @@ def _unscorable_reason(
     bias = _finite(metrics.get("bias_pct"))
     if bias is not None and abs(bias) > MAX_PLAUSIBLE_BIAS_PCT:
         return _REASON_IMPLAUSIBLE
+    if _degenerate_spread(metrics):
+        return _REASON_DEGENERATE
     return None
 
 
@@ -257,6 +298,16 @@ def score_row(
             "damage": round(max(counted.values()), 4),
             "passes": False,
             "reasons": reasons,
+        }
+    if _below_power_floor(baseline):
+        # #26: passing means little when the design could not detect the
+        # user's effect even with no attack. "Broke" stays broke above.
+        return {
+            "verdict": TOO_NOISY,
+            "reason": _REASON_TOO_NOISY,
+            "damage": 0.0,
+            "passes": False,
+            "reasons": [],
         }
     return {
         "verdict": HELD,
