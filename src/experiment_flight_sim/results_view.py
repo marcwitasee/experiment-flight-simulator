@@ -28,9 +28,23 @@ from experiment_flight_sim.recommend import ReviewResult
 from experiment_flight_sim.redteam import (
     NO_FIX_MESSAGE,
     RedTeamReport,
+    no_fix_note,
     suggest_fix_for_attack,
 )
-from experiment_flight_sim.redteam_score import BROKE, COULDN_T_SCORE, HELD, score_row
+from experiment_flight_sim.redteam_score import (
+    BROKE,
+    COULDN_T_SCORE,
+    HELD,
+    TOO_NOISY,
+    score_row,
+)
+
+# Shown directly under the red team table (#20): attacks pick their own
+# strength, so the table is about the kind of failure, never its odds.
+RED_TEAM_CAVEAT = (
+    "Attacks choose their own strength, so they show what kind of thing can "
+    "go wrong, not how likely it is."
+)
 
 # verdict -> colour key (same pastel family as the old matrix)
 _VERDICT_COLOR: dict[str, str] = {
@@ -286,6 +300,16 @@ def crash_test_html(
     )
 
 
+# SRM guardrail card style by the intake's risk rating (#4): the message text
+# is the same, only the colour and icon soften with the rating.
+_SRM_RATING_STYLE: dict[str, tuple[str, str]] = {
+    "high": ("red", "❌"),
+    "medium": ("amber", "⚠️"),
+    "low": ("grey", "ℹ️"),
+    "none": ("grey", "ℹ️"),
+}
+
+
 def guardrail_cards_html(
     guardrails: Sequence[Mapping[str, Any]],
     risk_ratings: Mapping[str, Mapping[str, Any]] | None = None,
@@ -295,8 +319,12 @@ def guardrail_cards_html(
     cards: list[str] = []
     for item in guardrails:
         problem = str(item.get("problem", ""))
-        color = _COLORS["red" if problem == "srm" else "amber"]
-        icon = "❌" if problem == "srm" else "⚠️"
+        if problem == "srm":
+            level = str((ratings.get("srm") or {}).get("level") or "medium").strip().lower()
+            color_key, icon = _SRM_RATING_STYLE.get(level, ("amber", "⚠️"))
+        else:
+            color_key, icon = "amber", "⚠️"
+        color = _COLORS[color_key]
         rating_line = risk_subtitle(ratings.get(problem))
         rating_html = (
             f'<div style="font-size:0.85rem;margin-top:2px;">{_esc(rating_line)}</div>'
@@ -442,29 +470,55 @@ def _report_baseline(report: RedTeamReport) -> Mapping[str, Any] | None:
     return baseline_for(report.recommended_design) if callable(baseline_for) else None
 
 
-def redteam_headline(report: RedTeamReport) -> str:
-    """'N attacks invented · M passed our validity check · K broke the recommended design'."""
+def redteam_headline(
+    report: RedTeamReport,
+    group_label: str = "",
+    crash_table: Any = None,
+    risk_ratings: Mapping[str, Mapping[str, object]] | None = None,
+) -> str:
+    """Counts plus the blind-spots sentence (#16/#21).
+
+    "N attacks invented · M passed our validity check · K blind spots found:
+    things to monitor during your test", plus "(J of them have a better
+    design)" when at least one blind spot has a valid replacement design.
+    """
     invented = len(report.attacks)
     passed = len(report.valid_attacks())
     baseline = _report_baseline(report)
     broke = 0
+    fixed = 0
     for attack in report.valid_attacks():
         row = next(
             (r for r in attack.rows if r.get("design") == report.recommended_design),
             None,
         )
-        if row is not None and score_row(row, baseline)["verdict"] == BROKE:
-            broke += 1
-    return (
+        if row is None or score_row(row, baseline)["verdict"] != BROKE:
+            continue
+        broke += 1
+        fix = suggest_fix_for_attack(
+            report,
+            attack,
+            group_label,
+            crash_table=crash_table,
+            risk_ratings=risk_ratings,
+        )
+        if fix is not None and fix != NO_FIX_MESSAGE:
+            fixed += 1
+    spots = "blind spot" if broke == 1 else "blind spots"
+    headline = (
         f"{invented} attacks invented · {passed} passed our validity check · "
-        f"{broke} broke the recommended design"
+        f"{broke} {spots} found: things to monitor during your test"
     )
+    if fixed:
+        have = "has" if fixed == 1 else "have"
+        headline += f" ({fixed} of them {have} a better design)"
+    return headline
 
 
 def _verdict_icon(verdict: str) -> str:
     if verdict == HELD:
         return "✅"
-    if verdict == COULDN_T_SCORE:
+    if verdict in (COULDN_T_SCORE, TOO_NOISY):
         return "⚠️"
     return "❌"
 
@@ -475,6 +529,8 @@ def _verdict_phrase(verdict: Mapping[str, Any]) -> str:
         return "Held up"
     if verdict["verdict"] == BROKE:
         return f"Broke: {verdict['reason']}"
+    if verdict["verdict"] == TOO_NOISY:
+        return f"Too noisy to tell: {verdict['reason']}"
     return f"Couldn't score: {verdict['reason']}"
 
 
@@ -482,11 +538,15 @@ def redteam_table_html(
     report: RedTeamReport,
     group_label: str = "",
     crash_table: Any = None,
+    risk_ratings: Mapping[str, Mapping[str, object]] | None = None,
 ) -> str:
     """Attack table: plain story, verdict + reason for the recommended design, fix or note.
 
-    ``crash_table`` (the crash-test summary DataFrame) lets a fix suggestion
-    avoid recommending a design the crash test already flags as breaking.
+    ``crash_table`` and ``risk_ratings`` let a fix suggestion avoid a design
+    the crash test already flags as breaking at the smallest amount of a
+    HIGH-rated risk (#30). A break with a valid replacement shows ❌ and the
+    design fix; a break with no valid replacement shows ⚠️ with the watch-for
+    note (#16/#21); ❌ appears only when a design fix exists.
     """
     head = (
         '<tr><th style="text-align:left;padding:6px 8px;">What could go wrong</th>'
@@ -517,15 +577,24 @@ def redteam_table_html(
             )
             continue
         verdict = score_row(row, baseline)
-        icon = _verdict_icon(str(verdict["verdict"]))
-        if verdict["verdict"] == BROKE:
-            note = suggest_fix_for_attack(
-                report, attack, group_label, crash_table=crash_table
-            ) or NO_FIX_MESSAGE
-        elif verdict["verdict"] == COULDN_T_SCORE:
-            note = "check the attack's code"
+        status = str(verdict["verdict"])
+        if status == BROKE:
+            fix = suggest_fix_for_attack(
+                report,
+                attack,
+                group_label,
+                crash_table=crash_table,
+                risk_ratings=risk_ratings,
+            )
+            if fix is not None and fix != NO_FIX_MESSAGE:
+                icon, note = "❌", fix
+            else:
+                # No design avoids this: amber watch-for note, not a red X.
+                icon, note = "⚠️", no_fix_note(attack)
+        elif status == COULDN_T_SCORE:
+            icon, note = _verdict_icon(status), "check the attack's code"
         else:
-            note = "—"
+            icon, note = _verdict_icon(status), "—"
         rows.append(
             f'<tr><td style="padding:6px 8px;"><b>{_esc(attack.idea.title)}</b></td>'
             f'<td style="padding:6px 8px;">{_esc(_verdict_phrase(verdict))}</td>'
@@ -536,6 +605,8 @@ def redteam_table_html(
         'color:inherit;font-size:0.9rem;">'
         '<thead style="border-bottom:1px solid rgba(128,128,128,0.4);">'
         f"{head}</thead><tbody>{''.join(rows)}</tbody></table>"
+        '<div class="redteam-caveat" style="font-size:0.82rem;opacity:0.75;'
+        f'margin:6px 0 0 2px;">{_esc(RED_TEAM_CAVEAT)}</div>'
     )
 
 
@@ -559,13 +630,29 @@ def _rejected_reason(error: str | None) -> str:
     return "failed the automatic checks"
 
 
-def redteam_timing_html(timings: Mapping[str, float], n_written: int) -> str:
-    """'How the AI did this (Fireworks Nexus routing)' side box, as HTML."""
+def redteam_timing_html(
+    timings: Mapping[str, float],
+    n_written: int,
+    proposal_model: str | None = None,
+) -> str:
+    """'How the AI did this (Fireworks Nexus routing)' side box, as HTML.
+
+    Per-step times and the plain total only — no "vs one model, one at a time"
+    comparison (#8). The first row names the model Nexus actually served for
+    the proposal call when the routing log recorded it (#14), else the neutral
+    "proposal model".
+    """
     def seconds(key: str) -> str:
         return f"{float(timings.get(key, 0.0)):.1f} s"
 
+    served = str(proposal_model or "").strip()
+    invent_label = (
+        f"Invent attacks · {served}"
+        if served and served.lower() != "auto"
+        else "Invent attacks · proposal model"
+    )
     rows = [
-        ("Invent attacks · strong model", seconds("invent")),
+        (invent_label, seconds("invent")),
         (
             f"Write {n_written} simulations · fast models, in parallel",
             seconds("write"),
@@ -581,7 +668,6 @@ def redteam_timing_html(timings: Mapping[str, float], n_written: int) -> str:
         for label, value in rows
     )
     total = seconds("total")
-    sequential = float(timings.get("sequential", timings.get("total", 0.0)))
     return (
         '<div class="redteam-timing" style="border:1px solid #c9b8ee;background:#f5f0ff;'
         'color:#3b1d6e;border-radius:8px;padding:10px 12px;font-size:0.85rem;">'
@@ -590,9 +676,8 @@ def redteam_timing_html(timings: Mapping[str, float], n_written: int) -> str:
         '<table style="width:100%;border-collapse:collapse;">'
         f"{body}"
         '<tr><td style="padding:5px 0;font-weight:700;">Total</td>'
-        f'<td style="padding:5px 0;text-align:right;font-weight:700;">{total}'
-        f'<span style="font-weight:400;"> (vs ~{sequential:.0f} s one model, one at a time)</span>'
-        "</td></tr></table></div>"
+        f'<td style="padding:5px 0;text-align:right;font-weight:700;">{total}</td></tr>'
+        "</table></div>"
     )
 
 

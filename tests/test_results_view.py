@@ -15,6 +15,7 @@ from experiment_flight_sim.redteam import (
     redteam_timings,
 )
 from experiment_flight_sim.results_view import (
+    _COLORS,
     catch_rate_sentence,
     column_headers,
     crash_test_caption,
@@ -149,7 +150,9 @@ def test_crash_test_html_has_verdict_colours_fixes_and_legend():
     assert 'class="crash-cell red"' in html
     assert "Breaks at the smallest amount" in html
     assert "even 5% leaking makes it misleading" in html
-    assert "<b>Fix:</b> take turns by region (switchback) or split whole regions (geo)" in html
+    # Only switchback was simulated here (no geo), so the fix names only it.
+    assert "<b>Fix:</b> take turns by region (switchback)" in html
+    assert "split whole regions" not in html
     # switchback spillover never breaks -> green.
     assert 'class="crash-cell green"' in html
     assert "Never breaks" in html
@@ -214,6 +217,43 @@ def test_crash_test_html_renders_the_srm_message_for_the_rating():
     assert "160%" not in html
     # The rating subtitle line is still rendered under the card.
     assert "the app is on one platform · likely LOW for you" in html
+
+
+def test_srm_guardrail_card_colour_follows_the_risk_rating():
+    """#4: high -> red ❌, medium -> amber ⚠️, low/none -> grey ℹ️, same text."""
+    table = _summary()
+    _, sweeps = _frames()
+    text_by_level = {}
+    for level, colour, icon in (
+        ("high", "red", "❌"),
+        ("medium", "amber", "⚠️"),
+        ("low", "grey", "ℹ️"),
+        ("none", "grey", "ℹ️"),
+    ):
+        ratings = {"srm": {"level": level, "why": "old app versions"}}
+        guards = guardrails(
+            dict(SIMULATION_DEFAULTS), sweeps, N_RUNS, risk_ratings=ratings
+        )
+        html = crash_test_html(table, guards, risk_ratings=ratings)
+        srm_card = html[html.index('class="guardrail-card srm"') :]
+        srm_card = srm_card[: srm_card.index("</div></div>") + 12]
+        assert f"background:{_COLORS[colour][0]}" in srm_card, level
+        assert f"{icon} Some people never get the change" in srm_card, level
+        text_by_level[level] = srm_card[srm_card.index("Sample ratio") :]
+    # The rating changes the look, never the message for the same wording.
+    high_msg = next(
+        g["message"]
+        for g in guardrails(
+            dict(SIMULATION_DEFAULTS), sweeps, N_RUNS,
+            risk_ratings={"srm": {"level": "high", "why": "old app versions"}},
+        )
+        if g["problem"] == "srm"
+    )
+    assert high_msg in text_by_level["high"]
+    # Peeking stays amber ⚠️ whatever the SRM rating is.
+    peeking_card = html[html.index('class="guardrail-card peeking"') :]
+    assert "background:#fff0d1" in peeking_card[:200]
+    assert "⚠️ Stopping early when it looks good" in peeking_card
 
 
 def test_crash_test_html_escapes_text():
@@ -375,7 +415,13 @@ def _attack_row(design, bias_pct, fpr=0.05, cov=0.95, power=0.9):
 
 def _report():
     good = AttackIdea(
-        "backlog", "Driver backlog lasts longer than a turn", "m", "backlog_days", 0.3, "b"
+        "backlog",
+        "Driver backlog lasts longer than a turn",
+        "Couriers get slower as the backlog grows.",
+        "backlog_days",
+        0.3,
+        "b",
+        how_to_detect="Check whether treated orders fall as the backlog grows.",
     )
     bad = AttackIdea("outage", "Regional outage", "m", "outage", 0.2, "b")
     rows_break = [
@@ -401,7 +447,21 @@ def _report():
 
 def test_redteam_headline_counts_invented_passed_and_broke():
     assert redteam_headline(_report()) == (
-        "2 attacks invented · 1 passed our validity check · 1 broke the recommended design"
+        "2 attacks invented · 1 passed our validity check · 1 blind spot found: "
+        "things to monitor during your test (1 of them has a better design)"
+    )
+
+
+def test_redteam_headline_drops_the_better_design_clause_when_none_exists():
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", -20.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    assert redteam_headline(report) == (
+        "1 attacks invented · 1 passed our validity check · 1 blind spot found: "
+        "things to monitor during your test"
     )
 
 
@@ -437,7 +497,9 @@ def test_redteam_table_marks_a_holding_attack():
     html = redteam_table_html(report)
     assert "Held up" in html  # switchback, -2% bias
     assert "✅ —" in html
-    assert "0 broke the recommended design" in redteam_headline(report)
+    assert "0 blind spots found: things to monitor during your test" in redteam_headline(
+        report
+    )
 
 
 def test_redteam_table_says_when_no_design_held():
@@ -448,10 +510,12 @@ def test_redteam_table_says_when_no_design_held():
         _attack_row("switchback", -12.0, cov=0.9),
     ]
     html = redteam_table_html(report)
+    # No valid replacement design: amber watch-for note, not a red X (#16/#21).
     assert (
-        "❌ No design both holds up and has enough power to detect your effect"
-        in html
+        "⚠️ No design avoids this. Watch for it: Check whether treated orders "
+        "fall as the backlog grows." in html
     )
+    assert "❌" not in html
     assert "no fix suggested yet" not in html
 
 
@@ -466,10 +530,105 @@ def test_redteam_table_skips_an_underpowered_fix():
     ]
     html = redteam_table_html(report)
     assert (
-        "❌ No design both holds up and has enough power to detect your effect"
-        in html
+        "⚠️ No design avoids this. Watch for it: Check whether treated orders "
+        "fall as the backlog grows." in html
     )
     assert "Use Split people" not in html
+    assert "❌" not in html
+
+
+def test_redteam_table_high_rated_crash_break_blocks_the_fix():
+    """#30: an alternative that survives the attack but has a HIGH-rated
+    crash-test break is not suggested — the row shows the amber note."""
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 1.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    crash = _crash_table({
+        "switchback": "works",
+        "user_level": "breaks_at_smallest",
+    })
+    high = {"spillover": {"level": "high", "why": "people share a pool"}}
+    html = redteam_table_html(report, crash_table=crash, risk_ratings=high)
+    assert "Use Split people" not in html
+    assert (
+        "⚠️ No design avoids this. Watch for it: Check whether treated "
+        "orders fall as the backlog grows." in html
+    )
+    assert "❌" not in html
+    # A medium rating is not a HIGH break: the fix is suggested again.
+    medium = {"spillover": {"level": "medium", "why": "maybe"}}
+    html = redteam_table_html(report, crash_table=crash, risk_ratings=medium)
+    assert (
+        "❌ Use Split people — it held against this attack, but it breaks "
+        "elsewhere (see the crash test)" in html
+    )
+
+
+def test_redteam_table_shows_procedure_fix_with_the_watch_note():
+    report = _report()
+    idea = AttackIdea(
+        "backlog",
+        "Driver backlog lasts longer than a turn",
+        "Couriers get slower as the backlog grows.",
+        "backlog_days",
+        0.3,
+        "b",
+        how_to_detect="Check whether treated orders fall as the backlog grows.",
+        procedure_fix="Balance the switch schedule across days.",
+    )
+    report.attacks = [
+        AttackResult(
+            idea,
+            "valid",
+            attempts=1,
+            rows=[
+                _attack_row("user_level", -20.0),
+                _attack_row("switchback", -12.0, cov=0.9),
+            ],
+        )
+    ]
+    html = redteam_table_html(report)
+    assert (
+        "⚠️ No design avoids this. Watch for it: Check whether treated orders "
+        "fall as the backlog grows. Procedure fix: Balance the switch schedule "
+        "across days." in html
+    )
+
+
+def test_redteam_table_has_the_strength_caveat_under_it():
+    html = redteam_table_html(_report())
+    assert html.rstrip().endswith("</div>")
+    assert (
+        "Attacks choose their own strength, so they show what kind of thing can "
+        "go wrong, not how likely it is." in html
+    )
+    assert html.index("</table>") < html.index("Attacks choose their own strength")
+
+
+def test_redteam_table_marks_held_as_too_noisy_when_the_design_is_underpowered():
+    """#26: passing means little when the design can't detect the effect."""
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 0.5),
+        _attack_row("switchback", -2.0),
+    ]
+    report.baseline_rows = [
+        {
+            "design": "switchback", "bias_pct": 0.0,
+            "false_positive_rate": 0.05, "ci_coverage": 0.95, "power": 0.3,
+        }
+    ]
+    html = redteam_table_html(report)
+    assert (
+        "Too noisy to tell: this design can't detect your effect, so passing "
+        "means little" in html
+    )
+    assert "⚠️ —" in html
+    assert "Held up" not in html
 
 
 def test_redteam_table_uses_group_label_in_the_fix():
@@ -569,12 +728,38 @@ def test_redteam_timing_html_rows_and_total():
         6,
     )
     assert "How the AI did this (Fireworks Nexus routing)" in html
-    assert "Invent attacks · strong model" in html and "6.1 s" in html
+    # #14: no served model known -> the neutral label; #8: no speed comparison.
+    assert "Invent attacks · proposal model" in html and "6.1 s" in html
+    assert "strong model" not in html
     assert "Write 6 simulations · fast models, in parallel" in html and "3.4 s" in html
     assert "Validity check + retry" in html and "1.1 s" in html
     assert "Run attacks against all designs" in html and "9.8 s" in html
     assert "21.5 s" in html
-    assert "vs ~70 s one model, one at a time" in html
+    assert "one model, one at a time" not in html and "vs ~" not in html
+    assert "70 s" not in html and "70.2" not in html
+
+
+def test_redteam_timing_html_names_the_served_proposal_model():
+    """#14: the first row shows the model the routing log says actually ran."""
+    timings = {"invent": 6.1, "write": 3.4, "check": 1.1, "score": 9.8, "total": 21.5}
+    served = redteam_timing_html(timings, 6, proposal_model="deepseek-v4p1-flash")
+    assert "Invent attacks · deepseek-v4p1-flash" in served
+    assert "strong model" not in served and "proposal model" not in served
+    # "auto" is Nexus's placeholder, not a model name.
+    placeholder = redteam_timing_html(timings, 6, proposal_model="auto")
+    assert "Invent attacks · proposal model" in placeholder
+
+
+def test_proposal_model_reads_the_routing_log():
+    from experiment_flight_sim.redteam import proposal_model
+
+    log = RoutingLog()
+    log.record("Red team: propose", "auto", 1.0)
+    assert proposal_model(log) is None
+    log.record("Red team: propose", "served-strong", 3.0)
+    log.record("Red team: write backlog", "fast-a", 2.0)
+    assert proposal_model(log) == "served-strong"
+    assert proposal_model(None) is None
 
 
 def test_redteam_timings_fall_back_to_the_routing_log():
@@ -588,7 +773,7 @@ def test_redteam_timings_fall_back_to_the_routing_log():
     timings = redteam_timings(report, log)
     assert timings["invent"] == pytest.approx(3.0)
     assert timings["write"] == pytest.approx(4.2)
-    assert timings["sequential"] == pytest.approx(7.2)
+    assert "sequential" not in timings
     assert timings["total"] == pytest.approx(7.2)
     assert redteam_n_written(log, report) == 2  # one per attack
 

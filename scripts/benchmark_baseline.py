@@ -1876,14 +1876,16 @@ def run_ours_arm(
     # Crash-test verdicts and intake risk ratings feed the Recommend step,
     # exactly as app_ui.py does: never a design that breaks at the smallest
     # amount of a likely problem; power decides when everything is too small.
+    risk_ratings = {key: session.risk_rating(key) for key in RISK_KEYS}
     crash = crash_test_summary(
         results,
         sweeps,
         n_runs,
         best_block_days=best_block,
         block_sweep=block_table if not block_table.empty else None,
+        group_label=str(confirmed.get("group_label") or ""),
+        risk_ratings=risk_ratings,
     )
-    risk_ratings = {key: session.risk_rating(key) for key in RISK_KEYS}
     guidance = build_guidance(
         results,
         crash=crash,

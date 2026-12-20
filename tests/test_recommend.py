@@ -790,6 +790,8 @@ def test_review_retries_once_when_cut_off_by_token_cap():
     )
     assert result.verdict == "pass" and result.source == "passed"
     assert budgets == [8192, 16384]
+    # #11/#29: the retry is its own labelled row, never a second "Review".
+    assert [record.step for record in log.records] == ["Review", "Review (retry)"]
 
 
 # ------------------------------------------------- small-volume logic (#22, #23)

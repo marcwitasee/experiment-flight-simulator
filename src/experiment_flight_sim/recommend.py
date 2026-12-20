@@ -1269,7 +1269,12 @@ def _complete_json(
     step: str,
     max_tokens: int = AGENT_MAX_TOKENS,
 ) -> Any:
-    """One JSON-mode call, retried once with double the cap if cut off."""
+    """One JSON-mode call, retried once with double the cap if cut off.
+
+    The retry is logged as "<step> (retry)" (like the red team's retries), so
+    the routing log never shows two rows with the same step name for one step
+    (#11/#29).
+    """
     kwargs: dict[str, Any] = {
         "log": log,
         "step": step,
@@ -1277,7 +1282,12 @@ def _complete_json(
     }
     response = nexus.complete(messages, max_tokens=max_tokens, **kwargs)
     if _was_cut_off(response, max_tokens):
-        response = nexus.complete(messages, max_tokens=max_tokens * 2, **kwargs)
+        retry_step = step if step.endswith("(retry)") else f"{step} (retry)"
+        response = nexus.complete(
+            messages,
+            max_tokens=max_tokens * 2,
+            **{**kwargs, "step": retry_step},
+        )
     return response
 
 
@@ -1349,7 +1359,7 @@ def recommend(
                     },
                 ]
                 response = _complete_json(
-                    nexus, retry_messages, log=log, step="Recommend"
+                    nexus, retry_messages, log=log, step="Recommend (retry)"
                 )
                 payload = extract_json(response.text)
                 parsed = parse_recommendation(payload, designs)

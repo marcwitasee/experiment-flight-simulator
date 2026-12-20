@@ -427,8 +427,13 @@ def test_to_daily_rejects_invalid_inputs():
 
 
 def test_describe_baseline_converts_to_test_length():
+    # #15: yes/no metrics say what "at least once" comes to.
     text = describe_baseline(0.10, "month", 21, "binary")
-    assert text == "10.0% per month means about 7.1% over your 21-day test"
+    assert text == "10.0% each month, so about 7.1% at least once over your 21-day test"
+    whole = describe_baseline(0.20, "week", 14, "binary")
+    assert whole == "20.0% each week, so about 36.0% at least once over 2 weeks"
+    single = describe_baseline(0.20, "day", 1, "binary")
+    assert single == "20.0% each day, so about 20.0% at least once over 1 day"
     count_text = describe_baseline(0.8, "week", 21, "count")
     assert "0.8 per week" in count_text and "2.40" in count_text
 

@@ -222,18 +222,122 @@ def test_sweep_summary_is_json_safe():
     assert isinstance(row["reasons"], list)
 
 
-def test_sweep_block_days_skips_blocks_longer_than_half_the_test():
+def test_sweep_block_days_candidates_are_lengths_that_fit_the_test():
+    """#28 (4c): candidates are days >= 2 x block — every group sees both
+    versions — so 21-day tests keep 7-day turns too."""
     from experiment_flight_sim.sweeps import sweep_block_days
 
-    table, best, note = sweep_block_days(
+    # 10 days: 1, 2 and 3 days (3 x 2 = 6 <= 10); 7-day does not fit.
+    table, best, _note = sweep_block_days(
         {**SPEC, "days": 10, "carryover": 0.5}, n_runs=20
     )
     assert table["block_days"].tolist() == [1, 2, 3]
     assert best in (1, 2, 3)
+    # 28 days: all four lengths.
+    full, _best, _note = sweep_block_days(
+        {**SPEC, "days": 28, "carryover": 0.5}, n_runs=20
+    )
+    assert full["block_days"].tolist() == [1, 2, 3, 7]
+    # 21 days: 7-day turns (3 blocks) still fit.
+    short, _best, _note = sweep_block_days(
+        {**SPEC, "days": 21, "carryover": 0.5}, n_runs=20
+    )
+    assert short["block_days"].tolist() == [1, 2, 3, 7]
     empty, none_best, empty_note = sweep_block_days(
         {**SPEC, "days": 1, "carryover": 0.5}, n_runs=20
     )
     assert empty.empty and none_best is None and "at least 2 days" in empty_note
+
+
+def test_block_sweep_picks_the_lowest_bias_length(monkeypatch):
+    """#28: a clearly biased short block never beats a low-bias longer one,
+    even when its Monte Carlo noise band would call it 'within the limit'."""
+    import experiment_flight_sim.sweeps as sweeps_mod
+
+    biases = {1: -34.0, 2: -20.0, 3: -17.0, 7: -2.0}
+    sd = {1: 0.0005, 2: 0.0005, 3: 0.07, 7: 0.0005}  # 3-day row: very wide band
+
+    def fake_row(args):
+        _spec, block, _n_runs, _seed = args
+        return {
+            "block_days": block,
+            "bias_pct": biases[block],
+            "power": 0.9,
+            "ci_coverage": 0.95,
+            "false_positive_rate": 0.05,
+            "sd_estimate": sd[block],
+            "true_effect": 0.03,
+            "note": "",
+        }
+
+    monkeypatch.setattr(sweeps_mod, "_block_row", fake_row)
+    table, best, note = sweep_block_days(SPEC, n_runs=20)
+    assert table["block_days"].tolist() == [1, 2, 3, 7]
+    assert best == 7
+    assert note is None
+    reason = sweeps_mod.block_reason(table, best)
+    assert reason.startswith("Recommended 7-day turns: lowest bias (about -2%")
+    assert "1, 2, 3, 7 days" in reason
+    assert "turns of each version" not in reason
+    assert sweeps_mod.block_reason(table, None) == ""
+
+
+def test_block_sweep_washout_note_when_even_the_best_length_is_biased(monkeypatch):
+    import experiment_flight_sim.sweeps as sweeps_mod
+
+    def fake_row(args):
+        _spec, block, _n_runs, _seed = args
+        return {
+            "block_days": block,
+            "bias_pct": -40.0 + block,
+            "power": 0.9,
+            "ci_coverage": 0.95,
+            "false_positive_rate": 0.05,
+            "sd_estimate": 0.0005,
+            "true_effect": 0.03,
+            "note": "",
+        }
+
+    monkeypatch.setattr(sweeps_mod, "_block_row", fake_row)
+    _table, best, note = sweep_block_days(SPEC, n_runs=20)
+    assert best == 7  # lowest |bias| = -33%, still far outside the limit
+    assert note == sweeps_mod.WASHOUT_NOTE
+
+
+def test_peeking_sweep_never_tests_more_looks_than_days():
+    """#12: a 21-day test cannot look 28 times."""
+    from experiment_flight_sim.sweeps import sweep_values
+
+    assert sweep_values({**SPEC, "days": 21}, "peeking") == (2.0, 4.0, 7.0, 14.0)
+    assert sweep_values({**SPEC, "days": 28}, "peeking") == (2.0, 4.0, 7.0, 14.0, 28.0)
+    assert sweep_values({**SPEC, "days": 5}, "peeking") == (2.0, 4.0)
+    assert sweep_values({**SPEC, "days": 21}, "spillover") == (0.05, 0.1, 0.2, 0.3, 0.5)
+    jobs = _sweep_jobs({**SPEC, "days": 21}, ["user_level"], ["peeking"], 200, 42)
+    assert sorted({job[4] for job in jobs}) == [2.0, 4.0, 7.0, 14.0]
+    table = sweep_failure({**SPEC, "days": 21}, "user_level", "peeking", n_runs=10)
+    assert table["intensity"].tolist() == [2.0, 4.0, 7.0, 14.0]
+    cells = sweep_cells({**SPEC, "days": 21}, ["user_level"], ["peeking"], n_runs=10)
+    assert cells["intensity"].tolist() == [2.0, 4.0, 7.0, 14.0]
+
+
+def test_carryover_sweep_summary_only_covers_switchback():
+    """#19: carryover only applies to switchback, so only it is summarised."""
+    rows = []
+    for design in ("user_level", "switchback"):
+        for value, bias in ((0.25, -34.0), (0.5, -60.0)):
+            rows.append({
+                "design": design,
+                "failure": "carryover",
+                "param": "carryover",
+                "intensity": value,
+                "breaks": True,
+                "reasons": ["bias"],
+                "bias_pct": bias,
+            })
+    summary = sweep_summary(pd.DataFrame(rows))
+    assert [(row["failure"], row["design"]) for row in summary] == [
+        ("carryover", "switchback")
+    ]
 
 
 def test_sweep_summary_labels_peeking_as_looks_over_the_whole_test():

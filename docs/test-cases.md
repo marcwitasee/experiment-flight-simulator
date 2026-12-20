@@ -159,7 +159,8 @@ wanted."; if asked how often results will be checked, say "Only at the end" or
   table columns What could go wrong / What it did to the recommended design /
   Fix or note (a fix names a surviving simulated design, or "No simulated
   design held — treat as a remaining risk"), and the purple timing box "How the
-  AI did this (Fireworks Nexus routing)" with Total vs ~sequential seconds.
+  AI did this (Fireworks Nexus routing)" with the per-step times, the served
+  proposal model on the first row, and a plain Total.
   "Technical details" expander holds ranked attacks, raw results per attack ×
   design, rejected attacks, and attack-writing time by served model.
 - **Show the math (collapsed, above Red team).** Header **Show the math**;

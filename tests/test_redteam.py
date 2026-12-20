@@ -13,11 +13,16 @@ from experiment_flight_sim.redteam import (
     PROPOSE_RETRY_NOTE,
     WRITE_MAX_TOKENS,
     WRITE_RETRY_NOTE,
+    AttackIdea,
+    AttackResult,
     already_tested_failures,
     attack_writing_timing,
     build_propose_messages,
+    no_fix_note,
     parse_attacks,
+    propose_attacks,
     run_red_team,
+    watch_text,
 )
 
 SPEC = {
@@ -107,6 +112,7 @@ def _idea(slug, mechanism="Couriers get slower as backlog grows.", key="backlog_
         "intensity_key": key,
         "default_intensity": 0.3,
         "brief": "Reduce the treated rate when the backlog is long.",
+        "how_to_detect": "Check whether treated orders fall as the backlog grows.",
     }
 
 
@@ -785,5 +791,101 @@ def test_plain_status_for_broken_held_up_and_failed_attacks():
     report = type("R", (), {})()
     report.recommended_design = "switchback"
     report.attacks = [low, held, rejected]
-    assert plain_summary(report) == "1 of 3 attacks broke the recommended design (switchback)."
+    assert plain_summary(report) == (
+        "1 blind spot found: things to monitor during your test "
+        "(1 of 3 attacks broke the recommended design, switchback)."
+    )
+    clean = type("R", (), {})()
+    clean.recommended_design = "switchback"
+    clean.attacks = [held, rejected]
+    assert plain_summary(clean) == (
+        "No blind spots found: none of the 2 attacks broke the recommended "
+        "design (switchback)."
+    )
     # Scoring itself is covered in tests/test_redteam_score.py.
+
+
+# --------------------------------------- how_to_detect / procedure_fix (#16, #21)
+class _TwoProposeNexus:
+    """Fake client serving queued propose replies and counting calls."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = 0
+
+    def complete(self, messages, *, log=None, step="agent", **kwargs):
+        self.calls += 1
+        return _FakeResponse(self.replies.pop(0))
+
+
+def test_parse_attacks_keeps_how_to_detect_and_procedure_fix():
+    raw = _idea("courier_backlog")
+    raw["how_to_detect"] = "  Check whether treated orders fall as the backlog grows. "
+    raw["procedure_fix"] = " Balance the switch schedule across days. "
+    ideas, rejected = parse_attacks({"attacks": [raw]})
+    assert ideas[0].how_to_detect == (
+        "Check whether treated orders fall as the backlog grows."
+    )
+    assert ideas[0].procedure_fix == "Balance the switch schedule across days."
+    assert rejected == []
+
+
+def test_propose_retries_once_when_how_to_detect_is_missing():
+    missing = _idea("courier_backlog")
+    missing.pop("how_to_detect")
+    filled = _idea("courier_backlog")
+    fake = _TwoProposeNexus([_proposal(missing), _proposal(filled)])
+    ideas, rejected = propose_attacks(
+        SPEC, "switchback", ["switchback"], ["spillover"], nexus=fake
+    )
+    assert fake.calls == 2  # one retry asking for the missing field
+    assert ideas[0].how_to_detect == filled["how_to_detect"]
+    assert rejected == []
+
+
+def test_missing_how_to_detect_never_loses_the_attack_and_falls_back():
+    """A missing how_to_detect is retried once, then the attack is kept and
+    the watch note is built from its mechanism."""
+    bare = _idea("courier_backlog")
+    bare.pop("how_to_detect")
+    fake = _TwoProposeNexus([_proposal(bare), _proposal(bare)])
+    ideas, rejected = propose_attacks(
+        SPEC, "switchback", ["switchback"], ["spillover"], nexus=fake
+    )
+    assert fake.calls == 2
+    assert [idea.slug for idea in ideas] == ["courier_backlog"]
+    assert ideas[0].how_to_detect == ""
+    assert rejected == []
+    note = no_fix_note(AttackResult(ideas[0], "valid", rows=[]))
+    assert note == (
+        "No design avoids this. Watch for it: Couriers get slower as backlog grows."
+    )
+
+
+def test_no_fix_note_uses_how_to_detect_and_procedure_fix():
+    idea = AttackIdea(
+        slug="courier_backlog",
+        title="Courier backlog",
+        mechanism="Couriers get slower as backlog grows.",
+        intensity_key="backlog_days",
+        default_intensity=0.3,
+        brief="Reduce the treated rate when the backlog is long.",
+        how_to_detect="Check whether treated orders fall as the backlog grows.",
+        procedure_fix="Balance the switch schedule across days.",
+    )
+    attack = AttackResult(idea, "valid", rows=[])
+    assert watch_text(attack) == "Check whether treated orders fall as the backlog grows."
+    assert no_fix_note(attack) == (
+        "No design avoids this. Watch for it: Check whether treated orders "
+        "fall as the backlog grows. Procedure fix: Balance the switch "
+        "schedule across days."
+    )
+
+
+def test_propose_prompt_asks_for_how_to_detect_and_procedure_fix():
+    system = build_propose_messages(
+        SPEC, "switchback", ["switchback"], ["spillover"]
+    )[0]["content"]
+    assert '"how_to_detect"' in system
+    assert '"procedure_fix"' in system
+    assert "a process step, not a different design" in system

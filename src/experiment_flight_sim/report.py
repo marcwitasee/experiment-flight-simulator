@@ -256,13 +256,31 @@ def _translate_note_es(note: str) -> str:
     return "este diseño no se puede ejecutar con tu configuración"
 
 
-def _fix_es(problem: str, verdict: str, fix: str, best_block_days: int | None) -> str:
+def _fix_es(
+    problem: str,
+    verdict: str,
+    fix: str,
+    best_block_days: int | None,
+    group_label: str = "",
+) -> str:
     """Spanish rendering of a crash-table fix, derived from its known templates."""
     text = fix.strip()
     if not text:
         return ""
-    if "take turns by region" in text:
-        return "alternar por región o dividir regiones enteras"
+    singular = _group_word_es(group_label) or "región"
+    plural = _group_word_es(group_label, plural=True) or "regiones"
+    takes_turns = "take turns by" in text
+    splits_whole = "split whole" in text
+    if takes_turns or splits_whole:
+        options = []
+        if takes_turns:
+            options.append(f"alternar por {singular}")
+        if splits_whole:
+            options.append(f"dividir {plural} enteras")
+        return " o ".join(options)
+    if "test a bigger change" in text:
+        groups = _group_word_es(group_label, plural=True) or "grupos"
+        return f"sumar más {groups} o probar un cambio más grande"
     if "raise the smallest effect" in text:
         return (
             "aumentar el efecto más pequeño que vale la pena detectar, sumar más "
@@ -667,6 +685,7 @@ def _recommendation_lines_es(
             _text(row.get("verdict")),
             _text(row.get("fix")),
             best_block_days,
+            _text(context.get("group_label")),
         )
         if fix and fix not in do:
             do.append(fix)
@@ -760,7 +779,9 @@ def _crash_lines(
                 headline_es, detail_es = _headline_detail_es(
                     problem, _text(row.get("verdict")), detail, row.get("breaks_at")
                 )
-                fix_es = _fix_es(problem, _text(row.get("verdict")), fix, best_block_days)
+                fix_es = _fix_es(
+                    problem, _text(row.get("verdict")), fix, best_block_days, group_label
+                )
                 body = f"{icon} {headline_es}".strip()
                 if detail_es:
                     body += f" — {detail_es}"

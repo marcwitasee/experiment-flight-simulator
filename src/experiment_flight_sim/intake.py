@@ -1121,9 +1121,19 @@ def describe_baseline(
     over = to_test_length(daily, n_days, metric_type)
     label = PERIOD_LABELS[period]
     if metric_type == "binary":
+        # Yes/no metric: the per-period chance repeats, so say what "at least
+        # once" comes to over the test (#15), e.g. "20.0% each week, so about
+        # 36.0% at least once over 2 weeks".
+        periods = n_days / period_days
+        if periods >= 1 and periods == int(periods):
+            count = int(periods)
+            unit = label if count == 1 or label.endswith("s") else f"{label}s"
+            span = f"{count} {unit}"
+        else:
+            span = f"your {int(n_days)}-day test"
         return (
-            f"{value * 100:.1f}% per {label} means about {over * 100:.1f}% "
-            f"over your {int(n_days)}-day test"
+            f"{value * 100:.1f}% each {label}, so about {over * 100:.1f}% "
+            f"at least once over {span}"
         )
     return (
         f"{value:g} per {label} means about {over:.2f} per unit "

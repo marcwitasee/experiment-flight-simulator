@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from experiment_flight_sim.intake import SIMULATION_DEFAULTS
+from experiment_flight_sim.labels import design_title, groups_word
 from experiment_flight_sim.sweeps import break_even, break_reasons
 from experiment_flight_sim.validation import pass_limits
 
@@ -52,11 +53,51 @@ ICONS: dict[str, str] = {
 POWER_FLOOR = 0.5
 
 CANT_RUN_HEADLINE = "Can't run with your setup"
+# Designs that avoid spillover, in the order the fix lists them. Only those
+# actually simulated for the scenario (and not blocked by the crash test) are
+# named (#1/#18/#30).
+SPILLOVER_FIX_DESIGNS: tuple[str, ...] = ("switchback", "geo")
 SPILLOVER_FIX = "take turns by region (switchback) or split whole regions (geo)"
 POWER_FIX = (
     "raise the smallest effect worth detecting, add more people, "
     "or use past behavior (CUPED)"
 )
+# Designs that randomize whole groups: more people inside a group does not
+# sharpen them, and CUPED is a people-level design, so their "too small" fix
+# is about groups and the size of the change.
+GROUP_RANDOMIZED: frozenset[str] = frozenset({"switchback", "geo"})
+
+
+def spillover_fix(
+    designs: list[str] | tuple[str, ...],
+    blocked: set[str] | frozenset[str] = frozenset(),
+    group_label: str = "",
+) -> str:
+    """Fix text for a spillover break, naming only usable designs (#1/#18).
+
+    Lists the spillover-proof designs that were actually simulated for this
+    scenario and are not blocked by the crash test (a design that breaks at
+    the smallest amount of a HIGH-rated risk, see :func:`high_risk_breaks`),
+    with the scenario's own word for its groups. Empty when none qualifies.
+    """
+    options = [
+        f"{design_title(design, group_label).lower()} ({design})"
+        for design in SPILLOVER_FIX_DESIGNS
+        if design in designs and design not in blocked
+    ]
+    return " or ".join(options)
+
+
+def power_fix(design: str, group_label: str = "") -> str:
+    """Fix text for a "too small to detect" cell (#18).
+
+    Group-randomized designs (geo, switchback) need more groups or a bigger
+    change; "add more people" and CUPED do not apply to them.
+    """
+    if design in GROUP_RANDOMIZED:
+        groups = groups_word(group_label) or "groups"
+        return f"add more {groups} or test a bigger change"
+    return POWER_FIX
 
 
 def _note(row: Mapping[str, object]) -> str:
@@ -94,7 +135,11 @@ def _cell(
     }
 
 
-def _none_cell(design: str, grid_row: Mapping[str, object] | None) -> dict[str, object]:
+def _none_cell(
+    design: str,
+    grid_row: Mapping[str, object] | None,
+    group_label: str = "",
+) -> dict[str, object]:
     """"If everything goes to plan": driven by power, not by the break rule."""
     if grid_row is None:
         return _cell(
@@ -113,7 +158,7 @@ def _none_cell(design: str, grid_row: Mapping[str, object] | None) -> dict[str, 
     if power < POWER_FLOOR:
         return _cell(
             design, "none", "underpowered", None, "Too small to detect",
-            "too small to detect reliably", POWER_FIX,
+            "too small to detect reliably", power_fix(design, group_label),
         )
     return _cell(
         design, "none", "works", None, "Works",
@@ -191,7 +236,9 @@ def _sweep_cell(
         else ""
     )
     if problem == "spillover":
-        fix = SPILLOVER_FIX if breaking else ""
+        # Filled in by crash_test_summary once every row is known: the fix
+        # names only designs that were simulated and are not blocked (#30).
+        fix = ""
         if verdict == "never_breaks":
             headline = "Never breaks"
             detail = (
@@ -257,21 +304,24 @@ def _bias_within_limit(row: Mapping[str, object], n_runs: int) -> bool:
 
 
 def _recommended_block(block_sweep: pd.DataFrame, n_runs: int) -> int | None:
-    """Shortest block length within the bias limit, else the least-biased one.
+    """Block length with the lowest bias (smallest |bias_pct|), ties to shorter.
 
-    Mirrors ``sweeps.sweep_block_days``'s recommendation rule, including the
-    Monte Carlo widening of the bias limit.
+    Mirrors ``sweeps.sweep_block_days``'s recommendation rule (#28): the
+    table holds the lengths that fit the test (days >= 2 x block), and the
+    pick is the least-biased one, never the shortest one inside a wide Monte
+    Carlo noise band. ``n_runs`` is kept in the signature for callers; the
+    rule no longer depends on it.
     """
+    del n_runs
     if block_sweep is None or block_sweep.empty:
         return None
-    records = block_sweep.to_dict("records")
-    ok = [r for r in records if _bias_within_limit(r, n_runs)]
-    if ok:
-        return int(min(int(r["block_days"]) for r in ok))
-    finite = [r for r in records if np.isfinite(float(r.get("bias_pct", float("nan"))))]
+    finite = [
+        r for r in block_sweep.to_dict("records")
+        if np.isfinite(float(r.get("bias_pct", float("nan"))))
+    ]
     if not finite:
         return None
-    least = min(finite, key=lambda r: abs(float(r["bias_pct"])))
+    least = min(finite, key=lambda r: (abs(float(r["bias_pct"])), int(r["block_days"])))
     return int(least["block_days"])
 
 
@@ -333,6 +383,8 @@ def crash_test_summary(
     *,
     best_block_days: int | None = None,
     block_sweep: pd.DataFrame | None = None,
+    group_label: str = "",
+    risk_ratings: Mapping[str, Mapping[str, object]] | None = None,
 ) -> pd.DataFrame:
     """One plain-language row per design x problem (none / spillover / carryover).
 
@@ -356,6 +408,12 @@ def crash_test_summary(
         (shortest block within the bias limit, else the least-biased one)
         instead of the 1-day carryover sweep. When None, the sweep-based
         wording above is kept.
+    group_label:
+        The user's word for their groups ("city", "company"…). Fixes use its
+        plural/singular instead of a hardcoded "region" (#1/#18).
+    risk_ratings:
+        The intake's per-risk rating mapping. A spillover fix never names a
+        design that breaks at the smallest amount of a HIGH-rated risk (#30).
     """
     designs = list(grid["design"].drop_duplicates()) if not grid.empty else (
         list(sweeps["design"].drop_duplicates()) if not sweeps.empty else []
@@ -366,7 +424,7 @@ def crash_test_summary(
             (grid["design"] == design) & (grid["failure"] == "none")
         ] if not grid.empty else pd.DataFrame()
         grid_row = none_rows.iloc[0].to_dict() if len(none_rows) else None
-        rows.append(_none_cell(design, grid_row))
+        rows.append(_none_cell(design, grid_row, group_label))
         for problem in ("spillover", "carryover"):
             if problem == "carryover" and design != "switchback":
                 # Only a switchback varies treatment over time; other designs
@@ -382,7 +440,20 @@ def crash_test_summary(
             rows.append(
                 _sweep_cell(design, problem, part.to_dict("records"), n_runs, best_block_days)
             )
-    return pd.DataFrame(rows, columns=list(SUMMARY_COLUMNS))
+    table = pd.DataFrame(rows, columns=list(SUMMARY_COLUMNS))
+    if not table.empty:
+        # A spillover fix names only the spillover-proof designs that were
+        # simulated here, are not the breaking design itself, and do not break
+        # at the smallest amount of a HIGH-rated risk (#1/#18/#30).
+        blocked = set(high_risk_breaks(table, risk_ratings))
+        for index, row in table.iterrows():
+            if row["problem"] != "spillover":
+                continue
+            if row["verdict"] not in ("breaks_at_smallest", "breaks_past"):
+                continue
+            candidates = [d for d in designs if d != row["design"]]
+            table.at[index, "fix"] = spillover_fix(candidates, blocked, group_label)
+    return table
 
 
 def _peeking_fpr(sweeps: pd.DataFrame, looks: int, design: str) -> float | None:

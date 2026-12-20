@@ -35,7 +35,7 @@ import time
 import zlib
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pandas as pd
@@ -48,8 +48,10 @@ from experiment_flight_sim.redteam_score import (
     BROKE,
     COULDN_T_SCORE,
     HELD,
+    TOO_NOISY,
     score_row,
 )
+from experiment_flight_sim.summary import high_risk_breaks
 
 # --- Tunables (defaults keep the demo usable on the ~1 GB cloud box) ---------
 # Routed reasoning models (e.g. deepseek-v4p1-flash-ultrafast) spend 4,000-8,000
@@ -73,7 +75,13 @@ PROPOSE_EMPTY_RETRY_NOTE = (
     "None of those attacks were usable: they duplicated already-simulated "
     "failure modes or were missing required fields. Propose 5 to 10 NEW "
     "attacks, each with slug, title, mechanism, intensity_key, "
-    "default_intensity and brief filled in. Return ONLY the JSON object."
+    "default_intensity, brief and how_to_detect filled in. Return ONLY the "
+    "JSON object."
+)
+PROPOSE_DETECT_RETRY_NOTE = (
+    "Some attacks are missing how_to_detect. Return the SAME attacks again "
+    "with how_to_detect filled in for every one (one plain line on what to "
+    "check in the data to spot it): {slugs}. Return ONLY the JSON object."
 )
 WRITE_RETRY_NOTE = (
     "Your last reply did not contain a complete Python module in a ```python "
@@ -171,6 +179,11 @@ Return ONLY a JSON object with this key:
   - "default_intensity": positive number for a realistic default strength
   - "brief": 1-2 sentences telling the writer what the plug-in should do to the
     data; keep it simple enough to implement in about 30 lines of numpy/pandas
+  - "how_to_detect": one plain line saying what to check in the data during
+    the test to spot this problem (what to look at and what would look wrong)
+  - "procedure_fix": optional; one step that lowers the risk without changing
+    the design (for example a washout, a balanced schedule, or a check to run
+    during the test) — a process step, not a different design
 
 No markdown, no explanation — JSON only."""
 
@@ -227,7 +240,14 @@ def apply(data, spec, rng):
 
 @dataclass(frozen=True)
 class AttackIdea:
-    """One proposed attack, validated against the library failure names."""
+    """One proposed attack, validated against the library failure names.
+
+    ``how_to_detect`` is the one plain line on what to check in the data to
+    spot the problem during the test, and ``procedure_fix`` an optional
+    process step that lowers the risk without changing the design (#16/#21).
+    Both may be empty: a missing detection line never costs a valid attack —
+    the card falls back to a note built from ``mechanism``.
+    """
 
     slug: str
     title: str
@@ -235,6 +255,8 @@ class AttackIdea:
     intensity_key: str
     default_intensity: float
     brief: str
+    how_to_detect: str = ""
+    procedure_fix: str = ""
 
 
 @dataclass
@@ -389,8 +411,8 @@ class RedTeamReport:
                 }
             )
         frame = pd.DataFrame(rows, columns=columns)
-        order = {BROKE: 0, HELD: 1, COULDN_T_SCORE: 2}
-        frame["_order"] = frame["verdict"].map(order).fillna(2).astype(int)
+        order = {BROKE: 0, HELD: 1, TOO_NOISY: 2, COULDN_T_SCORE: 3}
+        frame["_order"] = frame["verdict"].map(order).fillna(3).astype(int)
         frame["_damage_key"] = frame["damage"].fillna(float("-inf"))
         frame = frame.sort_values(
             ["_order", "_damage_key", "attack"], ascending=[True, False, True]
@@ -444,17 +466,21 @@ def suggest_fix_for_attack(
     attack: AttackResult,
     group_label: str = "",
     crash_table: Any = None,
+    risk_ratings: Mapping[str, Mapping[str, object]] | None = None,
 ) -> str | None:
     """Plain-language fix for a valid attack that broke the recommended design.
 
     Uses the same attack's rows on the other designs simulated. A design
     qualifies only when it passes the absolute pass limits on its own row
-    under the attack (no baseline credit) and has power >=
-    ``MIN_POWER_FOR_FIX`` there. CUPED is never a fix candidate: it is a power
-    booster (variance reduction), not robustness, and when it appears to hold
-    under an attack that loses or corrupts treated units that is the same
-    artifact that makes it look like an SRM fix — the pre-period covariate
-    partly corrects for who dropped out (see ``recommend.cuped_power_eligible``).
+    under the attack (no baseline credit), has power >= ``MIN_POWER_FOR_FIX``
+    there, and — with ``crash_table`` and ``risk_ratings`` — has no "Breaks at
+    the smallest amount" cell in a crash-test column rated high for this setup
+    (``summary.high_risk_breaks``, #30). CUPED is never a fix candidate: it is
+    a power booster (variance reduction), not robustness, and when it appears
+    to hold under an attack that loses or corrupts treated units that is the
+    same artifact that makes it look like an SRM fix — the pre-period
+    covariate partly corrects for who dropped out (see
+    ``recommend.cuped_power_eligible``).
 
     - the first qualifying design (in ``report.designs`` order) is suggested:
       "Use Split whole regions — it held against this attack";
@@ -463,13 +489,16 @@ def suggest_fix_for_attack(
       held against this attack and holds up in the crash test"); if every
       qualifying design breaks somewhere in the crash test, say so: "... — it
       held against this attack, but it breaks elsewhere (see the crash test)";
-    - when no design qualifies (nothing held, everything underpowered, or only
-      the recommended design was simulated), says so honestly:
-      "No design both holds up and has enough power to detect your effect";
+    - when no design qualifies (nothing held, everything underpowered, a
+      high-rated crash-test break, or only the recommended design was
+      simulated), says so honestly: "No design both holds up and has enough
+      power to detect your effect";
     - returns None when the attack is not a valid break of the recommended
-      design (held, couldn't score, rejected, or not scored there).
+      design (held, too noisy to tell, couldn't score, rejected, or not
+      scored there).
 
-    ``crash_table=None`` keeps the earlier behavior (no crash-test check).
+    ``crash_table=None`` keeps the earlier behavior (no crash-test check);
+    ``risk_ratings=None`` skips the high-rated-break exclusion.
     """
     if attack.status != "valid":
         return None
@@ -490,6 +519,10 @@ def suggest_fix_for_attack(
     # robustness, and its apparent survival under a data-loss attack is the
     # SRM-masking artifact (see the docstring).
     candidates = [design for design in candidates if design != "cuped"]
+    # #30: a design that breaks at the smallest amount of a high-rated risk in
+    # the crash test is not a valid fix, however it scored under this attack.
+    high_breaks = set(high_risk_breaks(crash_table, risk_ratings))
+    candidates = [design for design in candidates if design not in high_breaks]
     survivors: list[str] = []
     for design in candidates:
         alt_row = rows_by_design.get(design)
@@ -512,6 +545,44 @@ def suggest_fix_for_attack(
         f"Use {title} — it held against this attack, but it breaks elsewhere "
         "(see the crash test)"
     )
+
+
+# A fallback watch line built from the attack's mechanism is clipped to this
+# many characters (at a word boundary) so the amber note stays one short line.
+WATCH_FALLBACK_CHARS = 120
+
+
+def _shorten(text: str, limit: int = WATCH_FALLBACK_CHARS) -> str:
+    clean = " ".join(str(text or "").split())
+    if len(clean) <= limit:
+        return clean
+    cut = clean[:limit]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(",;:.") + "…"
+
+
+def watch_text(attack: AttackResult) -> str:
+    """What to check in the data to spot this attack (#16/#21).
+
+    The model's ``how_to_detect`` when it gave one; otherwise the attack's
+    mechanism, shortened — a missing detection line never loses the attack.
+    """
+    how = " ".join(str(getattr(attack.idea, "how_to_detect", "") or "").split())
+    return how or _shorten(attack.idea.mechanism)
+
+
+def no_fix_note(attack: AttackResult) -> str:
+    """Amber note when the design broke and no other design is a valid fix.
+
+    "No design avoids this. Watch for it: <how to detect>", plus the
+    attack's ``procedure_fix`` when the model gave one (#16/#21).
+    """
+    note = f"No design avoids this. Watch for it: {watch_text(attack)}"
+    fix = " ".join(str(getattr(attack.idea, "procedure_fix", "") or "").split())
+    if fix:
+        note += f" Procedure fix: {fix}"
+    return note
 
 
 # --------------------------------------------------------------------- propose
@@ -661,6 +732,8 @@ def parse_attacks(
             reject(raw, "default_intensity must be a positive number")
             continue
         seen.add(slug)
+        how_to_detect = raw.get("how_to_detect")
+        procedure_fix = raw.get("procedure_fix")
         ideas.append(
             AttackIdea(
                 slug=slug,
@@ -669,6 +742,16 @@ def parse_attacks(
                 intensity_key=key,
                 default_intensity=default,
                 brief=brief.strip(),
+                # Never a rejection reason (#16/#21): missing or empty simply
+                # stays empty and the card falls back to the mechanism.
+                how_to_detect=(
+                    " ".join(how_to_detect.split())
+                    if isinstance(how_to_detect, str) else ""
+                ),
+                procedure_fix=(
+                    " ".join(procedure_fix.split())
+                    if isinstance(procedure_fix, str) else ""
+                ),
             )
         )
     return ideas, rejected
@@ -766,7 +849,49 @@ def propose_attacks(
         response_format=JSON_RESPONSE_FORMAT,
     )
     if ideas:
-        return ideas, rejected
+        missing = [idea.slug for idea in ideas if not idea.how_to_detect]
+        if not missing:
+            return ideas, rejected
+        # #16/#21: a missing how_to_detect never costs a valid attack. Ask
+        # once more for the same attacks with the field filled in; if it is
+        # still missing (or the retry fails), keep the attacks — the card
+        # falls back to a watch note built from the mechanism.
+        try:
+            retry_ideas, _ = _complete_parsed(
+                nexus,
+                [
+                    *messages,
+                    {
+                        "role": "user",
+                        "content": PROPOSE_DETECT_RETRY_NOTE.format(
+                            slugs=", ".join(missing)
+                        ),
+                    },
+                ],
+                parse=lambda text: parse_attacks(extract_json(text), limit=limit),
+                log=log,
+                step="Red team: propose (retry)",
+                max_tokens=PROPOSE_MAX_TOKENS,
+                retry_note=PROPOSE_RETRY_NOTE,
+                response_format=JSON_RESPONSE_FORMAT,
+            )
+        except Exception:  # noqa: BLE001 - keep the attacks we already have
+            return ideas, rejected
+        by_slug = {idea.slug: idea for idea in retry_ideas}
+        merged: list[AttackIdea] = []
+        for idea in ideas:
+            better = by_slug.get(idea.slug)
+            if better is not None and better.how_to_detect:
+                merged.append(
+                    replace(
+                        idea,
+                        how_to_detect=better.how_to_detect,
+                        procedure_fix=idea.procedure_fix or better.procedure_fix,
+                    )
+                )
+            else:
+                merged.append(idea)
+        return merged, rejected
     retry_ideas, retry_rejected = _complete_parsed(
         nexus,
         [*messages, {"role": "user", "content": PROPOSE_EMPTY_RETRY_NOTE}],
@@ -897,10 +1022,9 @@ def redteam_timings(report: RedTeamReport, log: Any = None) -> dict[str, float]:
 
     ``invent``, ``write`` (wall time of the parallel writer rounds), ``check``
     (validity gate, including retries) and ``score`` (run against every
-    design) come from the report. ``total`` is the whole run; ``sequential`` is
-    the same work one model call at a time (sum of model-call seconds from the
-    routing log plus check + score). Falls back to the routing log when a
-    cached report has no recorded timings.
+    design) come from the report. ``total`` is the whole run — the plain
+    wall-clock total, with no one-model-at-a-time comparison (#8). Falls back
+    to the routing log when a cached report has no recorded timings.
     """
     timings = dict(report.timings or {})
     if log is not None:
@@ -917,17 +1041,30 @@ def redteam_timings(report: RedTeamReport, log: Any = None) -> dict[str, float]:
             )
     timings.setdefault("check", 0.0)
     timings.setdefault("score", 0.0)
-    model_seconds = timings["invent"] + timings["write"]
-    if log is not None:
-        model_seconds = sum(
-            r.seconds
-            for r in log.records
-            if r.step.startswith(("Red team: propose", "Red team: write ", "Red team: retry "))
-        ) or model_seconds
-    timings["sequential"] = model_seconds + timings["check"] + timings["score"]
     if "total" not in timings:
-        timings["total"] = timings["sequential"]
+        timings["total"] = (
+            timings["invent"] + timings["write"] + timings["check"] + timings["score"]
+        )
     return {key: round(float(value), 2) for key, value in timings.items()}
+
+
+def proposal_model(log: Any) -> str | None:
+    """Model Nexus actually served for the attack-proposal call (#14).
+
+    The last "Red team: propose" routing-log record's served model, or None
+    when the log has no such record or only the placeholder "auto" (Nexus did
+    not report which model ran).
+    """
+    if log is None:
+        return None
+    served: str | None = None
+    for record in log.records:
+        if not record.step.startswith("Red team: propose"):
+            continue
+        model = str(record.model or "").strip()
+        if model and model.lower() != "auto":
+            served = model
+    return served
 
 
 def plain_failure_status(error: str | None) -> str:
@@ -977,11 +1114,18 @@ def plain_attack_status(
         return f"Broke the design: {verdict['reason']}"
     if verdict["verdict"] == HELD:
         return "Design held up"
+    if verdict["verdict"] == TOO_NOISY:
+        return f"Too noisy to tell — {verdict['reason']}"
     return f"Couldn't be scored — {verdict['reason']}"
 
 
 def plain_summary(report: RedTeamReport, design_label: str | None = None) -> str:
-    """Lead sentence: how many attacks broke the recommended design."""
+    """Lead sentence: blind spots found in the recommended design (#16/#21).
+
+    Uses the same wording as the results-page headline: attacks that broke
+    the recommended design are "blind spots — things to monitor during your
+    test", not verdicts on the design.
+    """
     total = len(report.attacks)
     label = design_label or report.recommended_design or "the recommended design"
     scored = [attack for attack in report.attacks if attack.status == "valid"]
@@ -998,8 +1142,15 @@ def plain_summary(report: RedTeamReport, design_label: str | None = None) -> str
     if not scored:
         return f"None of the {total} proposed attacks could be scored."
     if broke == 0:
-        return f"None of the {total} attacks broke the recommended design ({label})."
-    return f"{broke} of {total} attacks broke the recommended design ({label})."
+        return (
+            f"No blind spots found: none of the {total} attacks broke the "
+            f"recommended design ({label})."
+        )
+    spots = "blind spot" if broke == 1 else "blind spots"
+    return (
+        f"{broke} {spots} found: things to monitor during your test "
+        f"({broke} of {total} attacks broke the recommended design, {label})."
+    )
 
 
 # ------------------------------------------------------------------- main loop

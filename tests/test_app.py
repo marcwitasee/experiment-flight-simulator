@@ -158,7 +158,7 @@ def _fake_redteam_report():
             "false_positive_rate": 0.05,
             "power": 0.4,
             "ci_coverage": 0.7,
-            "sd_estimate": 0.0,
+            "sd_estimate": 0.02,
             "runtime_s": 1.0,
             "note": "",
         }
@@ -174,7 +174,7 @@ def _fake_redteam_report():
             "false_positive_rate": 0.05,
             "power": 0.8,
             "ci_coverage": 0.95,
-            "sd_estimate": 0.0,
+            "sd_estimate": 0.02,
             "note": "",
         }
         for design in ("user_level", "switchback")
@@ -473,10 +473,22 @@ def test_confirm_moves_to_results_page(fake_nexus):
         "**People influence each other** — share of the lift leaking: "
         "5%, 10%, 20%, 30%, 50%" in math_markdown
     )
+    # #5: the carryover rows say which block length they used.
     assert (
         "**Effect lingers after switching** — share of the effect lingering: "
-        "25%, 50%, 75%" in math_markdown
+        "25%, 50%, 75% (with 1-day turns)" in math_markdown
     )
+    raw_spec = _chart_spec(_charts(math)[0])
+    assert "Carryover (with 1-day turns)" in raw_spec
+    # #15: defaults for failures the plan did not simulate say so.
+    settings = [
+        df.value for df in math.dataframe if "Setting" in getattr(df.value, "columns", [])
+    ][0]
+    values = dict(zip(settings["Setting"], settings["Value"], strict=True))
+    assert values["Spillover leak (default)"] == "0.3"
+    assert values["Carryover (default)"] == "0.5"
+    assert values["Peeking looks (default)"] == "not simulated"
+    assert values["SRM loss (default)"] == "not simulated"
     assert any("Carryover is approximated" in i.value for i in math.info)
     assert any("Designs: Shared supply" in c.value for c in math.caption)
 
@@ -1075,9 +1087,15 @@ def test_redteam_table_receives_the_crash_table(monkeypatch, fake_nexus):
     seen = {}
     real = app_ui.redteam_table_html
 
-    def spy(report, group_label="", crash_table=None):
+    def spy(report, group_label="", crash_table=None, risk_ratings=None):
         seen["crash_table"] = crash_table
-        return real(report, group_label=group_label, crash_table=crash_table)
+        seen["risk_ratings"] = risk_ratings
+        return real(
+            report,
+            group_label=group_label,
+            crash_table=crash_table,
+            risk_ratings=risk_ratings,
+        )
 
     monkeypatch.setattr(app_ui, "redteam_table_html", spy)
     at = AppTest.from_file(APP, default_timeout=60)
@@ -1117,15 +1135,17 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     # Headline and plain-language attack table.
     assert (
         "2 attacks invented · 1 passed our validity check · "
-        "1 broke the recommended design" in markdown_html
+        "1 blind spot found: things to monitor during your test" in markdown_html
     )
     assert 'class="redteam-table"' in markdown_html
     assert "Courier backlog" in markdown_html
     assert "Broke: underestimates the lift by about 30% (bias)" in markdown_html
+    # No valid replacement design: amber watch-for note from the mechanism.
     assert (
-        "No design both holds up and has enough power to detect your effect"
-        in markdown_html
+        "⚠️ No design avoids this. Watch for it: Backlogs slow couriers, so "
+        "treated orders fall." in markdown_html
     )
+    assert "Attacks choose their own strength" in markdown_html
     # Rejected attack is greyed out with a plain reason.
     assert 'class="attack-rejected"' in markdown_html
     assert "“Regional outage”" in markdown_html
@@ -1138,7 +1158,10 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
         assert jargon not in plain_table
     # Nexus timing side box from the routing log.
     assert "How the AI did this (Fireworks Nexus routing)" in markdown_html
-    assert "Invent attacks · strong model" in markdown_html
+    # #14: the row names the model the routing log says actually ran.
+    assert "Invent attacks · strong-model" in markdown_html
+    assert "strong model" not in markdown_html
+    assert "one model, one at a time" not in markdown_html
     assert "3.0 s" in markdown_html
     assert "Write 2 simulations · fast models, in parallel" in markdown_html
     assert "4.2 s" in markdown_html
@@ -1206,11 +1229,40 @@ def test_peeking_sweep_heading_uses_plain_words(monkeypatch):
     assert not at.exception
     math = [e for e in at.expander if e.label.startswith("Raw numbers, sweeps")][0]
     math_markdown = "\n".join(m.value for m in math.markdown)
+    # FULL_FIELDS runs a 21-day test, so 28 looks is dropped (#12): the heading
+    # lists exactly what was swept.
     assert (
-        "**Stopping early when it looks good** — number of looks over the test: 2, 4, 7, 14, 28"
+        "**Stopping early when it looks good** — number of looks over the test: 2, 4, 7, 14"
         in math_markdown
     )
+    assert "2, 4, 7, 14, 28" not in math_markdown
     assert "peek_daily" not in math_markdown
+
+
+def test_carryover_sweep_plots_only_switchback_and_states_the_block_rule(fake_nexus):
+    """#19: carryover applies to switchback only; #28: a one-line reason."""
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _start_intake(at)
+    _run_intake_to_results(at)
+
+    assert not at.exception
+    math = [e for e in at.expander if e.label.startswith("Raw numbers, sweeps")][0]
+    specs = [_chart_spec(chart) for chart in _charts(math)]
+    share_specs = [spec for spec in specs if "Share (%)" in spec]
+    # Spillover (both designs) and carryover (switchback only).
+    assert len(share_specs) == 2
+    both = [spec for spec in share_specs if "User-level" in spec]
+    assert len(both) == 1  # spillover still shows both designs
+    carryover = next(spec for spec in share_specs if spec not in both)
+    assert "Switchback" in carryover and "User-level" not in carryover
+    # The block-length recommendation carries its one-line reason.
+    captions = [c.value for c in math.caption]
+    assert any(
+        c.startswith("Recommended ") and "lowest bias" in c
+        and "turns of each version" not in c
+        for c in captions
+    )
 
 
 def test_llm_switchback_dropped_above_group_cap_skips_block_sweep(monkeypatch):
@@ -1256,6 +1308,17 @@ def test_routing_log_includes_red_team_steps_on_the_run_that_clicks_it(
     steps = list(log_tables[0]["Step"])
     assert "Red team: propose" in steps
     assert steps[-1].startswith("Red team")
+    # #11/#29: everything renders exactly once on the run that clicks the
+    # button — one Downloads section, one Routing log heading, one log table.
+    assert [h.value for h in at.header].count("Downloads") == 1
+    assert [s.value for s in at.subheader].count("Routing log") == 1
+    assert len(log_tables) == 1
+    # One Downloads section holds both download buttons and the language choice.
+    download_labels = [str(b.proto.label) for b in at.get("download_button")]
+    assert len(download_labels) == 2
+    assert any("pre-registration" in label for label in download_labels)
+    assert any("plain-language report" in label for label in download_labels)
+    assert [r.label for r in at.radio].count("Report language / Idioma del informe") == 1
 
 
 def test_simulation_timings_survive_cached_reruns(fake_nexus):
