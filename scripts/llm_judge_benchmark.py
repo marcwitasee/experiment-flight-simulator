@@ -34,8 +34,8 @@ call, and a rerun skips entries already present (pass --force or
 JSON at the end (or with --report-only).
 
 Inputs: `--results` defaults to the integration-build benchmark JSON if it
-exists (docs/benchmark-comparison-2026-12-18-integration.json), else
-docs/benchmark-comparison-2026-12-18.json.
+exists (docs/benchmarks/benchmark-comparison-2026-12-18-integration.json), else
+docs/benchmarks/benchmark-comparison-2026-12-18.json.
 
 Not part of the app; an evaluation aid only.
 """
@@ -68,11 +68,11 @@ from experiment_flight_sim.nexus import DEFAULT_MAX_TOKENS, NexusClient  # noqa:
 
 DEFAULT_SCENARIOS = ROOT / "docs" / "benchmark-scenarios.md"
 RESULTS_CANDIDATES = (
-    ROOT / "docs" / "benchmark-comparison-2026-12-18-integration.json",
-    ROOT / "docs" / "benchmark-comparison-2026-12-18.json",
+    ROOT / "docs" / "benchmarks" / "benchmark-comparison-2026-12-18-integration.json",
+    ROOT / "docs" / "benchmarks" / "benchmark-comparison-2026-12-18.json",
 )
-DEFAULT_OUT_JSON = ROOT / "docs" / "benchmark-llm-judge-2026-12-18.json"
-DEFAULT_REPORT = ROOT / "docs" / "benchmark-llm-judge-2026-12-18.md"
+DEFAULT_OUT_JSON = ROOT / "docs" / "benchmarks" / "benchmark-llm-judge-2026-12-18.json"
+DEFAULT_REPORT = ROOT / "docs" / "benchmarks" / "benchmark-llm-judge-2026-12-18.md"
 ARMS = ("a", "b", "c")
 ARM_LABELS = {
     "a": "Power calculator + user-level",

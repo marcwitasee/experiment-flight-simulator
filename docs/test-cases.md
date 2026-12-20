@@ -2,7 +2,7 @@
 
 Paste-and-check scenarios for the deployed/local app. Each has the prompt to
 paste into the intake chat and what should happen. These exercise the UI and
-engine by hand; the stats lead's benchmark scenarios (15–20, 5 golden) are a
+engine by hand; the stats lead's benchmark scenarios (17, S1–S5 golden) are a
 separate, hand-labeled set for the agent benchmark scorer (`docs/benchmark-scenarios.md`).
 
 **What is deterministic vs model-dependent.** Plain code owns the UI structure
@@ -31,11 +31,9 @@ stable part.
 `novelty` failure mode is cut and stays a placeholder (not planned, not in the
 grid); the engine models count metrics (binary/amount are recorded but
 approximate, with a caption); red-team fix suggestions name a surviving
-simulated design rather than re-tuning parameters; the "skip the first day"
-washout suggestion is not simulated yet; with very many clusters and few users
-per cluster (TC3: 1,200 companies, 15,000 users) a Monte Carlo run can draw an
-empty cluster, which makes `geo.estimate` divide 0 by 0 and can show a NaN
-`bias_pct` in the raw results table (engine edge bug, see TC3).
+simulated design that has at least 80% power to detect the effect (no
+parameter re-tuning); the "skip the first day" washout suggestion is not
+simulated yet; the `n_users` input caps at 1,000,000.
 
 Run order tip: restart/reboot the app before the first case. The app opens on
 the landing page; click **Start crash-testing your experiment** to open the
@@ -157,10 +155,11 @@ wanted."; if asked how often results will be checked, say "Only at the end" or
   (after Show the math); content-width button "Run red team"; after running: headline "N attacks
   invented · M passed our validity check · K broke the recommended design",
   table columns What could go wrong / What it did to the recommended design /
-  Fix or note (a fix names a surviving simulated design, or "No simulated
-  design held — treat as a remaining risk"), and the purple timing box "How the
-  AI did this (Fireworks Nexus routing)" with the per-step times, the served
-  proposal model on the first row, and a plain Total.
+  Fix or note (a fix names a surviving simulated design with at least 80%
+  power, or "No design both holds up and has enough power to detect your
+  effect"), and the purple timing box "How the AI did this (Fireworks Nexus
+  routing)" with the per-step times, the served proposal model on the first
+  row, and a plain Total.
   "Technical details" expander holds ranked attacks, raw results per attack ×
   design, rejected attacks, and attack-writing time by served model.
 - **Show the math (collapsed, above Red team).** Header **Show the math**;
@@ -280,11 +279,9 @@ out switchback; many clusters (1,200); count metric; facts-only intake.
   print "cluster test"): 1,200 clusters; approximate (200 runs) none bias
   ≈ 0, power ≈ 0.6–0.7, so the no-failure cell should be green **Works**;
   spillover Never breaks (whole companies in one arm); carryover **Doesn't
-  apply**. Known edge bug: with 1,200 companies and 15,000 users, an empty
-  company can appear in a simulated run and `geo.estimate` then divides 0/0,
-  so the raw results table can show a NaN `bias_pct` for geo (the crash-test
-  verdicts mostly survive because they skip non-finite bias, but the row is
-  visibly odd). Note it rather than treating it as a UI regression.
+  apply**. With 1,200 companies and 15,000 users a simulated run can draw an
+  empty company; `geo.estimate` treats a cluster with zero units as absent
+  instead of dividing 0/0, so the raw results table shows finite numbers.
 - **Recommendation (model-dependent).** Names splitting whole companies and
   analyzing at the company level; mentions cluster count/power; no
   `user_level`/`cuped`/`switchback` rows.

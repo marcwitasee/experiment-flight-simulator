@@ -2,8 +2,8 @@
 
 Arm (c) rerun on all 17 scenarios after the stats-friday/saturday merges and
 the UI work. Arms (a) and (b) are reused from the cuped-gated run. Report:
-`docs/benchmark-comparison-2026-12-19-main.md`; raw JSON alongside; console
-log: `docs/benchmark-run-log-2026-12-19-main.txt`. Started 21:14:58 UTC,
+`docs/benchmarks/benchmark-comparison-2026-12-19-main.md`; raw JSON alongside; console
+log: `docs/benchmarks/benchmark-run-log-2026-12-19-main.txt`. Started 21:14:58 UTC,
 ~26 min wall, 131 Nexus calls, 690k tokens, no errors, no LLM fallbacks.
 
 ## Headline

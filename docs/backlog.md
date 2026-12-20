@@ -68,7 +68,7 @@ Open (need a decision):
   positives (bias stays ~0), so the default view is flat and uninformative;
   consider FPR as the default measure for the peeking chart only (you chose
   bias as the default overall).
-- See `docs/benchmark-run-notes-2026-12-19-main.md` for the card issues
+- See `docs/benchmarks/benchmark-run-notes-2026-12-19-main.md` for the card issues
   (noise quoted as bias, S15 sign flip, S17 block-length mismatch).
 
 ## Pre-submit (Sun Dec 20) — from `docs/build-plan.md`
@@ -121,7 +121,7 @@ Open (need a decision):
 
 ## Benchmark rerun — 2026-12-19 `main` (`8e99cdf`)
 
-Full audit: `docs/benchmark-run-notes-2026-12-19-main.md`. Ours: right design
+Full audit: `docs/benchmarks/benchmark-run-notes-2026-12-19-main.md`. Ours: right design
 12/17 (71%), main risk 8/14, wrong decisions 8/17 (47%) — plain LLM 41%,
 power calculator 82%. New issues from this run (owners in the notes):
 - Recommend presents Monte Carlo noise in a no-failure cell as a real error
@@ -137,8 +137,8 @@ power calculator 82%. New issues from this run (owners in the notes):
 
 ## Benchmark findings — 2026-12-18/19
 
-Source: `docs/benchmark-comparison-2026-12-19-cuped-gated.md` (latest) and
-`docs/benchmark-comparison-2026-12-18*.md` (history). 17 scenarios; a wrong
+Source: `docs/benchmarks/benchmark-comparison-2026-12-19-cuped-gated.md` (latest) and
+`docs/benchmarks/benchmark-comparison-2026-12-18*.md` (history). 17 scenarios; a wrong
 decision = the design is not in the accepted set OR the answer key's main risk
 is missed.
 
@@ -152,7 +152,7 @@ is missed.
   build: CUPED recommended without pre-period data) → 10/17 (CUPED gated on
   the new `pre_period_data` intake fact). No LLM fallbacks in the last two
   runs.
-- LLM-judge cross-check (`docs/benchmark-llm-judge-2026-12-18.md`, first
+- LLM-judge cross-check (`docs/benchmarks/benchmark-llm-judge-2026-12-18.md`, first
   run): right-design verdicts agree 17/17 for ours; the keyword rubric is
   more generous on "main risk flagged" for ours (judge 50% vs keyword 71%)
   and for plain LLM (57% vs 86%).
@@ -199,5 +199,5 @@ is missed.
 - **No hard cap on `n_users`**.
 - **Demo script / README**: fill the `[BENCHMARK: …]` placeholders and the
   README evaluation numbers from the final benchmark run. **Done** — branch
-  `overnight-fixes`, from `docs/benchmark-comparison-2026-12-19-main.md`
+  `overnight-fixes`, from `docs/benchmarks/benchmark-comparison-2026-12-19-main.md`
   (re-fill if the benchmark is rerun after more fixes).

@@ -104,8 +104,8 @@ from experiment_flight_sim.sweeps import (  # noqa: E402
 )
 
 DEFAULT_SCENARIOS = ROOT / "docs" / "benchmark-scenarios.md"
-DEFAULT_RESULTS = ROOT / "docs" / "benchmark-comparison-2026-12-18.json"
-DEFAULT_REPORT = ROOT / "docs" / "benchmark-comparison-2026-12-18.md"
+DEFAULT_RESULTS = ROOT / "docs" / "benchmarks" / "benchmark-comparison-2026-12-18.json"
+DEFAULT_REPORT = ROOT / "docs" / "benchmarks" / "benchmark-comparison-2026-12-18.md"
 DEFAULT_RUNS = 200
 DEFAULT_SEED = 42
 MAX_INTAKE_TURNS = 14
@@ -2917,18 +2917,18 @@ def build_report(
     add("# Rerun on a new build: reuse cached arms, re-run arm c, compare to a prior run")
     add(
         'PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py '
-        "--results docs/benchmark-comparison-2026-12-18-integration.json "
-        "--report docs/benchmark-comparison-2026-12-18-integration.md "
-        "--compare-to docs/benchmark-comparison-2026-12-18.json "
+        "--results docs/benchmarks/benchmark-comparison-2026-12-18-integration.json "
+        "--report docs/benchmarks/benchmark-comparison-2026-12-18-integration.md "
+        "--compare-to docs/benchmarks/benchmark-comparison-2026-12-18.json "
         '--label "integration build (eng-lead-integration)"'
     )
     add("")
     add("# Regenerate only the markdown report from the raw JSON")
     add(
         'PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py --report-only '
-        "--results docs/benchmark-comparison-2026-12-18-integration.json "
-        "--report docs/benchmark-comparison-2026-12-18-integration.md "
-        "--compare-to docs/benchmark-comparison-2026-12-18.json"
+        "--results docs/benchmarks/benchmark-comparison-2026-12-18-integration.json "
+        "--report docs/benchmarks/benchmark-comparison-2026-12-18-integration.md "
+        "--compare-to docs/benchmarks/benchmark-comparison-2026-12-18.json"
     )
     add("```")
     add("")

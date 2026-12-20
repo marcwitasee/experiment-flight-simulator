@@ -1,6 +1,6 @@
-# Experiment Flight Simulator — one-page spec
+# Preflight Lab — one-page spec
 
-Dec 13, 2026 · @Someone
+Dec 13, 2026 (updated Dec 20, 2026) · Mayarak Quintero and Marc Richardson
 
 ## Pitch
 
@@ -67,14 +67,14 @@ CSV calibration (`calibrate(df)`) is a stretch item and is not built.
 
 ## Designs
 
-Two designs are must-haves for the Wednesday MVP; two more are added Thursday to Saturday only after passing validation.
+All four designs are built and pass validation (the first two were the Wednesday MVP; geo and CUPED were added later only after passing validation).
 
-| Design | Randomization unit | Estimator and standard errors | Priority |
+| Design | Randomization unit | Estimator and standard errors | Status |
 | --- | --- | --- | --- |
-| User-level | Individual users, 50/50 | Difference in means, robust SEs | Must-have |
-| Switchback | Region × day block (`block_days`, default 1) | Difference in block means, SEs clustered by region × block | Must-have |
-| Geo / cluster | Whole regions, 10 vs. 10 | Cluster-level difference in means, cluster-robust SEs with small-sample correction (t with G−1 df) | Stretch |
-| CUPED (analysis option) | Same as user-level | Adjusts for each user's pre-period orders to cut variance | Stretch |
+| User-level | Individual users, 50/50 | Difference in means, robust SEs | Built (MVP) |
+| Switchback | Region × day block (`block_days`, default 1) | Difference in block means, SEs clustered by region × block | Built (MVP) |
+| Geo / cluster | Whole regions, 10 vs. 10 | Cluster-level difference in means, cluster-robust SEs with small-sample correction (t with G−1 df) | Built (stretch) |
+| CUPED (analysis option) | Same as user-level | Adjusts for each user's pre-period orders to cut variance; offered only when the user has pre-period data on the same users | Built (stretch) |
 
 ## Failure modes
 
@@ -89,8 +89,10 @@ Each failure mode is a separate step that alters the synthetic data.
   design stops giving the right answer. The grid cell itself runs at the
   default intensity, and the sweep reuses that grid row for the default point.
 - **Block length is tested, not chosen.** When switchback is in the plan, its
-  carryover bias is swept over 1, 2, 3 and 7-day blocks; the shortest unbiased
-  block length (or a washout note) is recommended.
+  carryover bias is swept over 1, 2, 3 and 7-day blocks (only blocks that fit
+  the test length, `days >= 2 × block`); the block length with the lowest bias
+  is recommended (ties go to the shorter length), with a washout note when even
+  that length is outside the noise-aware limit.
 - **The agent pushes back.** If the standard-practice design is biased under
   the risks, the recommendation says so in plain language and names a design
   that survives.
@@ -98,7 +100,7 @@ Each failure mode is a separate step that alters the synthetic data.
 | Failure mode | How it is simulated | Setting (default) | Priority |
 | --- | --- | --- | --- |
 | Spillover | Treated demand ties up shared couriers; control users in the same region see longer delivery times and order less | Swept 5–50% of the treatment lift leaking to same-region control users (30% default); chosen by Plan when users share a resource | Must-have |
-| Sample ratio mismatch | Assignment logging fails for some treatment users, skewed toward low-activity users | 5% of low-activity treatment users missing. Plan may choose it when some treated users cannot get the change; otherwise shown as a guardrails bar/note, not a grid column (it breaks every design the same way) | Must-have |
+| Sample ratio mismatch | Assignment logging fails for some treatment users, skewed toward low-activity users | 5% of low-activity treatment users missing. Plan may choose it when some treated users cannot get the change; it runs as a grid row but the results page shows it as a red guardrail card under the crash test rather than a crash-test column (it breaks every design the same way) | Must-have |
 | Peeking | Analyst checks repeatedly and stops at the first p < 0.05 | Swept 2–28 looks over the test (7 looks default); chosen by Plan when results will be read mid-flight | Must-have |
 | Novelty decay | Effect starts high and fades to the true effect | Starts at 3× the true effect, half-life 5 days | Cut (stays a placeholder) |
 | Carryover | Part of a switchback block's effect persists into the next block | Swept 25–75% of the effect lingering (50% default); block length swept 1/2/3/7 days; chosen by Plan for habit-forming, promo or pricing changes | Built |
@@ -106,12 +108,13 @@ Each failure mode is a separate step that alters the synthetic data.
 ## Outputs
 
 - **Metrics per design × failure cell:** bias (% of the true effect), false-positive rate (under a null run), power at the planted +3%, and 95% confidence-interval coverage.
-- **Crash test (break-even grid):** rows are designs, columns are the problems (nothing goes wrong / people influence each other / the effect lingers), with plain labels and column subtitles from the intake's risk ratings. Each cell states in plain words where the design breaks (for example "Breaks past 20% leaking or more makes it misleading", "Never breaks", "Breaks at the smallest amount", "Doesn't apply") with a fix in breaking cells, and is coloured red (breaks at the smallest amount or can't run), amber (breaks past a point or underpowered), green (works / never breaks) or grey (doesn't apply). Guardrail cards for peeking and SRM sit under the grid; the SRM wording follows the intake's risk rating.
-- **Red team card:** attacks invented by a strong model, written as plug-in modules by fast models, validated, and scored against the no-failure baseline of every design. Attacks that break the recommended design get a fix suggestion (a design that held against that attack, or "no simulated design held").
-- **See the math (collapsed):** the plan rationale and notes, the raw grid, the failure-intensity sweep tables, the switchback block-length table and the routing log.
-- **Recommendation:** plain English, at the top of the results page; names the design in plain words, the runtime needed, and the risks that remain. It follows the step rules in `docs/benchmark-scenarios.md` (R0–R13) and avoids jargon. A second-opinion reviewer checks the card against the same rules in one more Nexus call and may revise it.
+- **Results page order:** **Our recommendation** → **Crash test** → **Show the math** → **Red team: we tried to break this recommendation** → **Downloads**, each with its own header and divider.
+- **Crash test (break-even grid, collapsed by default):** rows are designs, columns are the problems (nothing goes wrong / people influence each other / the effect lingers), with plain labels and column subtitles from the intake's risk ratings. Each cell states in plain words where the design breaks (for example "Breaks past 20% leaking or more makes it misleading", "Never breaks", "Breaks at the smallest amount", "Doesn't apply") with a fix in breaking cells, and is coloured red (breaks at the smallest amount or can't run), amber (breaks past a point or underpowered), green (works / never breaks) or grey (doesn't apply or likely low risk for you). Guardrail cards for peeking and SRM sit under the grid; the SRM wording follows the intake's risk rating.
+- **Red team card:** attacks invented by a strong model, written as plug-in modules by fast models, validated, and scored against the no-failure baseline of every design. Attacks that break the recommended design get a fix suggestion: a simulated design that holds against that attack on its own row (no credit for a baseline that already fails) and has at least 80% power to detect the user's effect, or "No design both holds up and has enough power to detect your effect".
+- **Show the math (collapsed):** the plan rationale and notes, the settings, the raw results chart/table, the failure-intensity sweep charts/tables, the switchback block-length chart/table and the routing log.
+- **Recommendation:** plain English, at the top of the results page; names the design in plain words, the runtime needed, and the risks that remain. It follows the step rules in `docs/benchmark-scenarios.md` (R0–R13) and avoids jargon. A second-opinion reviewer checks the card against the same rules in one more Nexus call; it may revise wording only (a revised card must pass the same validation and jargon check; if the reviewer proposes a different design, the original card stays and a disagreement note shows). A grey line under the card reads "Checked by a second model."
 - **Downloads:** a pre-registration doc (hypothesis, primary metric, randomization unit, stopping rule, analysis plan) and a plain-language report in English or Spanish.
-- **Routing log panel:** the model used, seconds and tokens for each agent step (Intake Parse, Plan, Simulate, sweeps, Recommend, Review, Red team).
+- **Routing log panel:** the model used, seconds and tokens for each agent step (Intake, Plan, Simulate, Sweep, Block sweep, Recommend, Review, Red team).
 
 ## Agent flow and Nexus routing
 
@@ -122,7 +125,7 @@ The core flow picks only from the validated library of designs and failure modes
 1. **Intake:** a fast model interviews the user and collects business facts through the intake chat above. It never recommends a design.
 2. **Plan:** a model chooses candidate designs and failure modes from the validated library, with a reason for each included and left-out failure mode. Plain code validates feasibility only (user_level and CUPED only when the change can be assigned per user; switchback needs at least 2 groups and at most 50, and is not used for shared-account or social-ties tests), keeps `none`, sets the preferred (standard-practice) design, and falls back to deterministic facts-to-design rules if the model call fails. Plan sets no intensities and no block length.
 3. **Simulate:** 200 runs per cell in the app (500 in validation and tests), locally in Python. Every planned failure mode with an intensity range is swept over that range, and when switchback is planned, block lengths 1, 2, 3 and 7 days are swept. Stages run in parallel worker processes.
-4. **Recommend:** a model writes the plain-language recommendation, using the results, the plan rationale, the sweep summary and the block-length sweep. A second model then reviews the card against rules R0–R13 and may revise it (the revised card must pass the same validation and jargon check).
+4. **Recommend:** a model writes the plain-language recommendation, using the results, the plan rationale, the sweep summary and the block-length sweep. A second model then reviews the card against rules R0–R13 and may revise its wording (the revised card must pass the same validation and jargon check).
 
 **Red team agent**
 
@@ -130,7 +133,7 @@ The core flow picks only from the validated library of designs and failure modes
 2. Fast models write each attack as a plug-in simulation module, in parallel.
 3. Each module runs through the validation rule below automatically; a module that fails is sent back for a retry.
 4. Valid attacks run against every design and are ranked by the damage they do.
-5. If an attack breaks the recommended design, the app suggests a fix: the first other simulated design that held against that attack, or an honest "no simulated design held" note. (Automatic parameter re-tuning is not built.)
+5. If an attack breaks the recommended design, the app suggests a fix: a simulated design that holds against that attack on its own row and has at least 80% power to detect the user's effect, or "No design both holds up and has enough power to detect your effect". (Automatic parameter re-tuning is not built.)
 
 Every step logs the model, latency and tokens in the routing log panel. Nexus Auto does not expose per-call model choice, so a controlled comparison is not possible; the routing log shows which model Nexus Auto served for each step, and the red team shows an observational per-served-model timing table for the attack-writing step.
 
@@ -149,8 +152,8 @@ The submission shows three kinds of evidence: the engine matches known math, the
 | Check | What it shows | Scores |
 | --- | --- | --- |
 | Engine vs. known math | Simulated power matches the analytic formula; geo precision loss matches the design effect; failure modes move results as expected | Pass/fail in CI |
-| Agent benchmark | 15–20 plain-English scenarios, including traps such as asking for a user-level test under heavy spillover | Field extraction accuracy, right recommendation, cost and speed per model |
-| Baseline comparison | Same scenarios run by (a) a power calculator plus a user-level test, (b) a plain LLM with no simulation, and (c) our system | Right design, wrong-decision rate (headline), duration error |
+| Agent benchmark | 17 hand-labelled plain-English scenarios (S1–S17), including traps such as asking for a user-level test under heavy spillover; plus 5 held-out cases (H1–H5) from real published experiments | Right design, main risk flagged, wrong-decision rate (headline), cost and speed |
+| Baseline comparison | Same scenarios run by (a) a power calculator plus a user-level test, (b) a plain LLM with no simulation, and (c) our system | Right design, wrong-decision rate (headline) |
 
 The answer key is hand-labeled before any arm runs, and it includes easy cases where default practice is correct.
 
@@ -162,16 +165,17 @@ The answer key is hand-labeled before any arm runs, and it includes easy cases w
 - More than one guardrail metric
 - Bayesian analysis
 
-**Open items:** per-transaction baseline period (a per-transaction metric still defaults to a weekly period; deferred), a hard cap on `n_users` size, intake does not yet ask how often results will be checked (the peeking sweep covers 2–28 looks; default 7), and red-team fix suggestions name a surviving design rather than re-tuning parameters.
+**Open items:** per-transaction baseline period (a per-transaction metric still defaults to a weekly period; deferred), a hard cap on `n_users` size (the UI input caps at 1,000,000), intake does not yet ask how often results will be checked (the peeking sweep covers 2–28 looks; default 7), and red-team fix suggestions name a surviving design rather than re-tuning parameters.
 
 **Next steps (pitched, not built):** chat history, an experiments log of past tests, automatic predicted-vs-actual recalibration, 2-hour switchback windows, and hand-built novelty decay.
 
 ## Demo story
 
-A 2–3 minute video in five beats.
+A 2–3 minute video in six beats (full script: `docs/demo-script.md`).
 
-1. **Problem (20 s):** a PM wants to test free delivery; a bad design wastes 4 weeks of traffic and gives the wrong answer.
-2. **Flawed design (30 s):** type the question; the agent's first candidate is a user-level test that looks fine.
-3. **Crash test (45 s):** the matrix shows that splitting customers 50/50 underestimates the lift by about a quarter when couriers are shared.
-4. **Fix (30 s):** the switchback recovers the true effect; the recommendation states the runtime needed.
-5. **Under the hood (30 s):** the red team agent attacks the switchback, and the routing log shows which model Nexus Auto served for each step, with seconds and tokens; the red team also shows an observational per-served-model timing table for the attack-writing step. The line under the recommendation card (`🔎 Checked by a second model.`) shows that another model checked it, and the benchmark comparison slide shows the wrong-decision rate against the baselines.
+1. **Landing (10 s):** the hero, crash-test grid illustration, four "How it works" cards and the Start button.
+2. **Problem (15 s):** a PM wants to test free delivery; a bad design wastes 4 weeks of traffic and gives the wrong answer.
+3. **Flawed design / ask the question (30 s):** type the question; the agent fills the facts and the standard split looks fine.
+4. **Crash test (40 s):** the grid shows that splitting customers 50/50 underestimates the lift by about a quarter when couriers are shared.
+5. **Fix / recommendation (30 s):** the switchback recovers the true effect; the recommendation states the runtime needed.
+6. **Under the hood (40 s):** Show the math charts and routing log, the red team agent attacking the switchback, downloads, and the benchmark comparison slide. The line under the recommendation card (`🔎 Checked by a second model.`) shows that another model checked it.

@@ -2,7 +2,7 @@
   "meta": {
     "generated_at": "2026-12-18T20:59:11+00:00",
     "scenarios_file": "/Users/marcwitasee/Project/experiment_flight_test/.claude/worktrees/agent-a326a4d8efd34801c/docs/benchmark-scenarios.md",
-    "results_file": "/Users/marcwitasee/Project/experiment_flight_test/.claude/worktrees/agent-a326a4d8efd34801c/docs/benchmark-comparison-2026-12-18.json",
+    "results_file": "/Users/marcwitasee/Project/experiment_flight_test/.claude/worktrees/agent-a326a4d8efd34801c/docs/benchmarks/benchmark-comparison-2026-12-18.json",
     "offline": false,
     "model": "auto",
     "arms": [

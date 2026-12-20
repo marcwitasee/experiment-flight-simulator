@@ -34,5 +34,5 @@ started 2026-12-19T21:14:58Z
 [S16] arm c: done in 63.9s
 [S17] arm c: running…
 [S17] arm c: done in 85.9s
-Wrote docs/benchmark-comparison-2026-12-19-main.json
-Wrote docs/benchmark-comparison-2026-12-19-main.md
+Wrote docs/benchmarks/benchmark-comparison-2026-12-19-main.json
+Wrote docs/benchmarks/benchmark-comparison-2026-12-19-main.md

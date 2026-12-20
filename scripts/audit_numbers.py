@@ -323,7 +323,7 @@ def main() -> None:
     if unknown:
         raise SystemExit(f"unknown check(s) {sorted(unknown)}; expected letters a-g")
 
-    print("Experiment Flight Simulator - engine number audit")
+    print("Preflight Lab - engine number audit")
     print(f"defaults: {BASE_SPEC}")
     print(f"n_runs={N_RUNS} (edge cases {EDGE_RUNS}), seed={SEED}")
     if requested:

@@ -1,13 +1,13 @@
 # Demo video script — 2–3 minutes, six beats
 
-Dec 19, 2026 · for Saturday's screen recordings and Sunday's edit.
+Dec 20, 2026 · final script for Sunday's edit.
 
 Main story: **S1, delivery fee in a shared-driver marketplace** (golden case).
 Optional second demo: **S5, B2B SaaS upgrades by company account**.
-Every on-screen label below matches the current app (`app_ui.py`,
-`results_view.py`, `recommend.py`, `redteam.py`); anything that depends on a
-change still landing before the freeze is flagged with **⏳ verify at record
-time**.
+Every on-screen label below matches the final app (`app_ui.py`,
+`results_view.py`, `recommend.py`, `redteam.py`). The product name shown in the
+UI and docs is **Preflight Lab** (the repo and Streamlit app URL keep the
+original `experiment-flight-simulator` name).
 
 Total runtime: **2:45** (2:05 for beats 1–5, 40 s for beat 6). Trim to 2:30
 by cutting the "Show the math" chart tour and one red-team line if needed.
@@ -31,7 +31,7 @@ by cutting the "Show the math" chart tour and one red-team line if needed.
 
 1. **Deploy the final build and reboot the app.** Streamlit Cloud keeps old
    package modules after a push until you click **Manage app → Reboot app**
-   (`docs/deployed-check-2026-12-17.md`, issue 1). Reboot after every push,
+   (`docs/runs/deployed-check-2026-12-17.md`, issue 1). Reboot after every push,
    then load the public URL in a fresh window with no login. The first screen
    is the landing page (hero, crash-test grid illustration, four "How it works"
    cards, and the primary **Start crash-testing your experiment** button with
@@ -41,18 +41,16 @@ by cutting the "Show the math" chart tour and one red-team line if needed.
    and takes roughly 2–3 minutes on Community Cloud (S1 was 185 s in the
    Dec 17 check: Plan ~47 s, Simulate + Sweep + Block sweep ~127 s, Recommend
    ~8 s). Budget a few extra seconds for the review call.
-3. **Know what is landing before the freeze** and confirm each is on the
-   deployed build:
+3. **Confirm the final features are on the deployed build:**
    - The grey line under the recommendation card: `🔎 Checked by a
      second model.` (`review_note_html`; nothing is shown if the
      review call failed). No revised/kept bookkeeping or reasoning;
      that detail stays in the routing log's `Review` row.
    - Plain-language report download (English / Spanish radio + download
-     button). ⏳ verify at record time — confirm the report is on the deployed
-     build.
+     button).
    - Red team fix suggestions for attacks that broke the design (a suggested
-     surviving design, or "No design both holds up and has enough power to
-     detect your effect"). ⏳ verify at record time.
+     surviving design with at least 80% power, or "No design both holds up
+     and has enough power to detect your effect").
 4. **Browser setup:** 100% zoom (or 110% if recording 1080p), light theme
    (checked readable on Cloud; dark mode untested), bookmarks bar hidden,
    cursor visible, notifications off. Use a clean window; do not show the
@@ -60,7 +58,7 @@ by cutting the "Show the math" chart tour and one red-team line if needed.
 5. **Record in clips**, one per beat, so a slow model call or a typo only
    costs one clip. Speed up the simulation wait in editing (see "Editing
    notes").
-6. **Fill the benchmark placeholders** from `docs/benchmark-comparison-*.md`
+6. **Fill the benchmark placeholders** from `docs/benchmarks/benchmark-comparison-*.md`
    (being produced separately) before narration. **Do not invent numbers.**
 
 ---
@@ -68,7 +66,7 @@ by cutting the "Show the math" chart tour and one red-team line if needed.
 ## Beat 1 — Landing (10 s)
 
 **On screen:** the landing page, before clicking anything:
-- the gradient hero: kicker "✈️ Experiment Flight Simulator" and the headline
+- the gradient hero: kicker "✈️ Preflight Lab" and the headline
   **"Test your experiment plan before you run it."**, with the short
   explanation underneath;
 - the crash-test grid illustration next to the hero text;
@@ -275,8 +273,8 @@ reviewer revised or kept the card; that detail is in the routing log's
    - the attack table (what could go wrong → what it did to the recommended
      design → fix or note), including one greyed-out rejected attack with its
      plain reason ("rejected: didn't change the result") and, for a row that
-     broke the design, the suggested surviving design (or "No simulated design
-     held — treat as a remaining risk");
+     broke the design, the suggested surviving design (or "No design both
+     holds up and has enough power to detect your effect");
    - the purple side box **How the AI did this (Fireworks Nexus routing)**:
      "Invent attacks · <served model>" (the model the routing log shows ran
      the proposal call, or "proposal model" when it wasn't reported), "Write N
@@ -296,7 +294,7 @@ reviewer revised or kept the card; that detail is in the routing log's
    **Report language / Idioma del informe** (English / Español) and
    `⬇ Download plain-language report — share the results with your team`.
 5. **Benchmark numbers.** Cut to a simple slide or the README table
-   (source: `docs/benchmark-comparison-2026-12-19-main.md`, 17 hand-labelled
+   (source: `docs/benchmarks/benchmark-comparison-2026-12-19-main.md`, 17 hand-labelled
    scenarios, `main` @ `8e99cdf`):
    - Right design chosen: our system **71%** (12/17) vs default practice
      (power calculator + standard A/B test) **53%** vs plain LLM **65%**.
@@ -356,12 +354,10 @@ teammates share accounts; the crash test shows splitting people 50/50 leaking
 inside an account, and the recommendation says to split whole companies and
 analyze at the company level. Read the live row title while recording.
 
-**⏳ Verify before recording:** this run was *not* re-checked after the geo
-design landed. The Dec 17 deployed check (older build) showed **No runnable
-design** for S5 ("A geo/cluster design also fits this setup; it isn't simulated
-yet."). On the current build geo is a real design, but the Plan model must
-choose it. Rehearse once; if it still shows "No runnable design", either
-redeploy/reboot and retry, or drop this clip and keep the benchmark slide.
+**Rehearse once before recording:** geo is a real design on the final build
+(the Dec 17 deployed check predates it and showed **No runnable design** for
+S5), but the Plan model must still choose it. If it does not on your run,
+retry once or drop this clip and keep the benchmark slide.
 
 **Narration (about 55 words):**
 > "Same flow, different business. A B2B team sells to 1,200 companies, and
@@ -384,12 +380,11 @@ same crash-test logic drives it.
       "Free to try · takes about 2 minutes".
 - [ ] Grey line under the recommendation card reads
       `🔎 Checked by a second model.` on S1.
-- [ ] Plain-language report download visible (English / Español radio) — or
-      note it as not on the deployed build and skip it in Beat 6.
+- [ ] Plain-language report download visible (English / Español radio).
 - [ ] Red-team fix suggestions visible in the attack table.
 - [ ] Warm-up S1 run done; confirmed the live S1 numbers for Beat 4
       (70% / ~27% low / 10% leak) and the card wording.
-- [ ] Benchmark placeholders filled from `docs/benchmark-comparison-*.md`.
+- [ ] Benchmark placeholders filled from `docs/benchmarks/benchmark-comparison-*.md`.
 - [ ] Clips recorded (one file each, 1080p, cursor visible, no browser chrome):
   - [ ] `01_landing` — 10 s hero, How it works cards, Start button.
   - [ ] `02_problem` — 15 s title card or landing page held still.
@@ -448,4 +443,4 @@ same crash-test logic drives it.
   differ by a point or two. Read the live cell text while recording and adjust
   the voice-over. Never read a number the screen does not show, and never
   invent a benchmark number — use the placeholders until
-  `docs/benchmark-comparison-*.md` is filled in.
+  `docs/benchmarks/benchmark-comparison-*.md` is filled in.

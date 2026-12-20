@@ -1,4 +1,4 @@
-"""Streamlit entry point for the Experiment Flight Simulator.
+"""Streamlit entry point for Preflight Lab.
 
 The UI lives in ``experiment_flight_sim.app_ui`` and is imported only when
 Streamlit runs this script (``__name__ == "__main__"``). Spawned simulation

@@ -1,4 +1,4 @@
-# Experiment Flight Simulator
+# Preflight Lab
 
 [![CI](https://github.com/marcwitasee/experiment-flight-simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/marcwitasee/experiment-flight-simulator/actions/workflows/ci.yml)
 
@@ -108,8 +108,8 @@ question only, and (c) this app's full pipeline (intake → plan → simulation
 + sweeps → recommendation + second-model check). A decision is wrong when the
 design is not in the answer key's accepted set or the key's main risk is
 missed. Latest run (`main` @ `8e99cdf`, 2026-12-19,
-[report](docs/benchmark-comparison-2026-12-19-main.md),
-[run notes](docs/benchmark-run-notes-2026-12-19-main.md)):
+[report](docs/benchmarks/benchmark-comparison-2026-12-19-main.md),
+[run notes](docs/benchmarks/benchmark-run-notes-2026-12-19-main.md)):
 
 | Arm | Right design | Main risk flagged | Wrong-decision rate |
 | --- | --- | --- | --- |
@@ -161,9 +161,11 @@ red build.
 | --- | --- | --- |
 | Statistical | Each design × failure cell, fixed seeds, 500 runs | No failure: bias < 5% of true effect, CI coverage 93–97%. Null: false-positive rate 3–7%. Each failure moves results in the expected direction |
 | Agent | The 5 golden questions | Spec JSON has every required field; recommendation names the expected design |
-| End to end | Golden question 1 in the deployed app | Runs in under 60 seconds and the crash test renders |
+| End to end | Golden question 1 in the deployed app | The crash test renders (on Community Cloud the full run takes ~2–3 minutes) |
 
-Demo speed target: the default grid finishes in under 30 seconds.
+Demo speed target: the default grid finishes in under 30 seconds (the real
+200-run grid takes ~2–3 minutes on Community Cloud; the demo video time-lapses
+the wait).
 
 Manual paste-and-check scenarios for the app (intake, conflicts, defaults,
 both demo stories) live in [docs/test-cases.md](docs/test-cases.md).
@@ -176,10 +178,23 @@ both demo stories) live in [docs/test-cases.md](docs/test-cases.md).
 | `src/experiment_flight_sim/app_ui.py` | Streamlit UI: landing page (hero, "How it works" cards, Start button), chat intake below the hero, 5-step bar, confirm card, then the results workspace (recommendation card + "Checked by a second model." line, crash test, Show the math with charts and table details, routing log, red team card, downloads) |
 | `src/experiment_flight_sim/` | Simulation engine (`simulation.py`, `engine.py`, `data.py`), designs (`designs/`: user_level, switchback, geo, cuped), failure plug-ins (`failures/`), validation, sweeps and block-length sweep (`sweeps.py`), analytic power check (`analytic.py`), intake (`intake.py`), Plan step (`plan.py`), crash-test wording and guardrails (`summary.py`), results-page rendering (`results_view.py`), labels (`labels.py`), recommendation and second-opinion review (`recommend.py`), red team (`redteam.py`, `redteam_score.py`, `redteam_sandbox.py`), plain-language report EN/ES (`report.py`), Nexus client, routing log |
 | `tests/` | Contract, design (incl. CUPED), failure, sweep, summary, results-view, red-team, Plan, routing, intake, recommendation/review, report, app, and Nexus tests (offline) |
-| `docs/spec.md` | Product spec: pitch, scenarios, intake, designs, failure modes, agent flow, evaluation |
+| `scripts/` | Evaluation harnesses: `benchmark_baseline.py` (S1–S17 arms a/b/c), `heldout_harness.py` (H1–H5 arms b/c), `llm_judge_benchmark.py` (LLM-judge cross-check), `live_smoke_harness.py`, `live_redteam_harness.py`, `audit_numbers.py` |
+| `docs/README.md` | Index of all documentation |
+| `docs/spec.md` | Product spec: pitch, scenarios, intake, designs, failure modes, outputs, agent flow, evaluation |
 | `docs/build-plan.md` | Roles, day-by-day schedule, testing, evaluation, stretch features |
-| `docs/interface-contract.md` | `run_simulation` signature, spec keys, returned columns, plug-in rules |
+| `docs/interface-contract.md` | `run_simulation` signature, spec keys, returned columns, sweep layers, plug-in rules |
+| `docs/plain-language.md` | Wording and verdict rules for the results page |
+| `docs/red-team-spec.md` | Red team agent: propose → write → validate → score → fix suggestion |
+| `docs/benchmark-scenarios.md` | The 17 hand-labelled S1–S17 evaluation scenarios and answer key |
+| `docs/held-out-scenarios.md` | The locked H1–H5 held-out cases (real published experiments) |
+| `docs/test-cases.md` | Manual paste-and-check app test cases |
+| `docs/demo-script.md` | Demo video script with the final benchmark numbers |
+| `docs/backlog.md` | Open items, decisions needed, benchmark findings |
+| `docs/benchmarks/` | Dated benchmark reports, raw JSON, run logs/notes, LLM-judge cross-check, held-out report |
+| `docs/runs/` | Dated app run records (audit, golden run, deployed check, live smoke test) |
 | `docs/decisions/` | Short decision records (ADR-style) |
+| `docs/mockups/` | Results-page mockups |
+| `docs/archive/` | Superseded planning notes |
 | `HANDOFF.md` | Shift-by-shift handoff log (newest first) |
 
 ## Getting started

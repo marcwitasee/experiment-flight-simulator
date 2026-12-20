@@ -73,8 +73,8 @@ from benchmark_baseline import (  # noqa: E402
 )
 
 DEFAULT_SCENARIOS = ROOT / "docs" / "held-out-scenarios.md"
-DEFAULT_RESULTS = ROOT / "docs" / "held-out-comparison-2026-12-20.json"
-DEFAULT_REPORT = ROOT / "docs" / "held-out-comparison-2026-12-20.md"
+DEFAULT_RESULTS = ROOT / "docs" / "benchmarks" / "held-out-comparison-2026-12-20.json"
+DEFAULT_REPORT = ROOT / "docs" / "benchmarks" / "held-out-comparison-2026-12-20.md"
 ARMS = ("b", "c")
 LOCK_NOTE = "Locked by Mayarak on 2026-12-20 11:18 AM (Mexico City), before any run"
 

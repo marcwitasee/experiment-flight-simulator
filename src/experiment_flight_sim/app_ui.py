@@ -1,4 +1,4 @@
-"""Streamlit app for the Experiment Flight Simulator.
+"""Streamlit app for Preflight Lab.
 
 Two stages:
 
@@ -143,7 +143,7 @@ def _field_list(names) -> str:
     return ", ".join(FIELD_LABELS[name] for name in names if name in FIELD_LABELS)
 
 
-# Plain descriptions for the sweep headings in "See the math" (no raw keys).
+# Plain descriptions for the sweep headings in "Show the math" (no raw keys).
 SWEEP_PARAM_LABELS = {
     "spillover_leak": "share of the lift leaking",
     "peek_daily": "number of looks over the test",
@@ -430,7 +430,7 @@ _HERO_ART = (
 LANDING_HTML = """
 <div class="efs-hero">
   <div class="efs-hero-text">
-    <div class="efs-hero-kicker">✈️ Experiment Flight Simulator</div>
+    <div class="efs-hero-kicker">✈️ Preflight Lab</div>
     <h1 class="efs-hero-title">Test your experiment plan before you run it.</h1>
     <p class="efs-hero-sub">Describe the experiment you're considering — the
     change, who it reaches, and how you'll measure success. I'll ask a few
@@ -500,7 +500,7 @@ def _render_routing_log(logs) -> None:
 
 def main() -> None:
     st.set_page_config(
-        page_title="Experiment Flight Simulator",
+        page_title="Preflight Lab",
         page_icon="✈️",
         layout="wide",
     )
@@ -510,7 +510,7 @@ def main() -> None:
     # The landing hero stays on screen once the chat opens below it; the
     # results page keeps its own compact question summary instead.
     if st.session_state["stage"] not in ("landing", "intake"):
-        st.title("Experiment Flight Simulator")
+        st.title("Preflight Lab")
     if st.session_state["stage"] in ("landing", "intake"):
         st.markdown(LANDING_HTML, unsafe_allow_html=True)
 

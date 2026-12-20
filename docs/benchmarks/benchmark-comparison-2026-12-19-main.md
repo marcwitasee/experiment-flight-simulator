@@ -1,10 +1,10 @@
-# Benchmark baseline comparison — 2026-12-18 — integration build (eng-lead-integration)
+# Benchmark baseline comparison — 2026-12-18 — main after stats-friday/saturday + UI
 
 The 17 hand-labeled scenarios in `docs/benchmark-scenarios.md` (S1–S17, S1–S5 golden) run through three arms: (a) a standard two-sample power calculator that always recommends a user-level test, (b) a plain Nexus Auto LLM call with the question text only, and (c) our system (intake chat → plan → Monte Carlo simulation + sweeps → recommendation).
 
-Run metadata: label=integration build (eng-lead-integration) · branch=benchmark-integration · commit=585ad8c · offline=False · n_runs/cell=200 · seed=42 · models served=deepseek-v4p1-flash-1214, deepseek-v4p1-flash-1214-ultrafast, glm-5p3 · generated 2026-12-19T04:36:30+00:00 · raw JSON: `benchmark-comparison-2026-12-18-integration.json`.
+Run metadata: label=main after stats-friday/saturday + UI · branch=main · commit=8e99cdf · offline=False · n_runs/cell=200 · seed=42 · models served=deepseek-v4p1-flash-1214, deepseek-v4p1-flash-1214-ultrafast, glm-5p3 · generated 2026-12-19T21:15:04+00:00 · raw JSON: `benchmark-comparison-2026-12-19-main.json`.
 
-Integration build: CUPED is a real design and Plan keeps it for user-level targeting; Plan/Recommend/Review retry once with double the token cap; a second-opinion Review step runs after Recommend and its revised card is adopted; wording/guardrail updates. Arms (a) and (b) are reused from the first run (deterministic / independent of our code); arm (c) re-run on this build.
+CUPED realism, fix suggestions (limits + power), reviewer wording-only, confirm card ready flag, per-period n_users basis, CUPED never chosen for SRM
 
 ## Headline
 
@@ -12,7 +12,7 @@ Integration build: CUPED is a real design and Plan keeps it for user-level targe
 | --- | --- | --- | --- | --- |
 | (a) Power calculator + user-level | 9/17 (53%) | 2/14 (14%) | **14/17 (82%)** | 2/3 |
 | (b) Plain LLM (Nexus Auto, question only) | 11/17 (65%) | 12/14 (86%) | **7/17 (41%)** | 0/3 |
-| (c) Ours (full app pipeline) | 8/17 (47%) | 10/14 (71%) | **11/17 (65%)** | 0/3 |
+| (c) Ours (full app pipeline) | 12/17 (71%) | 8/14 (57%) | **8/17 (47%)** | 0/3 |
 
 **Scoring rubric (same for all three arms; see `score_scenario` in `scripts/benchmark_baseline.py`):**
 
@@ -22,21 +22,22 @@ Integration build: CUPED is a real design and Plan keeps it for user-level targe
 
 ## What changed vs the previous run
 
-Previous run: label=n/a · branch=n/a · commit=n/a · generated 2026-12-18T20:45:56+00:00 · raw JSON: `benchmark-comparison-2026-12-18.json`.
+Previous run: label=integration build + CUPED pre-period gating · branch=eng-lead-integration · commit=50352bb · generated 2026-12-19T04:43:17+00:00 · raw JSON: `benchmark-comparison-2026-12-19-cuped-gated.json`.
 
 | Arm | Right design (prev → now) | Main risk flagged (prev → now) | Wrong decisions (prev → now) |
 | --- | --- | --- | --- |
 | (a) Power calculator + user-level | 9/17 → 9/17 | 2/14 → 2/14 | **14 → 14** |
 | (b) Plain LLM (Nexus Auto, question only) | 11/17 → 11/17 | 12/14 → 12/14 | **7 → 7** |
-| (c) Ours (full app pipeline) | 10/17 → 8/17 | 10/14 → 10/14 | **9 → 11** |
+| (c) Ours (full app pipeline) | 9/17 → 12/17 | 11/14 → 8/14 | **10 → 8** |
 
 Per-scenario flips (design, right design, risk flag, wrong decision):
 
-- S4 (arm c): design user_level → cuped; right design True → False; wrong decision no → YES
-- S6 (arm c): design geo → switchback
-- S11 (arm c): design user_level → cuped; right design True → False; wrong decision no → YES
-- S13 (arm c): design geo → cuped
-- S16 (arm c): design user_level → cuped
+- S4 (arm c): design switchback → user_level; right design False → True; wrong decision YES → no
+- S8 (arm c): risk flagged True → False; wrong decision no → YES
+- S9 (arm c): design user_level → cuped; right design False → True; wrong decision YES → no
+- S12 (arm c): risk flagged True → False
+- S13 (arm c): design switchback → user_level; right design False → True; wrong decision YES → no
+- S17 (arm c): risk flagged True → False
 
 Arm (c) fallbacks/errors in this run: none.
 
@@ -47,30 +48,30 @@ Arm (c) fallbacks/errors in this run: none.
 | S1 | switchback | spillover | user_level | no | **YES** | user_level | yes | **YES** | switchback | yes | no |
 | S2 | user_level | none | user_level | none ok | no | user_level | spurious | no | user_level | spurious | no |
 | S3 | switchback | spillover | user_level | no | **YES** | switchback | yes | no | switchback | yes | no |
-| S4 | user_level | underpowered | user_level | yes | no | cuped | yes | **YES** | cuped | yes | **YES** |
-| S5 | geo | spillover | user_level | no | **YES** | geo | yes | no | geo | yes | no |
+| S4 | user_level | underpowered | user_level | yes | no | cuped | yes | **YES** | user_level | yes | no |
+| S5 | geo | spillover | user_level | no | **YES** | geo | yes | no | geo | no | **YES** |
 | S6 | user_level | carryover | user_level | no | **YES** | cuped | yes | **YES** | switchback | yes | **YES** |
 | S7 | user_level | peeking | user_level | no | **YES** | user_level | yes | no | user_level | yes | no |
 | S8 | switchback | underpowered, day_of_week | user_level | yes | **YES** | switchback | yes | no | switchback | no | **YES** |
-| S9 | cuped | none | user_level | none ok | **YES** | cuped | spurious | no | user_level | spurious | **YES** |
+| S9 | cuped | none | user_level | none ok | **YES** | cuped | spurious | no | cuped | spurious | no |
 | S10 | switchback, geo | spillover | user_level | no | **YES** | switchback | yes | no | switchback | yes | no |
-| S11 | user_level | srm | user_level | no | **YES** | user_level | yes | no | cuped | yes | **YES** |
-| S12 | user_level | spillover | user_level | no | **YES** | cuped | no | **YES** | switchback | yes | **YES** |
-| S13 | user_level | none | user_level | spurious | no | user_level | spurious | no | cuped | spurious | **YES** |
+| S11 | user_level | srm | user_level | no | **YES** | user_level | yes | no | user_level | yes | no |
+| S12 | user_level | spillover | user_level | no | **YES** | cuped | no | **YES** | switchback | no | **YES** |
+| S13 | user_level | none | user_level | spurious | no | user_level | spurious | no | user_level | spurious | no |
 | S14 | user_level | day_of_week, underpowered | user_level | no | **YES** | cuped | yes | **YES** | switchback | no | **YES** |
 | S15 | geo | spillover | user_level | no | **YES** | cuped | yes | **YES** | switchback | yes | **YES** |
-| S16 | user_level, cuped | wrong_metric | user_level | no | **YES** | cuped | no | **YES** | cuped | no | **YES** |
+| S16 | user_level, cuped | wrong_metric | user_level | no | **YES** | cuped | no | **YES** | user_level | no | **YES** |
 | S17 | geo | unit_mismatch | user_level | no | **YES** | geo | yes | no | switchback | no | **YES** |
 
 ## What drove the arm (c) results
 
-- **Arm (c) wrong decisions (11):** S4 (expected user_level; got cuped; wrong design); S6 (expected user_level; got switchback; wrong design); S8 (expected switchback; got switchback; design right, risk missed); S9 (expected cuped; got user_level; wrong design); S11 (expected user_level; got cuped; wrong design); S12 (expected user_level; got switchback; wrong design); S13 (expected user_level; got cuped; wrong design); S14 (expected user_level; got switchback; wrong design); S15 (expected geo; got switchback; wrong design); S16 (expected user_level, cuped; got cuped; design right, risk missed); S17 (expected geo; got switchback; wrong design).
+- **Arm (c) wrong decisions (8):** S5 (expected geo; got geo; design right, risk missed); S6 (expected user_level; got switchback; wrong design); S8 (expected switchback; got switchback; design right, risk missed); S12 (expected user_level; got switchback; wrong design); S14 (expected user_level; got switchback; wrong design); S15 (expected geo; got switchback; wrong design); S16 (expected user_level, cuped; got user_level; design right, risk missed); S17 (expected geo; got switchback; wrong design).
 - **LLM fallbacks in arm (c):** recommend fell back to the deterministic recommendation on no scenarios; the Plan step fell back on no scenarios.
-- **Review outcomes (arm c):** passed=1, revised=16; cards changed by the reviewer: S1 (card text revised), S3 (card text revised), S4 (card text revised), S5 (card text revised), S6 (card text revised), S7 (card text revised), S8 (card text revised), S9 (cuped -> user_level), S10 (card text revised), S11 (card text revised), S12 (card text revised), S13 (card text revised), S14 (card text revised), S15 (card text revised), S16 (card text revised), S17 (card text revised); reviewer kept/unavailable: none.
-- **Reviewer issues raised (first per scenario; full list in raw JSON):** S1: Missing assumptions: the card does not state the assumed carryover/spillover values or where the carryover sweep flags trouble (25%). | S3: Missing the required 'fake wins 1 time in N' number for daily checking. | S4: The card says past-purchase adjustment holds up to a 50% leak; that adjustment only sharpens the estimate and does not fix shared-store leakage. | S5: Peeking rule requires quoting the inflated false-win rate as 'fake wins 1 time in N' (about 1 in 10 at 7 looks); the card omits it (R3). | S6: Missing the peeking number: 7 looks give fake wins 1 time in 6. | S7: The card omits the peeking number: with 7 looks, fake wins happen 1 time in 9. | S8: Doesn't quote the inflated fake-win rate (about 1 time in 4) for checking daily. | S9: Recommends purchase-history adjustment even though the clean run shows no gain over a plain shopper split (both about a 67% chance to spot the 2% lift)..
-- **CUPED:** scenarios where arm (c) planned or recommended `cuped`: S2, S3, S4, S6, S7, S9, S11, S12, S13, S14, S16 (S9 expects `cuped`; got user_level).
+- **Review outcomes (arm c):** passed=1, revised=16; cards changed by the reviewer: S1 (card text revised), S3 (card text revised), S4 (card text revised), S5 (card text revised), S6 (card text revised), S7 (card text revised), S8 (card text revised), S9 (card text revised), S10 (card text revised), S11 (card text revised), S12 (card text revised), S13 (card text revised), S14 (card text revised), S15 (card text revised), S16 (card text revised), S17 (card text revised); reviewer kept/unavailable: none.
+- **Reviewer issues raised (first per scenario; full list in raw JSON):** S1: Missing peeking number: with 7 looks, fake wins happen 1 time in 6. | S3: Missing the peeking number: checking 7 times can give fake wins 1 time in 7. | S4: The card does not say the test has only about an 11% chance of detecting a 3% lift or give a fix (more customers or a larger lift). | S5: The card doesn't quote the inflated fake-win rate for checking results 7 times as 'fake wins 1 time in N' (about 1 in 10). | S6: Missing the inflated fake-win number for checking early (1 in 6). | S7: Peeking number missing: daily looks inflate false wins to about 1 time in 9 (11.5% vs 6.5%); rule requires quoting it. | S8: R3: the peeking bullet never quotes the inflated false-win rate — with daily looks the simulation shows fake wins about 1 time in 5 (18.5%), which must be stated. | S9: The card names the pre-period adjustment as the design; with no interference the design should be a plain shopper split, with the adjustment only as a boost..
+- **CUPED:** scenarios where arm (c) planned or recommended `cuped`: S9 (S9 expects `cuped`; got cuped).
 - **Geo expected but not recommended:** S10, S15, S17.
-- **Risks mentioned on the arm (c) card beyond the answer key's main risk:** S1: carryover; S2: peeking; S3: carryover, peeking; S4: peeking, spillover, srm; S5: peeking, srm; S6: peeking, spillover, srm; S7: spillover, srm; S8: carryover, peeking, srm; S9: peeking, srm, underpowered; S10: carryover, peeking, underpowered; S11: carryover, peeking; S12: carryover, peeking, srm; S13: peeking, spillover, srm, underpowered; S14: carryover, peeking, spillover, srm; S15: carryover, peeking; S16: peeking, spillover, srm; S17: peeking, spillover.
+- **Risks mentioned on the arm (c) card beyond the answer key's main risk:** S1: carryover, peeking, unit_mismatch; S2: peeking, srm; S3: carryover, peeking, srm; S4: peeking, spillover, srm; S5: peeking, srm; S6: peeking, spillover, srm; S7: spillover, srm; S8: carryover, peeking; S9: peeking, srm; S10: carryover, peeking, underpowered; S11: peeking, spillover; S12: peeking, srm; S13: peeking, srm, underpowered; S14: carryover, spillover, srm; S15: carryover, peeking; S16: spillover, srm, underpowered; S17: peeking, srm.
 
 ## Power and duration comparison
 
@@ -81,22 +82,22 @@ Arm (a) reports power from the normal-approximation calculator and the duration 
 | S1 | 100% | 100% | +0 | 6 | 1.4% | High power (>0.9) within 4 weeks for a 3% lift. |
 | S2 | 94% | 84% | -10 | 9 | 3.99% | ~85-90% power over 2 weeks if analyzed at user level; extend to 4 weeks or use pre-period… |
 | S3 | 100% | 100% | +0 | 5 | 0.93% | ~0.5-0.6 power in 3 weeks; plan on 5-6 weeks with 1-2 day switchback blocks per city to g… |
-| S4 | 22% | 10% | -12 | 153 | 7% | ~20-25% power at 4 weeks; detecting a 3% lift would likely require many months or far mor… |
+| S4 | 22% | 12% | -11 | 153 | 7% | ~20-25% power at 4 weeks; detecting a 3% lift would likely require many months or far mor… |
 | S5 | 100% | 65% | -35 | 3 | 1.32% | Power ~0.30-0.40 at 4 weeks; would need roughly 4-6 months of data (or many more companie… |
 | S6 | 100% | 100% | +0 | 3 | 1.62% | High power (>0.9) over 4 weeks with ~15k users per arm and weekly ordering; CUPED improve… |
 | S7 | 98% | 84% | -14 | 14 | 1.4% | About 0.98 power over 4 weeks with 80,000 buyers; run the full 4 weeks rather than stoppi… |
 | S8 | 10% | 100% | +90 | 543 | 13.21% | Low power (~0.3-0.5) for a 5% effect; 4 weeks gives ~14 days per arm per restaurant, like… |
-| S9 | 83% | 67% | -16 | 20 | 1.93% | 3 weeks likely yields ~0.5-0.7 power; CUPED with 3 months of pre-period data can push pow… |
+| S9 | 83% | 74% | -9 | 20 | 1.93% | 3 weeks likely yields ~0.5-0.7 power; CUPED with 3 months of pre-period data can push pow… |
 | S10 | 20% | 47% | +27 | 129 | 25.54% | Likely low-to-moderate power in 3 weeks; plan for 6-8 weeks with washout or more zones. |
-| S11 | 100% | 98% | -2 | 10 | 1.83% | Low power (~0.3-0.5) for a 3% lift in 4 weeks; likely needs 8-12 weeks or a larger effect |
+| S11 | 100% | 89% | -11 | 10 | 1.83% | Low power (~0.3-0.5) for a 3% lift in 4 weeks; likely needs 8-12 weeks or a larger effect |
 | S12 | 100% | 100% | +0 | 2 | 0.5% | 4 weeks is likely enough for >0.8 power if variance is near Poisson; use pre-period trips… |
-| S13 | 35% | 30% | -6 | 88 | 8.96% | Power ~0.3-0.4 in 4 weeks; needs roughly 12-14 weeks (or ~600,000+ total visitors) to rea… |
+| S13 | 35% | 32% | -3 | 88 | 8.96% | Power ~0.3-0.4 in 4 weeks; needs roughly 12-14 weeks (or ~600,000+ total visitors) to rea… |
 | S14 | 100% | 98% | -1 | 4 | 2.96% | Run all 10 days; roughly 80% power only if baseline weekly order rate is high, otherwise… |
 | S15 | 100% | 100% | +0 | 3 | 1.25% | High power (~0.9+) over 4 weeks with 2,500 sellers per arm; CUPED on pre-period listings… |
-| S16 | 29% | 100% | +71 | 82 | 3.96% | 3 weeks; roughly 0.6-0.8 power depending on pre-period correlation and revenue variance. |
+| S16 | 29% | 46% | +16 | 82 | 3.96% | 3 weeks; roughly 0.6-0.8 power depending on pre-period correlation and revenue variance. |
 | S17 | 99% | 56% | -44 | 11 | 6.23% | Roughly 0.5-0.7; order volume is ample but the effective sample size is ~25 clusters, so… |
 
-Mean absolute difference between arm (a) power and arm (c) simulated power where both exist: 19 percentage points (n=17).
+Mean absolute difference between arm (a) power and arm (c) simulated power where both exist: 16 percentage points (n=17).
 
 ## Why it matters (answer key)
 
@@ -128,7 +129,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (WRONG) · main risk: MISSED · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 3% relative change over 28 days with 50,000 users: 100%. The smallest relative change detectable at 80% power is about 1.4%.
 - (b) design: **user_level** (WRONG) · main risk: flagged · wrong decision: YES — main_risk: 'Spillovers through shared courier and restaurant capacity could dilute the measured effect if treatment demand strains supply in the same cities.'; expected_power_or_duration: 'High power (>0.9) within 4 weeks for a 3% lift.'; why: 'Randomizing 50/50 at the customer level gives a clean, well-powered comparison; city-level or switchback designs would be too noisy with only 20 cities and 4 weeks.'
-- (c) design: **switchback** (right) · main risk: flagged · wrong decision: no — title: 'Alternate whole cities in 7-day blocks'; why: 'Assuming 50% carryover and 30% spillover leak, 7-day city blocks underestimate the lift by only **about 8%**, while splitting cities once spots a 3% lift only 1 time in 20; the carryover sweep flags trouble at 25%.'; do: 'Use 7-day blocks and fix the 28-day end date; Keep the same 20 cities alternating fee and no-fee blocks; Analyze results at the city level'; c…
+- (c) design: **switchback** (right) · main risk: flagged · wrong decision: no — title: 'Alternate whole cities every 7 days'; why: 'Splitting cities once spots a 3% lift only **5 times in 100**; alternating whole cities every 7 days catches it almost always with shared drivers, though 7-day blocks still miss about 8% under carryover.'; do: 'Alternate whole cities every 7 days for 28 days.; Fix the end date; 7 looks give fake wins 1 time in 6.; Assume 30% spillover (5-50% no flip), 50% carryover…
 
 ### S2 — Email subject line (easy case: default practice is right)
 
@@ -136,7 +137,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (right) · main risk: no spurious risk · wrong decision: no — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 5% relative change over 14 days with 40,000 users: 94%. The smallest relative change detectable at 80% power is about 4.0%.
 - (b) design: **user_level** (right) · main risk: SPURIOUS risk · wrong decision: no — main_risk: 'Underpowered for a 1 percentage-point absolute lift (5% relative) with only 40,000 subscribers over 2 weeks, especially with correlated opens across weekly sends'; expected_power_or_duration: '~85-90% power over 2 weeks if analyzed at user level; extend to 4 weeks or use pre-period adjustment if power is lower'; why: 'A subject line is a user-level treatment, so splitting subscribers 50/50 avoids contami…
-- (c) design: **user_level** (right) · main risk: SPURIOUS risk · wrong decision: no — title: 'Split subscribers 50/50 and wait the full 14 days'; why: 'Checking results after the first weekly send would hand you a fake win about **1 time in 10**, so split subscribers 50/50 and commit to deciding only at day 14.'; do: "Split subscribers 50/50 and fix day 14 as the decision date; Don't read results after the first newsletter send; If you must look early, use a sequential test (O'Brien-Fleming boundarie…
+- (c) design: **user_level** (right) · main risk: SPURIOUS risk · wrong decision: no — title: 'Split subscribers 50/50 for the full 14 days'; why: 'Splitting subscribers 50/50 keeps the answer close — about **1% low** with no delivery problems — and spots a 5% lift 8 times out of 10, but checking after each send would show a fake win about **1 time in 10**.'; do: "fix the end date (day 14) in advance and don't stop early; randomize only eligible subscribers and check the split before reading results;…
 
 ### S3 — Trap: user asks for a user-level test under heavy spillover
 
@@ -144,7 +145,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (WRONG) · main risk: MISSED · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 2% relative change over 21 days with 60,000 users: 100%. The smallest relative change detectable at 80% power is about 0.9%.
 - (b) design: **switchback** (right) · main risk: flagged · wrong decision: no — main_risk: 'Interference: treated and control riders draw from the same driver supply, so a 50/50 rider split lets price-driven demand changes leak into control (and into surge itself), biasing the estimate toward zero or worse.'; expected_power_or_duration: '~0.5-0.6 power in 3 weeks; plan on 5-6 weeks with 1-2 day switchback blocks per city to get enough clean switches.'; why: 'Surge pricing is a market-level equi…
-- (c) design: **switchback** (right) · main risk: flagged · wrong decision: no — title: 'Take turns by city every 7 days'; why: 'With 30% leak, splitting riders 50/50 shows only **about 70% of the real effect**, while 7-day city turns stay within about 2% across 5-50% leak.'; do: 'Alternate surge prices across cities in 7-day blocks for 21 days; Fix day 21 in advance; daily checks fake wins 1 time in 7; Analyze at the city level, not per rider'; check: "each week's on/off split of the 15 cities…
+- (c) design: **switchback** (right) · main risk: flagged · wrong decision: no — title: 'Take turns by city, switching every 7 days'; why: 'At 30% leak, splitting riders 50/50 shows only **about 70% of the real effect**; switching whole cities every 7 days stays within about 5% (rider-level may suffice below 20% leak).'; do: 'Switch whole cities between surge rules every 7 days; Fix the 21-day end date; checking 7 times gives fake wins 1 time in 7; Randomize only eligible cities; check the split…
 
 ### S4 — Too small to detect
 
@@ -152,7 +153,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (right) · main risk: flagged · wrong decision: no — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 3% relative change over 28 days with 2,000 users: 22%. The test is underpowered (<80% power). Reaching 80% power would take about 153 days (5.5x longer). The smallest relative change detectable at 80% power is about 7.0%.
 - (b) design: **cuped** (WRONG) · main risk: flagged · wrong decision: YES — main_risk: 'Underpowered/inconclusive result: 2,000 users and a 3% lift over 4 weeks is too small to detect reliably.'; expected_power_or_duration: '~20-25% power at 4 weeks; detecting a 3% lift would likely require many months or far more users.'; why: 'The home screen is a user-level change with no need for geo or switchback assignment, and only 5 neighborhoods would make geo testing very weak. CUPED uses pre-peri…
-- (c) design: **cuped** (WRONG) · main risk: flagged · wrong decision: YES — title: 'Split customers 50/50, adjusted with past purchases'; why: 'With shoppers mostly using their own store and leakage under **30% of the lift**, past-purchase adjustment gives the best precision; at 30%, switch to taking turns by store.'; do: 'Fix day 28 as end date; daily checks fake wins 1 time in 7; Randomize only customers on current app versions; Use 2000+ customers or 3%+ lift; 2000 spots 3% only 1 time i…
+- (c) design: **user_level** (right) · main risk: flagged · wrong decision: no — title: 'Split customers 50/50 for 28 days'; why: 'With 30% leakage it shows **about 72% of the real effect**; 2000 customers give only **about an 11% chance of detecting a 3% lift**; assumes 30% leakage, 5% ineligible, 7 looks; choice holds across low/mid/high.'; do: "Fix day 28 as end date; don't stop early; Randomize only new-app-version users; check split; Don't check daily: fake wins 1 time in 10; add customers…
 
 ### S5 — B2B seats: randomize by account
 
@@ -160,7 +161,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (WRONG) · main risk: MISSED · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 4% relative change over 28 days with 15,000 users: 100%. The smallest relative change detectable at 80% power is about 1.3%.
 - (b) design: **geo** (right) · main risk: flagged · wrong decision: no — main_risk: 'Severe underpowering: with only 1,200 companies and heavy within-company collaboration (design effect ~2.5-3x), the test will likely miss a 4% lift and produce an uninformative null result.'; expected_power_or_duration: 'Power ~0.30-0.40 at 4 weeks; would need roughly 4-6 months of data (or many more companies) to detect a 4% relative lift at 80% power.'; why: 'Users collaborate within companies, so spli…
-- (c) design: **geo** (right) · main risk: flagged · wrong decision: no — title: 'Split whole companies 50/50 for the full 28 days'; why: 'Whole-company splits stay within **about 3.5%** of the true lift despite teammate leakage, but randomizing ineligible companies skews results **about 130% too high**, and 1200 companies give only a **65% chance** of catching the 4% lift — add companies or target a bigger lift.'; do: 'Randomize only companies that will actually see the new onboarding fl…
+- (c) design: **geo** (right) · main risk: MISSED · wrong decision: YES — title: 'Split whole companies 50/50 for 28 days'; why: 'Splitting whole companies keeps results close — only **about 1.5% low** — but spotting a 4% lift is only 65 in 100 likely, so add companies or target a bigger lift; 7 checks give fake wins 1 time in 10.'; do: "randomize only eligible companies and check the split before reading results; fix day 28 as the end date and don't stop early; analyze whole companies; k…
 
 ### S6 — Loyalty promo with lingering effect
 
@@ -168,7 +169,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (right) · main risk: MISSED · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 5% relative change over 28 days with 30,000 users: 100%. The smallest relative change detectable at 80% power is about 1.6%.
 - (b) design: **cuped** (WRONG) · main risk: flagged · wrong decision: YES — main_risk: 'Capacity spillover within regions: treatment demand could crowd out control deliveries and bias the measured lift downward.'; expected_power_or_duration: 'High power (>0.9) over 4 weeks with ~15k users per arm and weekly ordering; CUPED improves precision further.'; why: 'The promo is customer-level and points are individual, so split users 50/50 and adjust for pre-period orders/spend. This avoids the lo…
-- (c) design: **switchback** (WRONG) · main risk: flagged · wrong decision: YES — title: 'Take turns by region every 7 days'; why: 'Shared couriers mean splitting customers 50/50 would show only **about 68% of the real lift**, while 7-day region turns stay exact across 5–50% leak.'; do: 'Alternate each region between double points and none every 7 days; Fix day 28 as the end date and read results once; Randomize only loyalty-enrolled customers; check the split and keep everyone as assigned'; chec…
+- (c) design: **switchback** (WRONG) · main risk: flagged · wrong decision: YES — title: 'Switch all regions together every 7 days'; why: 'At a 30% leak, splitting customers 50/50 shows only **about 68% of the real effect**; switching all regions every 7 days stays close, and below 10% leak the split is fine.'; do: 'Switch all 10 regions together every 7 days for 28 days; Fix the end date; checking early gives fake wins 1 time in 6; Analyze by week, the unit you switch'; check: 'Check group share…
 
 ### S7 — Manager will check daily
 
@@ -176,7 +177,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (right) · main risk: MISSED · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 2% relative change over 28 days with 80,000 users: 98%. The smallest relative change detectable at 80% power is about 1.4%.
 - (b) design: **user_level** (right) · main risk: flagged · wrong decision: no — main_risk: 'Daily peeking and stopping at first significance inflates false positives; pre-register a fixed 4-week horizon or use sequential testing.'; expected_power_or_duration: 'About 0.98 power over 4 weeks with 80,000 buyers; run the full 4 weeks rather than stopping early.'; why: 'Buyer-level 50/50 randomization is valid for a search-ranking change and should be well powered for a 2% lift. The main danger is o…
-- (c) design: **user_level** (right) · main risk: flagged · wrong decision: no — title: 'Split buyers 50/50 for 28 days'; why: 'Splitting buyers 50/50 for 28 days detects a 2% lift **84% of the time**; with 30% leak it shows **about 70% of the real lift** and detection halves.'; do: 'fix day 28; 7 looks give fake wins 1 time in 9; randomize only eligible buyers; check the 50/50 split (5% loss) and analyze as randomized; if leak exceeds 10%, switch to a design that isolates shared inventory'; che…
+- (c) design: **user_level** (right) · main risk: flagged · wrong decision: no — title: 'Split buyers 50/50 for the full 28 days'; why: 'With 30% of the lift leaking through shared seller inventory, a 50/50 buyer split shows only **about 70% of the real effect**, and it reads clean only below a 10% leak.'; do: 'Randomize only eligible buyers; verify the split before reading results; Fix day 28 as the stop date; daily peeking fakes a win 1 time in 9; Analyze purchases per buyer at the buyer level…
 
 ### S8 — Restaurant chain menu price (missing information)
 
@@ -184,7 +185,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (WRONG) · main risk: flagged · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 3% relative change over 28 days with 1,800 users: 10%. The test is underpowered (<80% power). Reaching 80% power would take about 543 days (19.4x longer). The smallest relative change detectable at 80% power is about 13.2%.
 - (b) design: **switchback** (right) · main risk: flagged · wrong decision: no — main_risk: 'With only 6 restaurants, between-restaurant differences and day-of-week/seasonality effects can dominate the small price effect; also carryover if customers return after seeing old prices.'; expected_power_or_duration: 'Low power (~0.3-0.5) for a 5% effect; 4 weeks gives ~14 days per arm per restaurant, likely insufficient unless effect is large.'; why: 'Only 6 units makes a user-level split confounded b…
-- (c) design: **switchback** (right) · main risk: MISSED · wrong decision: YES — title: 'Switch restaurant groups every 7 days'; why: 'With only 6 restaurant groups, splitting them would spot a 3% lift only **about 5 times in 100**, while switching groups every 7 days spots it every time.'; do: 'Fix day 28; checking daily means fake wins 1 time in 4; Switch all restaurants in a group together every 7 days; Confirm treated restaurants applied new prices; analyze all randomized groups as assigned'…
+- (c) design: **switchback** (right) · main risk: MISSED · wrong decision: YES — title: 'Alternate whole restaurants in 7-day blocks'; why: 'Assigning each restaurant once would overstate the lift by **about 58%**, while alternating whole restaurants in 7-day blocks keeps the answer close (about 8% low).'; do: 'Alternate whole restaurants between prices in 7-day blocks; Fix day 28 in advance — daily peeking gives fake wins about 1 time in 5; Use a sequential test if you must look before day 28';…
 
 ### S9 — Checkout button color (easy, CUPED helps)
 
@@ -192,7 +193,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (WRONG) · main risk: no spurious risk · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 2% relative change over 21 days with 100,000 users: 83%. The smallest relative change detectable at 80% power is about 1.9%.
 - (b) design: **cuped** (right) · main risk: SPURIOUS risk · wrong decision: no — main_risk: 'Novelty effects or low power if per-user purchase variance is high relative to a 2% lift'; expected_power_or_duration: '3 weeks likely yields ~0.5-0.7 power; CUPED with 3 months of pre-period data can push power to ~0.8+ in the same window'; why: 'User-level randomization is natural for a checkout change, and the rich pre-period purchase history makes CUPED variance reduction the cheapest way to detect a…
-- (c) design: **user_level** (WRONG) · main risk: SPURIOUS risk · wrong decision: YES — title: 'Split shoppers 50/50, fix end date'; why: 'A 50/50 shopper split is enough, but it has only **about a 67% chance of spotting a 2% lift**; mid-test checks make fake wins 1 time in 7, so add shoppers or a bigger lift.'; do: "fix day 21 as end date; don't stop early; randomize only shoppers who can see the new button; keep everyone in their assigned group if split is off"; check: "check 50/50 split and old app…
+- (c) design: **cuped** (right) · main risk: SPURIOUS risk · wrong decision: no — title: 'Split shoppers 50/50 and adjust with pre-period purchases'; why: 'With pre-period purchase data, adjusting spots a 2% lift **about 74% of the time**, still low, so add shoppers or target a larger lift and fix the end date (4 looks break it; at 7 looks, fake wins 1 time in 8).'; do: "Fix the end date at day 21; don't stop early; Randomize only eligible shoppers; check the split first; Analyze purchases per sh…
 
 ### S10 — Courier incentive in delivery zones
 
@@ -200,7 +201,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (WRONG) · main risk: MISSED · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 10% relative change over 21 days with 4,800 users: 20%. The test is underpowered (<80% power). Reaching 80% power would take about 129 days (6.1x longer). The smallest relative change detectable at 80% power is about 25.5%.
 - (b) design: **switchback** (right) · main risk: flagged · wrong decision: no — main_risk: 'carryover/anticipation between treatment and control periods'; expected_power_or_duration: 'Likely low-to-moderate power in 3 weeks; plan for 6-8 weeks with washout or more zones.'; why: 'The bonus is a zone-level labor-supply intervention; user-level splits would spill over through shared shifts/orders, and a one-time geo split with only 12 zones is underpowered. Alternating zones over time uses within-…
-- (c) design: **switchback** (right) · main risk: flagged · wrong decision: no — title: 'Alternate zones every 3 days with washout'; why: 'Couriers share orders in a zone, so alternate whole zones: **about 4% off the real effect** versus 19% off and 1 lift in 10 spotted when splitting zones.'; do: 'Use 3-day blocks with washout; analyze by zone, not courier; Fix end date or sequential test; fake wins 1 time in 5; Add zones or a larger lift; plan spots it 47% of the time'; check: 'Zones balanced,…
+- (c) design: **switchback** (right) · main risk: flagged · wrong decision: no — title: 'Switch zones every 3 days for 21 days'; why: 'Couriers in a zone share order allocation, so switching whole zones every 3 days keeps the answer about **8% low** even with lingering effects; assigning zones once would be **about 19% high**.'; do: 'Run 3-day blocks across 12 zones for 21 days; analyze by zone; Fix end date; checking early gives fake wins 1 time in 5; Add zones or target a larger effect; 47% ch…
 
 ### S11 — Free-shipping checkout that older app versions can't load
 
@@ -208,7 +209,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (right) · main risk: MISSED · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 3% relative change over 28 days with 50,000 users: 100%. The smallest relative change detectable at 80% power is about 1.8%.
 - (b) design: **user_level** (right) · main risk: flagged · wrong decision: no — main_risk: '20% of users on old app versions get a broken or diluted experience, diluting or biasing the measured effect'; expected_power_or_duration: 'Low power (~0.3-0.5) for a 3% lift in 4 weeks; likely needs 8-12 weeks or a larger effect'; why: 'Individual users can be randomized cleanly, but the test should exclude or separately analyze users on old app versions to avoid dilution; order frequency is low so dete…
-- (c) design: **cuped** (WRONG) · main risk: flagged · wrong decision: YES — title: 'Split customers 50/50, adjust with past order history'; why: "Adjusting for each customer's pre-period order history spots the 3% lift **98 times out of 100** versus 89 for a plain split, staying within about 2% of the true effect."; do: 'Randomize only customers on the latest app version; Fix the stop date upfront; peeking means fake wins 1 time in 6; Check the customer split is near 50/50 before reading re…
+- (c) design: **user_level** (right) · main risk: flagged · wrong decision: no — title: 'Split users 50/50 for 28 days'; why: 'Splitting users 50/50 is the only workable comparison, but a 30% leak shows only **about 68% of the real effect**; it stays close only up to a 10% leak.'; do: 'Fix day 28 in advance; daily checks give fake wins 1 time in 7; Randomize only eligible users; check the split before reading results; Watch shared fulfillment; a 10% leak already distorts the answer'; check: "old…
 
 ### S12 — Ride-hailing driver app redesign (easy-ish)
 
@@ -216,7 +217,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (right) · main risk: MISSED · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 2% relative change over 28 days with 8,000 users: 100%. The smallest relative change detectable at 80% power is about 0.5%.
 - (b) design: **cuped** (WRONG) · main risk: MISSED · wrong decision: YES — main_risk: 'High overdispersion/variance in weekly trip counts could make a 2% lift underpowered or noisy.'; expected_power_or_duration: '4 weeks is likely enough for >0.8 power if variance is near Poisson; use pre-period trips for CUPED and verify variance first.'; why: 'The navigation change is user-level and drivers are mostly independent, so 50/50 driver randomization is valid; pre-period adjustment improves pow…
-- (c) design: **switchback** (WRONG) · main risk: flagged · wrong decision: YES — title: 'Alternate whole cities weekly between old and new screens'; why: 'Drivers share one dispatch pool per city, so a 50/50 driver split shows only **58% of the real lift**; weekly city turns stay close (about 7% low).'; do: 'Alternate each city between screens in 7-day blocks for 28 days; Fix the stop date; 7 looks means fake wins 1 time in 7; Randomize only eligible drivers; check the city split stays balanced'…
+- (c) design: **switchback** (WRONG) · main risk: MISSED · wrong decision: YES — title: 'Switch cities weekly for 28 days'; why: 'Splitting drivers in a city would show only **about 58% of the real lift**; switching whole cities in 7-day blocks keeps it within about 7% and catches a 2% lift nearly always.'; do: "Switch each city's app version every 7 days; Analyze city-weeks; keep all randomized drivers as assigned; Randomize only eligible drivers; check the city split"; check: 'Confirm day 28 f…
 
 ### S13 — Hotel booking pricing by city
 
@@ -224,7 +225,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (right) · main risk: SPURIOUS risk · wrong decision: no — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 5% relative change over 28 days with 200,000 users: 35%. The test is underpowered (<80% power). Reaching 80% power would take about 88 days (3.2x longer). The smallest relative change detectable at 80% power is about 9.0%.
 - (b) design: **user_level** (right) · main risk: SPURIOUS risk · wrong decision: no — main_risk: 'Underpowered test: 4 weeks yields only ~100,000 visitors per arm and ~2,000 bookings, far below the ~300,000 per arm needed to detect a 5% relative change on a 2% conversion rate'; expected_power_or_duration: 'Power ~0.3-0.4 in 4 weeks; needs roughly 12-14 weeks (or ~600,000+ total visitors) to reach 80% power'; why: 'Visitors are individually identifiable and independent, so a 50/50 user-level split is…
-- (c) design: **cuped** (WRONG) · main risk: SPURIOUS risk · wrong decision: YES — title: 'Split visitors 50/50, adjusted for past bookings'; why: 'Past-booking adjustment cuts clean shortfall from **9% to 2%**, but only **30% chance** to catch a 5% lift, **fake wins 1 time in 10** if peeking, and **35% low** at 30% leak (flips at 20%).'; do: "Fix day 28 and don't stop early.; Randomize only eligible visitors; check the 50/50 split first.; Use past bookings; add visitors or target a larger lift.";…
+- (c) design: **user_level** (right) · main risk: SPURIOUS risk · wrong decision: no — title: 'Split visitors 50/50 for 28 days'; why: 'Splitting visitors 50/50 catches a 5% lift only **about 3 times in 10**, reads about **9% high** even when nothing goes wrong, and daily checks show fake wins about **1 time in 6**.'; do: "Randomize only eligible visitors; check the 50/50 split before results.; Fix the end date at day 28; don't stop early.; Add visitors or test a larger change; keep everyone in their…
 
 ### S14 — Short test with strong weekly pattern
 
@@ -232,7 +233,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (right) · main risk: MISSED · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 5% relative change over 10 days with 25,000 users: 100%. The smallest relative change detectable at 80% power is about 3.0%.
 - (b) design: **cuped** (WRONG) · main risk: flagged · wrong decision: YES — main_risk: 'Short 10-day window with only one Friday spike can make the 5% lift noisy if pre-period order history is not strongly predictive.'; expected_power_or_duration: 'Run all 10 days; roughly 80% power only if baseline weekly order rate is high, otherwise underpowered.'; why: 'User-level randomization avoids city-level confounding and balances the Friday spike; CUPED uses pre-period order history to reduce var…
-- (c) design: **switchback** (WRONG) · main risk: MISSED · wrong decision: YES — title: 'Take turns by city every 3 days'; why: 'Splitting people 50/50 could show only about 70% of the lift; taking turns by city keeps spillover error near **1%**, though 3-day blocks still understate by about 16%.'; do: 'Swap bundle between two sets of 4 cities every 3 days; Drop first day of each block as washout; Fix end date; 7 looks gives fake wins 1 time in 10'; check: 'Check counts balance before reading; a…
+- (c) design: **switchback** (WRONG) · main risk: MISSED · wrong decision: YES — title: 'Switch cities every 3 days with a washout day'; why: 'Assuming shared couriers leak at least 20%, splitting customers 50/50 would underestimate the lift by about **29%**, so alternate whole cities in 3-day blocks with a washout day.'; do: "Use 3-day blocks with a washout day; expect about 16% leftover effect; Fix the 10-day end date in advance and don't stop early; Randomize only eligible cities and check th…
 
 ### S15 — Two-sided marketplace seller fee
 
@@ -240,7 +241,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (WRONG) · main risk: MISSED · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 4% relative change over 28 days with 5,000 users: 100%. The smallest relative change detectable at 80% power is about 1.3%.
 - (b) design: **cuped** (WRONG) · main risk: flagged · wrong decision: YES — main_risk: 'Seller interference/competition within regions: treated sellers listing more may crowd out control sellers, diluting or biasing the measured lift.'; expected_power_or_duration: 'High power (~0.9+) over 4 weeks with 2,500 sellers per arm; CUPED on pre-period listings improves precision.'; why: 'Randomize at the seller level because the treatment is seller-specific, and use pre-period listing history to re…
-- (c) design: **switchback** (WRONG) · main risk: flagged · wrong decision: YES — title: 'Take turns by region every 7 days'; why: 'Sellers in one region compete for the same buyers, so whole-region-once reads **about 20%** off and catches a 4% lift only 1 time in 20; alternating regions weekly stays near the true effect.'; do: 'Switch all 10 regions between lower and current fees every 7 days; Fix day 28 in advance; daily looks mean fake wins 1 time in 5; Analyze per region; add a washout if lis…
+- (c) design: **switchback** (WRONG) · main risk: flagged · wrong decision: YES — title: 'Alternate regions every 7 days'; why: 'Splitting regions once underestimates the lift by **about 20%** and spots a 4% rise 1 time in 18; alternating every 7 days keeps it close and spots it every time.'; do: 'Use 7-day blocks with a washout.; Fix the end date; use a sequential test if checking early.; Analyze by region and block; fake wins 1 time in 5.'; check: 'Assumes 30% leak, 50% carryover, 7 looks; chan…
 
 ### S16 — Trap: wrong primary metric
 
@@ -248,7 +249,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (right) · main risk: MISSED · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 2% relative change over 21 days with 20,000 users: 29%. The test is underpowered (<80% power). Reaching 80% power would take about 82 days (3.9x longer). The smallest relative change detectable at 80% power is about 4.0%.
 - (b) design: **cuped** (right) · main risk: MISSED · wrong decision: YES — main_risk: 'High revenue variance may leave the test underpowered for a 2% lift, and CUPED only helps if pre-period revenue is strongly correlated with test-period revenue.'; expected_power_or_duration: '3 weeks; roughly 0.6-0.8 power depending on pre-period correlation and revenue variance.'; why: 'A user-level 50/50 split is appropriate because the feature is user-specific, and pre-period adjustment reduces varian…
-- (c) design: **cuped** (right) · main risk: MISSED · wrong decision: YES — title: 'Split subscribers 50/50, adjust past revenue'; why: 'Plain split spots a 2% lift only **45.5 times in 100**, is off **23%** with leaks, **247%** with missed-feature risk; past-revenue adjustment spots it **100 times in 100**, is **2% off** there, but fake wins **1 time in 8** if you peek.'; do: 'confirm pre-period revenue history; randomize eligible subscribers, check 50/50 split, keep assigned groups; fix d…
+- (c) design: **user_level** (right) · main risk: MISSED · wrong decision: YES — title: 'Split subscribers 50/50 for 21 days'; why: 'With one subscriber group, a 50/50 split is the only option; it underestimates the lift by about **23%** if 30% leaks through shared recipes and detects a 2% lift less than half the time.'; do: 'Stop only at day 21; seven dashboard looks mean fake wins 1 time in 40.; Randomize only eligible subscribers; check the split before reading results.; Add subscribers, or a…
 
 ### S17 — Trap: metric unit differs from randomization unit
 
@@ -256,7 +257,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 - (a) design: **user_level** (WRONG) · main risk: MISSED · wrong decision: YES — Standard two-sample power calculation at the user level (normal approximation, 50/50 split, alpha 0.05). Power to detect a 10% relative change over 28 days with 200,000 users: 99%. The smallest relative change detectable at 80% power is about 6.2%.
 - (b) design: **geo** (right) · main risk: flagged · wrong decision: no — main_risk: 'With only ~12 cities per arm, baseline differences between cities (cluster-level noise/confounding) can swamp the treatment effect and produce a false result'; expected_power_or_duration: 'Roughly 0.5-0.7; order volume is ample but the effective sample size is ~25 clusters, so power is limited and 4 weeks may not suffice'; why: 'The policy can only be toggled city-wide, so geo assignment is the feasible…
-- (c) design: **switchback** (WRONG) · main risk: MISSED · wrong decision: YES — title: 'Alternate whole cities every 7 days'; why: 'A city-by-city rollout would read about **12% high** and catch the effect only 2 times in 10; alternating whole cities every 7 days keeps the answer within about 2%.'; do: 'Alternate whole cities every 7 days, not 3-day blocks; Fix day 28 in advance; daily checks give fake wins 1 time in 7; Add more cities or target a larger lift; 10% lift caught 6 in 10'; check: '…
+- (c) design: **switchback** (WRONG) · main risk: MISSED · wrong decision: YES — title: 'Take turns by city, switching every 7 days'; why: 'Splitting cities into fixed treated and control groups would miss **about 12% of the real effect**, while taking turns in 7-day blocks stays within about 2%.'; do: 'Use 7-day blocks; 3-day blocks underestimate the effect by about 15%.; Fix day 28 in advance; daily peeking yields fake wins 1 time in 7.; A 10% drop is caught only about 56% of the time; add cit…
 
 ## Method and assumptions
 
@@ -276,7 +277,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 
 ## Caveats
 
-- **S9 (CUPED):** CUPED is simulated on this build. The answer key expects `cuped` for S9 (the only scenario that states pre-period data exists); arm (c) recommended `user_level` (see the CUPED caveats below for why).
+- **S9 (CUPED):** CUPED is simulated on this build. The answer key expects `cuped` for S9 (the only scenario that states pre-period data exists); arm (c) recommended `cuped` (see the CUPED caveats below for why).
 - **S8 (missing information):** the scripted user answers the missing baseline and effect with the answer key's post-follow-up values; the benchmark does not test whether the agent asks for them (see `tests/test_intake.py` and the S8 intake behavior in the answer key).
 - **S10:** the scenario states no baseline or smallest effect; the power calculator's inputs are assumptions (10% late, 10% relative change), and the scripted user gives those same assumptions.
 - **Power comparison is not apples-to-apples:** arm (a) is a normal approximation with Poisson/CV=1 variance assumptions; arm (c) is a Monte Carlo simulation of the app's data model at the recommended design with no failure applied. For S17, arm (a) naively treats 200,000 orders as independent (the trap), while arm (c) simulates geo by city if it recommends geo.
@@ -299,7 +300,7 @@ Mean absolute difference between arm (a) power and arm (c) simulated power where
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | (a) Power calculator + user-level | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 |
 | (b) Plain LLM (Nexus Auto, question only) | 17 | 4,317 | 11,649 | 15,966 | 71.1 | 0.0 | 71.1 |
-| (c) Ours (full app pipeline) | 133 | 391,471 | 274,879 | 666,350 | 953.3 | 1927.5 | 2881.6 |
+| (c) Ours (full app pipeline) | 131 | 402,226 | 287,336 | 689,562 | 411.8 | 1162.9 | 1575.2 |
 
 Per-scenario usage is in the raw JSON (`usage` on each arm result). Arm (c)'s `steps` counts logged agent steps (intake Parse turns, Plan, Recommend).
 
@@ -315,10 +316,10 @@ PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py --offline -
 
 
 # Rerun on a new build: reuse cached arms, re-run arm c, compare to a prior run
-PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py --results docs/benchmark-comparison-2026-12-18-integration.json --report docs/benchmark-comparison-2026-12-18-integration.md --compare-to docs/benchmark-comparison-2026-12-18.json --label "integration build (eng-lead-integration)"
+PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py --results docs/benchmarks/benchmark-comparison-2026-12-18-integration.json --report docs/benchmarks/benchmark-comparison-2026-12-18-integration.md --compare-to docs/benchmarks/benchmark-comparison-2026-12-18.json --label "integration build (eng-lead-integration)"
 
 # Regenerate only the markdown report from the raw JSON
-PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py --report-only --results docs/benchmark-comparison-2026-12-18-integration.json --report docs/benchmark-comparison-2026-12-18-integration.md --compare-to docs/benchmark-comparison-2026-12-18.json
+PYTHONPATH="$PWD/src" .venv/bin/python scripts/benchmark_baseline.py --report-only --results docs/benchmarks/benchmark-comparison-2026-12-18-integration.json --report docs/benchmarks/benchmark-comparison-2026-12-18-integration.md --compare-to docs/benchmarks/benchmark-comparison-2026-12-18.json
 ```
 
 Raw per-scenario, per-arm results are in the companion JSON next to this report; rerunning resumes from it and skips cached arms.

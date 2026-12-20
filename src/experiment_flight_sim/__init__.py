@@ -1,4 +1,4 @@
-"""Experiment Flight Simulator engine."""
+"""Preflight Lab engine."""
 
 from experiment_flight_sim import _env  # noqa: F401  (caps BLAS before NumPy)
 from experiment_flight_sim.routing import ROUTING_COLUMNS, RoutingLog, StepRecord

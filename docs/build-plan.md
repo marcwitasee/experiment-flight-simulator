@@ -1,8 +1,8 @@
-# Experiment Flight Simulator — build plan
+# Preflight Lab — build plan
 
 Dec 13, 2026 · @Someone
 
-Two builders, 5 hours each per day in separate shifts, ship a working MVP by Wednesday and submit by Dec 20, 2026 evening (deadline Dec 21, 1:59 AM Mexico City time).
+Two builders, 5 hours each per day in separate shifts, ship a working MVP by Wednesday and submit by Dec 20, 2026 evening (deadline Dec 21, 1:59 AM Mexico City time). This is the original plan; for the final build see `docs/spec.md` and `README.md`.
 
 ## Roles and hours
 
@@ -19,7 +19,7 @@ The split follows skills: the stats lead owns everything whose correctness depen
 
 ## Interface contract
 
-Agree on this one function signature Monday morning; then each person builds against it without waiting for the other. The eng lead ships a stub returning fake rows in this exact shape on Day 1; the stats lead's real engine replaces it on Day 2.
+Agree on this one function signature Monday morning; then each person builds against it without waiting for the other. The eng lead ships a stub returning fake rows in this exact shape on Day 1; the stats lead's real engine replaces it on Day 2. **The canonical, up-to-date contract is [`docs/interface-contract.md`](interface-contract.md)** (it adds `pre_days`, `sd_estimate`, `note`, and the sweep layers); the Monday sketch is kept here for history:
 
 ```python
 def run_simulation(spec: dict, designs: list[str], failures: list[str],
@@ -28,13 +28,13 @@ def run_simulation(spec: dict, designs: list[str], failures: list[str],
 
 # spec keys: n_users, n_regions, days, baseline, true_effect, split,
 #            spillover_leak, srm_loss, peek_daily, novelty_mult,
-#            novelty_half_life, carryover, block_days, metric_type
+#            novelty_half_life, carryover, block_days, metric_type, pre_days
 # designs:   'user_level' | 'switchback' | 'geo' | 'cuped'
 # failures:  'none' | 'spillover' | 'srm' | 'peeking' | 'novelty' | 'carryover'
 
 # Returned columns:
 # design, failure, n_runs, true_effect, mean_estimate, bias_pct,
-# false_positive_rate, power, ci_coverage, runtime_s
+# false_positive_rate, power, ci_coverage, sd_estimate, runtime_s, note
 ```
 
 - Changing the contract needs a line in the handoff log and the other person's OK at the next handoff.
@@ -68,10 +68,10 @@ Three layers of tests, all run in CI on every push; nothing reaches the deployed
 | --- | --- | --- | --- |
 | Statistical | Stats lead | Each design × failure cell, fixed seeds, 500 runs | No failure: bias < 5% of true effect, CI coverage 93–97%. Null: false-positive rate 3–7%. Each failure moves results in the expected direction |
 | Agent | Eng lead | The 5 golden questions | Spec JSON has every required field; recommendation names the expected design |
-| End to end | Whoever starts the shift | Golden question 1 in the deployed app | Runs in under 60 seconds and the heatmap renders |
+| End to end | Whoever starts the shift | Golden question 1 in the deployed app | The crash test renders (on Community Cloud the full run takes ~2–3 minutes) |
 
 - Start every shift with the end-to-end check, so a break from the last shift is caught before new work begins.
-- Speed target for the demo: the default grid finishes in under 30 seconds.
+- Speed target for the demo: the default grid finishes in under 30 seconds (the real 200-run grid takes ~2–3 minutes on Community Cloud; the demo video time-lapses the wait).
 
 ## Evaluation
 
@@ -131,7 +131,7 @@ The red team agent is the top stretch feature because it puts Nexus model routin
 2. Fast models write each attack as a simulation module, in parallel.
 3. Each module runs through the validation gate automatically; a module that fails is sent back for a retry.
 4. Valid attacks run against every design and are ranked by the damage they do.
-5. Fast models re-tune design parameters, such as the switchback window or cluster size, until a design survives.
+5. *(Not built.)* Fast models re-tune design parameters, such as the switchback window or cluster size, until a design survives. The shipped app suggests a simulated surviving design instead (see `docs/red-team-spec.md`).
 
 **Next steps slide (not built):** chat history, an experiments log of past tests, more hand-built failure modes such as novelty decay (the red team covers these attacks), and automatic predicted-vs-actual recalibration.
 
@@ -178,13 +178,13 @@ The last 10 minutes of every shift go to a written handoff, plus a 10-minute tal
 - [x] Mon: both MVP designs pass validation
 - [x] Tue: one question runs end to end
 - [x] Wed: MVP live at a public URL
-- [ ] Fri: 4 designs × 3 failure modes pass tests; red team runs end to end; benchmark and baseline results in
-- [ ] Sat noon: feature freeze
+- [x] Fri: 4 designs × 3 failure modes pass tests; red team runs end to end; benchmark and baseline results in
+- [x] Sat noon: feature freeze (final wording/scoring fixes landed Sunday; see `HANDOFF.md`)
 
 **Pre-submit (Sunday)**
 
 - [ ] Deployed app works from a fresh browser with no login
 - [ ] All golden questions pass in the deployed app
-- [ ] README covers setup, methods, and how Nexus routing is used
+- [x] README covers setup, methods, and how Nexus routing is used
 - [ ] Demo video is 2–3 minutes and shows the routing log
 - [ ] Submitted on HackerSquad before Sunday night (deadline Dec 21, 1:59 AM Mexico City time)

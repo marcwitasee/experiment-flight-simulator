@@ -3,7 +3,7 @@
 *Generated 2026-12-20T22:30:49+00:00 · branch `main` @ `395c3e2` · 200 runs/cell · seed 42 · model: auto*
 *Label: held-out first run*
 *Build note: main @ 395c3e2, no prompt/rule changes; answer keys transcribed from the locked doc before any run; H3 illustrative member count lowered 2M -> 200k after lock (disclosed)*
-*Raw results: `/Users/marcwitasee/Project/experiment_flight_test/docs/held-out-comparison-2026-12-20.json`*
+*Raw results: `/Users/marcwitasee/Project/experiment_flight_test/docs/benchmarks/held-out-comparison-2026-12-20.json`*
 
 ## Protocol
 
