@@ -1,9 +1,10 @@
 """Sweeps that sit on top of the engine without changing the contract.
 
 ``sweep_block_days`` answers "how long should switchback blocks be?" when the
-treatment effect lingers (carryover): it simulates the block lengths that give
-every group at least 2 turns of each version and recommends the one with the
-lowest bias. When even that length is biased it returns a washout note instead.
+treatment effect lingers (carryover): it simulates every block length that
+fits the test (days >= 2 x block, so every group sees both versions) and
+recommends the one with the lowest bias. When even that length is biased it
+returns a washout note instead.
 """
 
 from __future__ import annotations
@@ -35,9 +36,6 @@ from experiment_flight_sim.validation import pass_limits
 _LOG = logging.getLogger(__name__)
 
 BLOCK_OPTIONS = (1, 2, 3, 7)
-# A switchback length is only considered when every group gets at least this
-# many turns of each version: 2 treated + 2 control turns = 4 time blocks.
-TURNS_PER_VERSION = 2
 
 WASHOUT_NOTE = (
     "Some carryover remains at every block length; consider a washout "
@@ -475,9 +473,11 @@ def sweep_block_days(
 ) -> tuple[pd.DataFrame, int | None, str | None]:
     """Switchback x carryover for each block length.
 
-    Only block lengths that give every group at least ``TURNS_PER_VERSION``
-    turns of each version are simulated: ``days // block >= 2 x 2`` (so 28 days
-    tests 1, 2, 3 and 7 days; 21 days drops 7-day turns).
+    Only block lengths that fit the test are simulated: ``days >= 2 x block``,
+    so every group sees both versions at least once (28 days tests 1, 2, 3 and
+    7 days; 21 days also keeps 7-day turns). Switchback balances the versions
+    across groups and periods, so requiring more turns per group is stricter
+    than needed and would push short tests toward biased shorter turns (#28).
     When ``grid_results`` contains the switchback x carryover row and the grid
     ran at the default block length (1 day), that row is reused for block 1
     instead of simulating it again. Remaining block lengths run in the same
@@ -494,8 +494,7 @@ def sweep_block_days(
     cannot run the spec at all (then ``best`` is None).
     """
     days = int(spec.get("days") or 28)
-    min_days = 2 * TURNS_PER_VERSION
-    feasible = tuple(b for b in block_options if days // b >= min_days)
+    feasible = tuple(b for b in block_options if days >= 2 * b)
     if not feasible:
         empty = pd.DataFrame(
             columns=[
@@ -509,12 +508,7 @@ def sweep_block_days(
                 "note",
             ]
         )
-        return (
-            empty,
-            None,
-            f"switchback needs at least {min_days} days "
-            f"({TURNS_PER_VERSION} turns of each version)",
-        )
+        return empty, None, "switchback needs at least 2 days"
 
     default_block = int(spec.get("block_days", switchback.BLOCK_DAYS))
     reused: dict[int, dict[str, object]] = {}
@@ -572,9 +566,8 @@ def sweep_block_days(
 def block_reason(table: pd.DataFrame | None, best_block: int | None) -> str:
     """One-line reason for the recommended block length, shown under the chart.
 
-    Names the rule: lowest bias among the lengths tested, which are exactly
-    those that give every group at least ``TURNS_PER_VERSION`` turns of each
-    version. Empty when there is no recommendation.
+    Names the rule: lowest bias among the lengths tested (those that fit the
+    test, days >= 2 x block). Empty when there is no recommendation.
     """
     if table is None or table.empty or best_block is None:
         return ""
@@ -587,6 +580,5 @@ def block_reason(table: pd.DataFrame | None, best_block: int | None) -> str:
     return (
         f"Recommended {int(best_block)}-day turns: lowest bias "
         f"(about {bias:.0f}% off the real effect) of the lengths tested "
-        f"({lengths} days) — each gives every group at least "
-        f"{TURNS_PER_VERSION} turns of each version."
+        f"({lengths} days)."
     )

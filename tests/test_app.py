@@ -1260,7 +1260,7 @@ def test_carryover_sweep_plots_only_switchback_and_states_the_block_rule(fake_ne
     captions = [c.value for c in math.caption]
     assert any(
         c.startswith("Recommended ") and "lowest bias" in c
-        and "2 turns of each version" in c
+        and "turns of each version" not in c
         for c in captions
     )
 

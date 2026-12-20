@@ -222,31 +222,31 @@ def test_sweep_summary_is_json_safe():
     assert isinstance(row["reasons"], list)
 
 
-def test_sweep_block_days_needs_two_turns_of_each_version():
-    """#28: only lengths with days // block >= 4 (2 turns of each version)."""
+def test_sweep_block_days_candidates_are_lengths_that_fit_the_test():
+    """#28 (4c): candidates are days >= 2 x block — every group sees both
+    versions — so 21-day tests keep 7-day turns too."""
     from experiment_flight_sim.sweeps import sweep_block_days
 
-    # 10 days: 1-day (10 blocks) and 2-day (5 blocks); 3-day has 3 blocks.
+    # 10 days: 1, 2 and 3 days (3 x 2 = 6 <= 10); 7-day does not fit.
     table, best, _note = sweep_block_days(
         {**SPEC, "days": 10, "carryover": 0.5}, n_runs=20
     )
-    assert table["block_days"].tolist() == [1, 2]
-    assert best in (1, 2)
-    # 28 days: 7-day turns give exactly 4 blocks, so they stay in.
+    assert table["block_days"].tolist() == [1, 2, 3]
+    assert best in (1, 2, 3)
+    # 28 days: all four lengths.
     full, _best, _note = sweep_block_days(
         {**SPEC, "days": 28, "carryover": 0.5}, n_runs=20
     )
     assert full["block_days"].tolist() == [1, 2, 3, 7]
-    # 21 days: 7-day turns leave only 3 blocks.
+    # 21 days: 7-day turns (3 blocks) still fit.
     short, _best, _note = sweep_block_days(
         {**SPEC, "days": 21, "carryover": 0.5}, n_runs=20
     )
-    assert short["block_days"].tolist() == [1, 2, 3]
+    assert short["block_days"].tolist() == [1, 2, 3, 7]
     empty, none_best, empty_note = sweep_block_days(
-        {**SPEC, "days": 3, "carryover": 0.5}, n_runs=20
+        {**SPEC, "days": 1, "carryover": 0.5}, n_runs=20
     )
-    assert empty.empty and none_best is None
-    assert "at least 4 days" in empty_note and "2 turns of each version" in empty_note
+    assert empty.empty and none_best is None and "at least 2 days" in empty_note
 
 
 def test_block_sweep_picks_the_lowest_bias_length(monkeypatch):
@@ -277,7 +277,8 @@ def test_block_sweep_picks_the_lowest_bias_length(monkeypatch):
     assert note is None
     reason = sweeps_mod.block_reason(table, best)
     assert reason.startswith("Recommended 7-day turns: lowest bias (about -2%")
-    assert "1, 2, 3, 7 days" in reason and "2 turns of each version" in reason
+    assert "1, 2, 3, 7 days" in reason
+    assert "turns of each version" not in reason
     assert sweeps_mod.block_reason(table, None) == ""
 
 

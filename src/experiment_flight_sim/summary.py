@@ -307,10 +307,10 @@ def _recommended_block(block_sweep: pd.DataFrame, n_runs: int) -> int | None:
     """Block length with the lowest bias (smallest |bias_pct|), ties to shorter.
 
     Mirrors ``sweeps.sweep_block_days``'s recommendation rule (#28): the
-    table only holds lengths that give every group at least 2 turns of each
-    version, and the pick is the least-biased one, never the shortest one
-    inside a wide Monte Carlo noise band. ``n_runs`` is kept in the signature
-    for callers; the rule no longer depends on it.
+    table holds the lengths that fit the test (days >= 2 x block), and the
+    pick is the least-biased one, never the shortest one inside a wide Monte
+    Carlo noise band. ``n_runs`` is kept in the signature for callers; the
+    rule no longer depends on it.
     """
     del n_runs
     if block_sweep is None or block_sweep.empty:
