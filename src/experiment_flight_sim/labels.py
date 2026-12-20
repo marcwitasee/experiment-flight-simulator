@@ -46,6 +46,11 @@ def _groups(group_label: str) -> str:
     return _plural(groups)
 
 
+def groups_word(group_label: str = "") -> str:
+    """The user's word for their groups, plural ('cities'), or '' when unknown."""
+    return _groups(group_label)
+
+
 def design_title(design: str, group_label: str = "") -> str:
     """Headline name for a design, using the user's word for groups when known.
 

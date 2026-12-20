@@ -65,7 +65,8 @@ RECOMMENDATION = {
     "while taking turns keeps the answer close.",
     "do": [
         "fix the end date in advance and don't stop early",
-        "skip the first day after each switch",
+        "alternate whole regions, switching every 7 days",
+        "ignore the first day after each switch (washout)",
     ],
     "check": "the split of regions is close to 50/50",
     "remaining_risks": [],

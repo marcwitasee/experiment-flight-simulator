@@ -1,5 +1,6 @@
 """Tests for the LLM-driven intake schema, session state, and spec mapping."""
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -856,7 +857,9 @@ def test_intake_turn_returns_risk_ratings():
         '{"fields": {"metric": "orders"}, "reply": "What is the smallest lift?",'
         ' "risk_ratings": {"spillover": {"level": "high", "why": "shared couriers"}}}'
     ])
-    result = intake_turn(fake, [{"role": "user", "content": "orders"}], IntakeSession())
+    # The user's own words name a shared resource, so HIGH spillover stands.
+    chat = [{"role": "user", "content": "our couriers are shared across areas"}]
+    result = intake_turn(fake, chat, IntakeSession())
     assert result["risk_ratings"] == {
         "spillover": {"level": "high", "why": "shared couriers"}
     }
@@ -1062,3 +1065,124 @@ def test_plan_designs_caps_switchback_groups():
     everyone = _plan(interference=["shared_supply"], target_level="everyone", n_groups=1_200)
     assert everyone.designs == ["geo"]
     assert TOO_MANY_GROUPS_NOTE in everyone.notes
+
+
+# ------------------------------------------- spillover rating gate (#24)
+
+def _spillover_high_reply(**extra_fields):
+    """A model reply that rates spillover HIGH with invented evidence.
+
+    The fields the model wrote itself (interference, interference_note,
+    shared_resource) claim a shared resource; the user's messages must not.
+    """
+    payload = {
+        "fields": {
+            "metric": "orders",
+            "interference": ["shared_supply"],
+            "interference_note": "customers share store capacity and inventory",
+            "shared_resource": "capacity",
+            **extra_fields,
+        },
+        "reply": "What is the smallest lift worth detecting?",
+        "risk_ratings": {
+            "spillover": {
+                "level": "high",
+                "why": "customers share store capacity and inventory",
+            }
+        },
+    }
+    return json.dumps(payload)
+
+
+NO_SHARING_CHAT = [
+    {
+        "role": "user",
+        "content": (
+            "We sell coffee beans online. About 20,000 customers order about "
+            "twice a month. We want to test a new subscription box."
+        ),
+    }
+]
+
+
+def test_spillover_high_needs_sharing_in_the_users_own_words():
+    """#24: the model may not invent a shared resource. A HIGH spillover
+    rating from a request that never named one is downgraded to medium, even
+    when the model's own fields (interference, interference_note,
+    shared_resource) claim sharing — those are not evidence."""
+    fake = _FakeNexus([_spillover_high_reply()])
+    result = intake_turn(fake, NO_SHARING_CHAT, IntakeSession())
+    assert result["risk_ratings"]["spillover"] == {
+        "level": "medium",
+        "why": "no shared or limited resource was mentioned",
+    }
+    # And the session stores the downgraded rating.
+    session = IntakeSession()
+    session.update(result)
+    assert session.risk_rating("spillover")["level"] == "medium"
+
+
+def test_spillover_high_stands_when_the_users_words_name_sharing():
+    fake = _FakeNexus([_spillover_high_reply()])
+    chat = [
+        {
+            "role": "user",
+            "content": (
+                "We run a marketplace. Our delivery drivers are shared across "
+                "neighborhoods, so customers compete for the same drivers."
+            ),
+        }
+    ]
+    result = intake_turn(fake, chat, IntakeSession())
+    assert result["risk_ratings"]["spillover"]["level"] == "high"
+
+
+def test_spillover_high_checks_all_user_messages_not_just_the_last():
+    """The evidence may be in an earlier message: only the latest turn is in
+    play here, but a later message that says nothing about sharing must not
+    erase an earlier one that did."""
+    fake = _FakeNexus([_spillover_high_reply()])
+    chat = [
+        NO_SHARING_CHAT[0],
+        {"role": "assistant", "content": "Got it — what is the baseline?"},
+        {
+            "role": "user",
+            "content": (
+                "About 2 orders per customer per month. Also, our support "
+                "staff are shared across all storefronts."
+            ),
+        },
+    ]
+    result = intake_turn(fake, chat, IntakeSession())
+    assert result["risk_ratings"]["spillover"]["level"] == "high"
+
+    # Without that earlier sharing message, the same HIGH rating is downgraded.
+    fake = _FakeNexus([_spillover_high_reply()])
+    chat_no_sharing = [
+        NO_SHARING_CHAT[0],
+        {"role": "assistant", "content": "Got it — what is the baseline?"},
+        {"role": "user", "content": "About 2 orders per customer per month."},
+    ]
+    result = intake_turn(fake, chat_no_sharing, IntakeSession())
+    assert result["risk_ratings"]["spillover"]["level"] == "medium"
+
+
+def test_lower_spillover_ratings_pass_through_untouched():
+    """Only HIGH is gated: low/medium/none ratings are the model's call."""
+    for level in ("low", "medium", "none"):
+        payload = {
+            "fields": {"metric": "orders"},
+            "reply": "What is the smallest lift?",
+            "risk_ratings": {
+                "spillover": {"level": level, "why": "nothing is shared"}
+            },
+        }
+        fake = _FakeNexus([json.dumps(payload)])
+        result = intake_turn(fake, NO_SHARING_CHAT, IntakeSession())
+        assert result["risk_ratings"]["spillover"]["level"] == level
+
+
+def test_intake_prompt_gates_the_high_spillover_rating():
+    prompt = " ".join(INTAKE_SYSTEM_PROMPT.split())
+    assert "Rate it high ONLY when the user's own words name" in prompt
+    assert "Never invent a shared resource the user did not mention" in prompt

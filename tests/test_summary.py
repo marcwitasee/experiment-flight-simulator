@@ -9,8 +9,10 @@ from experiment_flight_sim.summary import (
     ICONS,
     PROBLEMS,
     SUMMARY_COLUMNS,
+    all_underpowered,
     crash_test_summary,
     guardrails,
+    high_risk_breaks,
 )
 
 N_RUNS = 200  # limits: fpr <= 0.081, coverage >= 0.919, |bias| < 5
@@ -146,8 +148,13 @@ def test_breaks_past_uses_break_even_intensity():
     assert row["detail"] == "10% leaking or more makes it misleading"
 
 
-def test_isolated_broken_row_falls_back_to_lowest_broken_point():
-    # Only the top intensity breaks: no stable break-even, but still a break.
+def test_isolated_broken_row_is_noise_not_a_break():
+    """#25: one failing point with passes around it is Monte Carlo noise.
+
+    Only the top intensity breaks: the sweeps' break-even rule finds no stable
+    threshold, so the grid shows "Never breaks" with a noise note, not a
+    break at that point.
+    """
     sweeps = make_sweeps(
         ("user_level", "spillover", 0.05),
         ("user_level", "spillover", 0.1),
@@ -155,8 +162,69 @@ def test_isolated_broken_row_falls_back_to_lowest_broken_point():
     )
     table = crash_test_summary(make_grid(("user_level", "none")), sweeps, N_RUNS)
     row = cell_of(table, "user_level", "spillover")
+    assert row["verdict"] == "never_breaks"
+    assert row["icon"] == "✅"
+    assert pd.isna(row["breaks_at"])
+    assert "treated as noise" in row["detail"]
+    assert "amounts around it pass" in row["detail"]
+
+
+def test_single_noisy_failure_at_lowest_intensity_is_not_a_break():
+    """#25: a noisy failing point at the LOWEST intensity is not "breaks at the
+    smallest amount" — the amounts above it pass, so there is no break."""
+    sweeps = make_sweeps(
+        ("user_level", "spillover", 0.05, -30.0),
+        ("user_level", "spillover", 0.1),
+        ("user_level", "spillover", 0.2),
+        ("user_level", "spillover", 0.5),
+    )
+    table = crash_test_summary(make_grid(("user_level", "none")), sweeps, N_RUNS)
+    row = cell_of(table, "user_level", "spillover")
+    assert row["verdict"] == "never_breaks"
+    assert row["icon"] == "✅"
+    assert "treated as noise" in row["detail"]
+    assert row["fix"] == ""
+
+
+def test_breaking_from_some_intensity_upward_shows_the_break_there():
+    """#25: failing from one intensity up (and staying failed) breaks there."""
+    sweeps = make_sweeps(
+        ("user_level", "spillover", 0.05),
+        ("user_level", "spillover", 0.1),
+        ("user_level", "spillover", 0.2, -30.0),
+        ("user_level", "spillover", 0.3, -45.0),
+        ("user_level", "spillover", 0.5, -60.0),
+    )
+    table = crash_test_summary(make_grid(("user_level", "none")), sweeps, N_RUNS)
+    row = cell_of(table, "user_level", "spillover")
     assert row["verdict"] == "breaks_past"
-    assert row["breaks_at"] == pytest.approx(0.5)
+    assert row["breaks_at"] == pytest.approx(0.2)
+    assert row["headline"] == "Breaks past 20%"
+
+
+def test_failing_at_every_intensity_is_breaks_at_smallest():
+    sweeps = make_sweeps(
+        ("user_level", "spillover", 0.05, -30.0),
+        ("user_level", "spillover", 0.1, -40.0),
+        ("user_level", "spillover", 0.5, -60.0),
+    )
+    table = crash_test_summary(make_grid(("user_level", "none")), sweeps, N_RUNS)
+    row = cell_of(table, "user_level", "spillover")
+    assert row["verdict"] == "breaks_at_smallest"
+    assert row["breaks_at"] == pytest.approx(0.05)
+
+
+def test_carryover_noise_note_uses_lingering_wording():
+    sweeps = make_sweeps(
+        ("switchback", "carryover", 0.25, -30.0),
+        ("switchback", "carryover", 0.5),
+        ("switchback", "carryover", 0.75),
+    )
+    table = crash_test_summary(make_grid(("switchback", "none")), sweeps, N_RUNS)
+    row = cell_of(table, "switchback", "carryover")
+    assert row["verdict"] == "never_breaks"
+    assert "treated as noise" in row["detail"]
+    assert "lingering we tested" in row["detail"]
 
 
 def test_failure_left_out_of_the_plan_is_neutral_not_cant_run():
@@ -302,6 +370,7 @@ def test_carryover_doesnt_apply_to_every_non_switchback_design():
     sweeps = make_sweeps(
         sweep_row("geo", "carryover", 0.5, note="geo needs at least 4 regions"),
         sweep_row("cuped", "carryover", 0.5, 0.0, 0.04, 0.95),
+        ("switchback", "carryover", 0.25, -34.0, 0.05, 0.48),
         ("switchback", "carryover", 0.5, -60.0, 0.05, 0.06),
     )
     table = crash_test_summary(
@@ -359,6 +428,7 @@ def test_no_jargon_in_headline_or_detail():
     sweeps = make_sweeps(
         ("user_level", "spillover", 0.05),
         ("user_level", "spillover", 0.1, -30.0),
+        ("user_level", "spillover", 0.5, -60.0),
         ("user_level", "carryover", 0.75, 0.0, 0.08, 0.95),
         ("geo", "spillover", 0.05, 0.0),
         ("switchback", "spillover", 0.05, -30.0),
@@ -520,3 +590,56 @@ def test_nan_metrics_without_note_is_cant_run():
     row = cell_of(table, "geo", "spillover")
     assert row["verdict"] == "cant_run"
     assert row["headline"] == "Can't run with your setup"
+
+
+# --------------------------------------------- small-volume helpers (#22, #23)
+
+def _crash_with_none_powers(*powers):
+    """A crash table whose 'everything goes to plan' verdicts follow powers."""
+    grids = [grid_row(design, "none", power=p) for design, p in powers]
+    return crash_test_summary(make_grid(*grids), make_sweeps(), N_RUNS)
+
+
+def test_all_underpowered_true_when_every_design_is_too_small():
+    crash = _crash_with_none_powers(("user_level", 0.31), ("geo", 0.44))
+    assert all_underpowered(crash) is True
+
+
+def test_all_underpowered_false_when_any_design_works():
+    crash = _crash_with_none_powers(("user_level", 0.31), ("geo", 0.92))
+    assert all_underpowered(crash) is False
+
+
+def test_all_underpowered_false_when_nothing_ran_or_all_cant_run():
+    assert all_underpowered(pd.DataFrame(columns=list(SUMMARY_COLUMNS))) is False
+    note = "geo needs at least 4 regions"
+    crash = crash_test_summary(
+        make_grid(grid_row("geo", "none", note=note)),
+        make_sweeps(sweep_row("geo", "spillover", 0.3, note=note)),
+        N_RUNS,
+    )
+    assert all_underpowered(crash) is False
+
+
+def test_high_risk_breaks_only_counts_smallest_breaks_in_high_columns():
+    """#22: only "Breaks at the smallest amount" cells in HIGH-rated columns;
+    a break past a point, or a lower rating, does not block a design."""
+    sweeps = make_sweeps(
+        # user_level: breaks at the smallest amount of spillover.
+        ("user_level", "spillover", 0.05, -30.0),
+        ("user_level", "spillover", 0.5, -60.0),
+        # geo: breaks past 20% leaking (not at the smallest amount).
+        ("geo", "spillover", 0.05),
+        ("geo", "spillover", 0.2, -30.0),
+        ("geo", "spillover", 0.5, -60.0),
+    )
+    grid = make_grid(("user_level", "none"), ("geo", "none"))
+    crash = crash_test_summary(grid, sweeps, N_RUNS)
+
+    high = {"spillover": {"level": "high", "why": "shared delivery area"}}
+    assert high_risk_breaks(crash, high) == {"user_level": ["spillover"]}
+    # Medium/low ratings never block; missing ratings block nothing.
+    for level in ("medium", "low", "none"):
+        assert high_risk_breaks(crash, {"spillover": {"level": level}}) == {}
+    assert high_risk_breaks(crash, None) == {}
+    assert high_risk_breaks(crash, {}) == {}

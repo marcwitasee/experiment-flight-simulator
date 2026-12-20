@@ -45,6 +45,7 @@ from experiment_flight_sim.plan import plan as run_plan
 from experiment_flight_sim.recommend import (
     DESIGN_LABELS,
     FAILURE_LABELS,
+    build_guidance,
     recommend,
     review_recommendation,
 )
@@ -906,6 +907,24 @@ def main() -> None:
         else None
     )
 
+    # Crash test verdicts and intake risk ratings are computed before the
+    # Recommend step: the design choice must follow them (never a design that
+    # breaks at the smallest amount of a likely problem; power decides when
+    # everything is too small to detect), and the card text must match.
+    crash = crash_test_summary(
+        results,
+        sweeps,
+        DEFAULT_RUNS,
+        best_block_days=best_block,
+        block_sweep=block_table if not block_table.empty else None,
+    )
+    intake_session = st.session_state.get("intake")
+    risk_ratings = (
+        {key: intake_session.risk_rating(key) for key in RISK_KEYS}
+        if intake_session is not None
+        else None
+    )
+
     recommendation = st.session_state.get("recommendation")
     review = st.session_state.get("review")
     if recommendation is not None:
@@ -919,6 +938,14 @@ def main() -> None:
             "block_sweep": block_sweep_context,
         }
         sweep_rows = sweep_summary(sweeps) if not sweeps.empty else None
+        guidance = build_guidance(
+            results,
+            crash=crash,
+            risk_ratings=risk_ratings,
+            spec=spec,
+            context=recommend_context,
+            sweeps=sweeps,
+        )
         with st.spinner("Writing recommendation…"):
             recommendation = recommend(
                 spec,
@@ -930,6 +957,7 @@ def main() -> None:
                 preferred_design=preferred_design,
                 context=recommend_context,
                 sweep_summary=sweep_rows,
+                guidance=guidance,
             )
         if recommendation.source == "model":
             with st.spinner("Second-opinion check…"):
@@ -944,6 +972,7 @@ def main() -> None:
                     preferred_design=preferred_design,
                     context=recommend_context,
                     sweep_summary=sweep_rows,
+                    guidance=guidance,
                 )
             recommendation = review.recommendation or recommendation
         st.session_state["recommendation"] = recommendation
@@ -953,19 +982,6 @@ def main() -> None:
     _show_steps()  # Recommend done; Red team stays to do until the button is used
 
     # Crash test (break-even grid + guardrails) and the recommendation card.
-    crash = crash_test_summary(
-        results,
-        sweeps,
-        DEFAULT_RUNS,
-        best_block_days=best_block,
-        block_sweep=block_table if not block_table.empty else None,
-    )
-    intake_session = st.session_state.get("intake")
-    risk_ratings = (
-        {key: intake_session.risk_rating(key) for key in RISK_KEYS}
-        if intake_session is not None
-        else None
-    )
     guards = guardrails(
         spec,
         sweeps,
