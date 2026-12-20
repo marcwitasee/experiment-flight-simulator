@@ -14,8 +14,11 @@ Model-written Python is untrusted. Two layers:
    and returns plain dicts. The child runs in a fresh temp directory, with API
    keys scrubbed from its environment, CPU time limited, and a wall-clock
    timeout enforced by the parent, which kills the process on timeout. On
-   POSIX systems other than macOS, address space is capped too (macOS
-   RLIMIT_AS is unreliable with the Accelerate/NumPy allocator).
+   POSIX systems other than macOS, address space is capped too: the cap is
+   the address space already mapped (NumPy, pandas and scipy map far more
+   virtual memory than they use) plus ``memory_mb`` extra, so the libraries'
+   own mappings do not leave the child without headroom (macOS RLIMIT_AS is
+   unreliable with the Accelerate/NumPy allocator).
 
 The AST gate stops accidental file/network access and common escapes; the
 subprocess and its limits are the real boundary for runaway loops and memory.
@@ -495,6 +498,32 @@ def _run_module_work(
     }
 
 
+def _current_vms_bytes() -> int | None:
+    """This process's virtual address space from /proc, or None if unknown."""
+    try:
+        with open("/proc/self/status", encoding="ascii", errors="ignore") as handle:
+            for line in handle:
+                if line.startswith("VmSize:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _address_space_limit(memory_mb: int, current_vms_bytes: int | None = None) -> int:
+    """RLIMIT_AS value: address space already mapped plus ``memory_mb`` extra.
+
+    NumPy, pandas and scipy map far more virtual memory than they use, so an
+    absolute cap of ``memory_mb`` left the 50,000-row user-level design with
+    almost no headroom and failed with a spurious MemoryError. The cap is the
+    libraries' own mapping plus the allowed extra.
+    """
+    extra = int(memory_mb) * 1024 * 1024
+    if current_vms_bytes is None:
+        return extra
+    return int(current_vms_bytes) + extra
+
+
 def _apply_limits(timeout_s: float, memory_mb: int) -> None:
     """Best-effort CPU and address-space limits for the child process."""
     if resource is None:
@@ -506,7 +535,7 @@ def _apply_limits(timeout_s: float, memory_mb: int) -> None:
         pass
     if sys.platform != "darwin":
         try:
-            limit = int(memory_mb) * 1024 * 1024
+            limit = _address_space_limit(memory_mb, _current_vms_bytes())
             resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
         except (ValueError, OSError):
             pass
