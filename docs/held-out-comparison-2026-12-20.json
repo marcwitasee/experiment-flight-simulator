@@ -1,0 +1,3159 @@
+{
+  "meta": {
+    "generated_at": "2026-12-20T22:30:49+00:00",
+    "scenarios_file": "/Users/marcwitasee/Project/experiment_flight_test/docs/held-out-scenarios.md",
+    "n_runs": 200,
+    "seed": 42,
+    "offline": false,
+    "model": "auto",
+    "arms": [
+      "b",
+      "c"
+    ],
+    "label": "held-out first run",
+    "branch": "main",
+    "commit": "395c3e2",
+    "harness": "heldout_harness.py (arms b, c; scoring imported from benchmark_baseline)",
+    "build_note": "main @ 395c3e2, no prompt/rule changes; answer keys transcribed from the locked doc before any run; H3 illustrative member count lowered 2M -> 200k after lock (disclosed)"
+  },
+  "scenarios": {
+    "H1": {
+      "b": {
+        "design": "user_level",
+        "recommended_design_raw": "user_level",
+        "main_risk": "Interference: guests may substitute from raised-fee listings to control listings, biasing the measured effect toward zero (or exaggerating it if fees rise market-wide).",
+        "why": "Randomizing listings 50/50 gives a large sample and clean per-listing assignment; the volume of bookings makes a 3% effect detectable within the 4-week window. Watch for cross-listing substitution, which could be checked with a geo holdout if results look suspicious.",
+        "expected_power_or_duration": "High power (~0.9+) in 4 weeks: ~320,000 expected bookings across 100,000 listings is ample for a 3% effect.",
+        "risk_text": "Interference: guests may substitute from raised-fee listings to control listings, biasing the measured effect toward zero (or exaggerating it if fees rise market-wide). Randomizing listings 50/50 gives a large sample and clean per-listing assignment; the volume of bookings makes a 3% effect detectable within the 4-week window. Watch for cross-listing substitution, which could be checked with a geo holdout if results look suspicious. High power (~0.9+) in 4 weeks: ~320,000 expected bookings across 100,000 listings is ample for a 3% effect.",
+        "remaining_risks": [],
+        "raw_text": "{\"recommended_design\": \"user_level\", \"main_risk\": \"Interference: guests may substitute from raised-fee listings to control listings, biasing the measured effect toward zero (or exaggerating it if fees rise market-wide).\", \"expected_power_or_duration\": \"High power (~0.9+) in 4 weeks: ~320,000 expected bookings across 100,000 listings is ample for a 3% effect.\", \"why\": \"Randomizing listings 50/50 gives a large sample and clean per-listing assignment; the volume of bookings makes a 3% effect detectable within the 4-week window. Watch for cross-listing substitution, which could be checked with a geo holdout if results look suspicious.\"}",
+        "parse_error": null,
+        "attempts": 1,
+        "usage": {
+          "calls": 1,
+          "prompt_tokens": 245,
+          "completion_tokens": 208,
+          "total_tokens": 453,
+          "llm_seconds": 2.37,
+          "steps": [
+            "Plain LLM"
+          ],
+          "models": [
+            "glm-5p3"
+          ],
+          "wall_seconds": 2.38
+        }
+      },
+      "c": {
+        "intake": {
+          "turns": 2,
+          "transcript": [
+            {
+              "turn": 0,
+              "user": "We run a short-term rental marketplace with about 100,000 active listings in about 500 local markets *(illustrative)*. We want to test raising the guest fee on some listings to see how bookings change. Listings get about 0.8 bookings per week *(illustrative)*. We'd like to detect a 3% change in bookings over 4 weeks.",
+              "assistant": "Got it — a short-term rental marketplace, raising the guest fee on some listings, tracking bookings per listing per week (currently 0.8), looking for a 3% change over 4 weeks, with about 100,000 active listings across 500 local markets.\n\nOne thing I need to pin down: what do listings share that could let one listing's fee change affect another's bookings? For example, do guests in the same local market choose between your listings, so raising the fee on some listings pushes bookings toward other listings in that market? Or is each listing's demand independent of the others?",
+              "ready": false,
+              "pending": [
+                "interference"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 1,
+              "user": "Guests compare listings in the same market before booking, and hosts in a market watch each other's prices, so listings in the same market affect each other.",
+              "assistant": "That's everything I need. Here's the setup I have:\n\n- Business: short-term rental marketplace\n- Change: raising the guest fee on some listings\n- Metric: bookings per listing per week (count), currently 0.8 per week\n- Minimum effect worth detecting: 3%\n- Test length: 28 days\n- Scale: ~100,000 active listings across ~500 local markets\n- What listings share: guests compare listings within the same market, and hosts watch each other's prices — so listings in a market affect each other\n- Change assignable at: individual listing level\n\nConfirm this looks right and I'll run the simulation against the failure modes.",
+              "ready": true,
+              "pending": [],
+              "conflicts": []
+            }
+          ],
+          "extracted": {
+            "business_type": "short-term rental marketplace",
+            "change": "raising the guest fee on some listings",
+            "metric": "bookings",
+            "metric_unit": "bookings per listing per week",
+            "metric_type": "count",
+            "baseline_period": "week",
+            "baseline": 0.8,
+            "minimum_effect_pct": 3.0,
+            "target_level": "user",
+            "n_users": 100000,
+            "n_groups": 500,
+            "n_users_basis": "total",
+            "group_label": "local market",
+            "duration_days": 28,
+            "interference": [
+              "shared_location",
+              "social_ties"
+            ],
+            "interference_note": "guests compare listings within the same local market before booking, and hosts in a market watch each other's prices"
+          },
+          "declined": [],
+          "risk_ratings": {
+            "spillover": {
+              "level": "medium",
+              "why": "no shared or limited resource was mentioned"
+            },
+            "srm": {
+              "level": "low",
+              "why": "no rollout or eligibility gaps mentioned"
+            },
+            "peeking": {
+              "level": "low",
+              "why": "no early-result checks mentioned"
+            },
+            "carryover": {
+              "level": "medium",
+              "why": "a fee change may shift repeat guests' habits"
+            }
+          },
+          "complete": true,
+          "pending_after": [],
+          "conflicts_after": []
+        },
+        "confirmed": {
+          "business_type": "short-term rental marketplace",
+          "change": "raising the guest fee on some listings",
+          "metric": "bookings",
+          "metric_unit": "bookings per listing per week",
+          "metric_type": "count",
+          "baseline": 0.8,
+          "baseline_period": "week",
+          "minimum_effect_pct": 3.0,
+          "interference": [
+            "shared_location",
+            "social_ties"
+          ],
+          "interference_note": "guests compare listings within the same local market before booking, and hosts in a market watch each other's prices",
+          "pre_period_data": null,
+          "target_level": "user",
+          "n_users": 100000,
+          "n_users_basis": "total",
+          "n_groups": 500,
+          "group_size": 200,
+          "group_label": "local market",
+          "duration_days": 28
+        },
+        "spec": {
+          "n_users": 100000,
+          "n_regions": 500,
+          "days": 28,
+          "baseline": 0.1142857142857143,
+          "true_effect": 0.03,
+          "split": 0.5,
+          "spillover_leak": 0.3,
+          "srm_loss": 0.05,
+          "peek_daily": 7,
+          "novelty_mult": 3.0,
+          "novelty_half_life": 5.0,
+          "carryover": 0.5,
+          "pre_days": 28,
+          "metric_type": "count"
+        },
+        "plan": {
+          "designs": [
+            "user_level",
+            "geo"
+          ],
+          "failures": [
+            "none",
+            "spillover",
+            "srm",
+            "peeking",
+            "carryover"
+          ],
+          "sweeps": [
+            "spillover",
+            "peeking",
+            "carryover"
+          ],
+          "preferred_design": "user_level",
+          "rationale": {
+            "designs": "We will compare a plain 50/50 split of people (hosts/listings) against splitting whole local markets into treatment and control. The split-people version is easy to run but is exposed to guests comparison-shopping across treated and untreated listings in the same market, so the whole-market split is included as the cleaner alternative. Taking turns by group (switchback) is not an option here: there are around 500 local markets, which is far too many for an alternating schedule meant for a handful of whole regions, and hosts who watch each other's prices would contaminate the turns. CUPED is not available because no past data on the same users was mentioned.",
+            "failures_included": {
+              "spillover": "Guests compare listings within the same local market before booking, and hosts in a market watch each other's prices. A higher fee on treated listings can push bookings to untreated listings nearby (or push hosts to copy the fee), so control listings will not stay clean under a split-people design.",
+              "srm": "A fee change applied to listings can silently fail to reach part of the randomized group: stale or cached listing pages, listings that never get views, hosts overriding pricing, or eligibility rules can leave some treated listings effectively unchanged.",
+              "peeking": "This is a four-week test on a booking metric, and it is common for someone to check a dashboard mid-flight or want to stop as soon as the numbers look significant; bookings are noisy week to week, so early reads are tempting and misleading.",
+              "carryover": "This is a pricing change. Guests who saw the higher fee may delay or shift bookings, and bookings made during the test can span dates beyond it, so the effect can linger after the fee change is rolled back."
+            }
+          },
+          "notes": [
+            "The main comparison of interest is how much the split-people design loses to guests comparison-shopping across listings in the same market, versus the whole-market split which trades that bias for noisier results (only ~500 markets, ~200 listings each).",
+            "With only about 500 markets, the whole-market split has limited statistical power for a 3% effect on bookings; expect wider confidence intervals than the split-people design.",
+            "Assume the fee change can be applied per host/listing; if it can only be set market-wide, only the whole-market split is viable.",
+            "Watch for treated listings that never actually show the raised fee (stale pages, host overrides) — this shrinks the measured effect even in the whole-market design."
+          ],
+          "source": "model",
+          "fallback_reason": null
+        },
+        "n_runs": 200,
+        "seed": 42,
+        "design": "geo",
+        "title": "Split whole local markets 50/50 for 28 days",
+        "why": "Splitting people misreads the effect once **over 10% of it leaks** across listings in one local market; whole-market splitting avoids that but catches a 3% lift only about half the time (52%), reliably detecting lifts of about 4% and up.",
+        "do": [
+          "Randomize whole local markets 50/50, not individual listings",
+          "Fix the end date at day 28; early looks give fake wins 1 time in 12",
+          "Analyze at the local-market level, not per booking"
+        ],
+        "check": "the split of local markets stays close to 50/50 before reading results",
+        "remaining_risks": [
+          "spillover",
+          "srm",
+          "peeking",
+          "carryover"
+        ],
+        "source": "model",
+        "fallback_reason": null,
+        "review": {
+          "verdict": "revise",
+          "source": "revised",
+          "issues": [
+            "The card says the whole-market split is 'noisier' but never gives the number: it catches a 3% lift only about half the time (52%), and no concrete fix or smallest detectable lift (~4%) is given.",
+            "Peeking fix is present but the inflated fake-win odds are not quoted; guidance says peeking gives fake wins 1 time in 12 for this design."
+          ],
+          "reason": null,
+          "disagreement": null,
+          "design_before": "geo",
+          "design_after": "geo",
+          "title_before": "Split whole local markets 50/50 for 28 days",
+          "title_after": "Split whole local markets 50/50 for 28 days",
+          "card_changed": true
+        },
+        "catch_sentence": "Catches a real effect of your size 52 times out of 100.",
+        "risk_text": "Split whole local markets 50/50 for 28 days. Splitting people misreads the effect once **over 10% of it leaks** across listings in one local market; whole-market splitting avoids that but catches a 3% lift only about half the time (52%), reliably detecting lifts of about 4% and up. Randomize whole local markets 50/50, not individual listings. Fix the end date at day 28; early looks give fake wins 1 time in 12. Analyze at the local-market level, not per booking. the split of local markets stays close to 50/50 before reading results. Catches a real effect of your size 52 times out of 100.",
+        "card_text": "Split whole local markets 50/50 for 28 days. Splitting people misreads the effect once **over 10% of it leaks** across listings in one local market; whole-market splitting avoids that but catches a 3% lift only about half the time (52%), reliably detecting lifts of about 4% and up. Randomize whole local markets 50/50, not individual listings. Fix the end date at day 28; early looks give fake wins 1 time in 12. Analyze at the local-market level, not per booking. the split of local markets stays close to 50/50 before reading results",
+        "power_at_none": 0.52,
+        "rec_row_at_none": {
+          "design": "geo",
+          "failure": "none",
+          "n_runs": 200,
+          "true_effect": 0.03,
+          "mean_estimate": 0.032188,
+          "bias_pct": 7.29,
+          "false_positive_rate": 0.02,
+          "power": 0.52,
+          "ci_coverage": 0.91,
+          "sd_estimate": 0.017409,
+          "runtime_s": 2.51,
+          "note": ""
+        },
+        "grid": [
+          {
+            "design": "user_level",
+            "failure": "none",
+            "n_runs": 200,
+            "true_effect": 0.03,
+            "mean_estimate": 0.030439,
+            "bias_pct": 1.46,
+            "false_positive_rate": 0.07,
+            "power": 1.0,
+            "ci_coverage": 0.94,
+            "sd_estimate": 0.005905,
+            "runtime_s": 8.86,
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "n_runs": 200,
+            "true_effect": 0.03,
+            "mean_estimate": 0.020043,
+            "bias_pct": -33.19,
+            "false_positive_rate": 0.04,
+            "power": 0.94,
+            "ci_coverage": 0.635,
+            "sd_estimate": 0.005891,
+            "runtime_s": 11.06,
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "srm",
+            "n_runs": 200,
+            "true_effect": 0.03,
+            "mean_estimate": 0.077754,
+            "bias_pct": 159.18,
+            "false_positive_rate": 1.0,
+            "power": 1.0,
+            "ci_coverage": 0.0,
+            "sd_estimate": 0.006347,
+            "runtime_s": 11.16,
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "n_runs": 200,
+            "true_effect": 0.03,
+            "mean_estimate": 0.029595,
+            "bias_pct": -1.35,
+            "false_positive_rate": 0.095,
+            "power": 1.0,
+            "ci_coverage": 0.955,
+            "sd_estimate": 0.005941,
+            "runtime_s": 30.63,
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "carryover",
+            "n_runs": 200,
+            "true_effect": 0.03,
+            "mean_estimate": 0.029933,
+            "bias_pct": -0.22,
+            "false_positive_rate": 0.055,
+            "power": 1.0,
+            "ci_coverage": 0.96,
+            "sd_estimate": 0.006129,
+            "runtime_s": 36.04,
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "none",
+            "n_runs": 200,
+            "true_effect": 0.03,
+            "mean_estimate": 0.032188,
+            "bias_pct": 7.29,
+            "false_positive_rate": 0.02,
+            "power": 0.52,
+            "ci_coverage": 0.91,
+            "sd_estimate": 0.017409,
+            "runtime_s": 2.51,
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "n_runs": 200,
+            "true_effect": 0.03,
+            "mean_estimate": 0.0319,
+            "bias_pct": 6.33,
+            "false_positive_rate": 0.06,
+            "power": 0.545,
+            "ci_coverage": 0.895,
+            "sd_estimate": 0.017834,
+            "runtime_s": 3.16,
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "srm",
+            "n_runs": 200,
+            "true_effect": 0.03,
+            "mean_estimate": 0.078134,
+            "bias_pct": 160.45,
+            "false_positive_rate": 0.835,
+            "power": 1.0,
+            "ci_coverage": 0.125,
+            "sd_estimate": 0.015557,
+            "runtime_s": 3.13,
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "n_runs": 200,
+            "true_effect": 0.03,
+            "mean_estimate": 0.029743,
+            "bias_pct": -0.86,
+            "false_positive_rate": 0.085,
+            "power": 0.545,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.015751,
+            "runtime_s": 3.26,
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "carryover",
+            "n_runs": 200,
+            "true_effect": 0.03,
+            "mean_estimate": 0.028971,
+            "bias_pct": -3.43,
+            "false_positive_rate": 0.075,
+            "power": 0.475,
+            "ci_coverage": 0.975,
+            "sd_estimate": 0.014731,
+            "runtime_s": 3.75,
+            "note": ""
+          }
+        ],
+        "sweeps": [
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.05,
+            "bias_pct": -5.65,
+            "false_positive_rate": 0.055,
+            "power": 1.0,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.005563,
+            "true_effect": 0.03,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.1,
+            "bias_pct": -9.16,
+            "false_positive_rate": 0.075,
+            "power": 0.995,
+            "ci_coverage": 0.955,
+            "sd_estimate": 0.005479,
+            "true_effect": 0.03,
+            "breaks": true,
+            "reasons": [
+              "bias"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.2,
+            "bias_pct": -22.1,
+            "false_positive_rate": 0.045,
+            "power": 0.97,
+            "ci_coverage": 0.8,
+            "sd_estimate": 0.005822,
+            "true_effect": 0.03,
+            "breaks": true,
+            "reasons": [
+              "bias",
+              "coverage"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.3,
+            "bias_pct": -33.19,
+            "false_positive_rate": 0.04,
+            "power": 0.94,
+            "ci_coverage": 0.635,
+            "sd_estimate": 0.005891,
+            "true_effect": 0.03,
+            "breaks": true,
+            "reasons": [
+              "bias",
+              "coverage"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.5,
+            "bias_pct": -50.84,
+            "false_positive_rate": 0.055,
+            "power": 0.68,
+            "ci_coverage": 0.29,
+            "sd_estimate": 0.006063,
+            "true_effect": 0.03,
+            "breaks": true,
+            "reasons": [
+              "bias",
+              "coverage"
+            ],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.05,
+            "bias_pct": -1.77,
+            "false_positive_rate": 0.05,
+            "power": 0.455,
+            "ci_coverage": 0.975,
+            "sd_estimate": 0.014071,
+            "true_effect": 0.03,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.1,
+            "bias_pct": 1.76,
+            "false_positive_rate": 0.065,
+            "power": 0.53,
+            "ci_coverage": 0.955,
+            "sd_estimate": 0.014725,
+            "true_effect": 0.03,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.2,
+            "bias_pct": 2.56,
+            "false_positive_rate": 0.045,
+            "power": 0.525,
+            "ci_coverage": 0.93,
+            "sd_estimate": 0.015791,
+            "true_effect": 0.03,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.3,
+            "bias_pct": 6.33,
+            "false_positive_rate": 0.06,
+            "power": 0.545,
+            "ci_coverage": 0.895,
+            "sd_estimate": 0.017834,
+            "true_effect": 0.03,
+            "breaks": true,
+            "reasons": [
+              "coverage"
+            ],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.5,
+            "bias_pct": -0.09,
+            "false_positive_rate": 0.065,
+            "power": 0.485,
+            "ci_coverage": 0.945,
+            "sd_estimate": 0.015208,
+            "true_effect": 0.03,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 2.0,
+            "bias_pct": 2.22,
+            "false_positive_rate": 0.08,
+            "power": 1.0,
+            "ci_coverage": 0.925,
+            "sd_estimate": 0.005752,
+            "true_effect": 0.03,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 4.0,
+            "bias_pct": 2.06,
+            "false_positive_rate": 0.1,
+            "power": 1.0,
+            "ci_coverage": 0.97,
+            "sd_estimate": 0.006085,
+            "true_effect": 0.03,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 7.0,
+            "bias_pct": -1.35,
+            "false_positive_rate": 0.095,
+            "power": 1.0,
+            "ci_coverage": 0.955,
+            "sd_estimate": 0.005941,
+            "true_effect": 0.03,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 14.0,
+            "bias_pct": 0.64,
+            "false_positive_rate": 0.125,
+            "power": 1.0,
+            "ci_coverage": 0.92,
+            "sd_estimate": 0.00631,
+            "true_effect": 0.03,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 28.0,
+            "bias_pct": -1.32,
+            "false_positive_rate": 0.105,
+            "power": 1.0,
+            "ci_coverage": 0.975,
+            "sd_estimate": 0.005892,
+            "true_effect": 0.03,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 2.0,
+            "bias_pct": 1.06,
+            "false_positive_rate": 0.045,
+            "power": 0.535,
+            "ci_coverage": 0.915,
+            "sd_estimate": 0.017137,
+            "true_effect": 0.03,
+            "breaks": true,
+            "reasons": [
+              "coverage"
+            ],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 4.0,
+            "bias_pct": -0.07,
+            "false_positive_rate": 0.04,
+            "power": 0.55,
+            "ci_coverage": 0.945,
+            "sd_estimate": 0.015531,
+            "true_effect": 0.03,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 7.0,
+            "bias_pct": -0.86,
+            "false_positive_rate": 0.085,
+            "power": 0.545,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.015751,
+            "true_effect": 0.03,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 14.0,
+            "bias_pct": 1.68,
+            "false_positive_rate": 0.1,
+            "power": 0.585,
+            "ci_coverage": 0.96,
+            "sd_estimate": 0.013826,
+            "true_effect": 0.03,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 28.0,
+            "bias_pct": 3.34,
+            "false_positive_rate": 0.07,
+            "power": 0.655,
+            "ci_coverage": 0.925,
+            "sd_estimate": 0.016601,
+            "true_effect": 0.03,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "carryover",
+            "param": "carryover",
+            "intensity": 0.25,
+            "bias_pct": -1.93,
+            "false_positive_rate": 0.08,
+            "power": 1.0,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.00597,
+            "true_effect": 0.03,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "carryover",
+            "param": "carryover",
+            "intensity": 0.5,
+            "bias_pct": -0.22,
+            "false_positive_rate": 0.055,
+            "power": 1.0,
+            "ci_coverage": 0.96,
+            "sd_estimate": 0.006129,
+            "true_effect": 0.03,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "carryover",
+            "param": "carryover",
+            "intensity": 0.75,
+            "bias_pct": -1.49,
+            "false_positive_rate": 0.085,
+            "power": 1.0,
+            "ci_coverage": 0.97,
+            "sd_estimate": 0.005808,
+            "true_effect": 0.03,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "carryover",
+            "param": "carryover",
+            "intensity": 0.25,
+            "bias_pct": -1.91,
+            "false_positive_rate": 0.045,
+            "power": 0.5,
+            "ci_coverage": 0.93,
+            "sd_estimate": 0.015375,
+            "true_effect": 0.03,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "carryover",
+            "param": "carryover",
+            "intensity": 0.5,
+            "bias_pct": -3.43,
+            "false_positive_rate": 0.075,
+            "power": 0.475,
+            "ci_coverage": 0.975,
+            "sd_estimate": 0.014731,
+            "true_effect": 0.03,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "carryover",
+            "param": "carryover",
+            "intensity": 0.75,
+            "bias_pct": 2.49,
+            "false_positive_rate": 0.03,
+            "power": 0.52,
+            "ci_coverage": 0.97,
+            "sd_estimate": 0.014962,
+            "true_effect": 0.03,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          }
+        ],
+        "sweep_summary": [
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "param_description": "share of the lift leaking to control units",
+            "intensities": [
+              0.05,
+              0.1,
+              0.2,
+              0.3,
+              0.5
+            ],
+            "intensity_labels": [
+              "5% leak",
+              "10% leak",
+              "20% leak",
+              "30% leak",
+              "50% leak"
+            ],
+            "breaks_at": 0.1,
+            "breaks_at_label": "10% leak",
+            "noisy_at": null,
+            "noisy_at_label": null,
+            "reasons": [
+              "bias"
+            ]
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "param_description": "share of the lift leaking to control units",
+            "intensities": [
+              0.05,
+              0.1,
+              0.2,
+              0.3,
+              0.5
+            ],
+            "intensity_labels": [
+              "5% leak",
+              "10% leak",
+              "20% leak",
+              "30% leak",
+              "50% leak"
+            ],
+            "breaks_at": null,
+            "breaks_at_label": null,
+            "noisy_at": 0.3,
+            "noisy_at_label": "30% leak",
+            "reasons": []
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "param_description": "number of looks over the whole test (not per day)",
+            "intensities": [
+              2.0,
+              4.0,
+              7.0,
+              14.0,
+              28.0
+            ],
+            "intensity_labels": [
+              "2 looks",
+              "4 looks",
+              "7 looks",
+              "14 looks",
+              "28 looks"
+            ],
+            "breaks_at": 4.0,
+            "breaks_at_label": "4 looks",
+            "noisy_at": null,
+            "noisy_at_label": null,
+            "reasons": [
+              "false positives"
+            ]
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "param_description": "number of looks over the whole test (not per day)",
+            "intensities": [
+              2.0,
+              4.0,
+              7.0,
+              14.0,
+              28.0
+            ],
+            "intensity_labels": [
+              "2 looks",
+              "4 looks",
+              "7 looks",
+              "14 looks",
+              "28 looks"
+            ],
+            "breaks_at": null,
+            "breaks_at_label": null,
+            "noisy_at": 2.0,
+            "noisy_at_label": "2 looks",
+            "reasons": []
+          }
+        ],
+        "block_sweep": [],
+        "best_block_days": null,
+        "block_note": null,
+        "sim_seconds": 141.92,
+        "usage": {
+          "steps": 5,
+          "prompt_tokens": 16828,
+          "completion_tokens": 8250,
+          "total_tokens": 25078,
+          "seconds": 24.761,
+          "sim_seconds": 141.92,
+          "wall_seconds": 166.73,
+          "models": [
+            "deepseek-v4p1-flash-1214-ultrafast",
+            "glm-5p3"
+          ]
+        }
+      }
+    },
+    "H2": {
+      "b": {
+        "design": "switchback",
+        "recommended_design_raw": "switchback",
+        "main_risk": "carryover/spillover between treatment and control periods and time-varying demand confounding",
+        "why": "Dispatch changes shared courier-order matching within a city, so user-level splitting would contaminate; switchback uses within-city comparisons over time and controls stable city differences.",
+        "expected_power_or_duration": "4 weeks; likely modest power with 40 cities and short switch periods, so use washout and pre-register weekly analysis",
+        "risk_text": "carryover/spillover between treatment and control periods and time-varying demand confounding Dispatch changes shared courier-order matching within a city, so user-level splitting would contaminate; switchback uses within-city comparisons over time and controls stable city differences. 4 weeks; likely modest power with 40 cities and short switch periods, so use washout and pre-register weekly analysis",
+        "remaining_risks": [],
+        "raw_text": "{\"recommended_design\":\"switchback\",\"main_risk\":\"carryover/spillover between treatment and control periods and time-varying demand confounding\",\"expected_power_or_duration\":\"4 weeks; likely modest power with 40 cities and short switch periods, so use washout and pre-register weekly analysis\",\"why\":\"Dispatch changes shared courier-order matching within a city, so user-level splitting would contaminate; switchback uses within-city comparisons over time and controls stable city differences.\"}",
+        "parse_error": null,
+        "attempts": 1,
+        "usage": {
+          "calls": 1,
+          "prompt_tokens": 259,
+          "completion_tokens": 679,
+          "total_tokens": 938,
+          "llm_seconds": 1.52,
+          "steps": [
+            "Plain LLM"
+          ],
+          "models": [
+            "deepseek-v4p1-flash-1214-ultrafast"
+          ],
+          "wall_seconds": 1.52
+        }
+      },
+      "c": {
+        "intake": {
+          "turns": 8,
+          "transcript": [
+            {
+              "turn": 0,
+              "user": "We run food delivery in 40 cities *(illustrative)*. We want to test a new dispatch algorithm that decides which courier gets which order. We care about average delivery time. The test can run 4 weeks.",
+              "assistant": "Got it — a new dispatch algorithm for assigning couriers to orders, measured on average delivery time, run across your 40 cities for 4 weeks. What's the current average delivery time, and in what unit — e.g. minutes per delivery?",
+              "ready": false,
+              "pending": [
+                "metric_unit",
+                "baseline",
+                "baseline_period",
+                "minimum_effect_pct",
+                "target_level",
+                "n_users"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 1,
+              "user": "Minutes from order to delivery.",
+              "assistant": "Thanks — minutes per delivery. What's the current average delivery time (the baseline) in minutes?",
+              "ready": false,
+              "pending": [
+                "baseline",
+                "baseline_period",
+                "minimum_effect_pct",
+                "target_level",
+                "n_users"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 2,
+              "user": "Deliveries take about 35 minutes on average.",
+              "assistant": "Got it — 35 minutes per delivery. Is that 35-minute average measured over a typical day, a week, or a month?",
+              "ready": false,
+              "pending": [
+                "baseline_period",
+                "minimum_effect_pct",
+                "target_level",
+                "n_users"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 3,
+              "user": "That's the average per delivery.",
+              "assistant": "Understood — 35 minutes is the average per delivery. To record it correctly I still need the time window that average covers: is it the average over a typical day, a week, two weeks, a month, or a year?",
+              "ready": false,
+              "pending": [
+                "baseline_period",
+                "minimum_effect_pct",
+                "target_level",
+                "n_users"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 4,
+              "user": "That's the average per delivery.",
+              "assistant": "No problem — I'll note that the baseline period wasn't specified. Next: what's the smallest improvement in average delivery time worth detecting? For example, if you'd only care about a change of 2 minutes or more on a 35-minute baseline, that's roughly a 6% lift.",
+              "ready": false,
+              "pending": [
+                "minimum_effect_pct",
+                "target_level",
+                "n_users"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 5,
+              "user": "That's the average per delivery. We'd like to detect a 5% change in delivery time.",
+              "assistant": "Got it — a 5% change in average delivery time is the smallest lift worth detecting. Now, what's the finest thing this dispatch change can be assigned to: each customer individually, each city, or only everyone at once? (You mentioned 40 cities — could individual customers be split within a city, or does the change have to go city by city?)",
+              "ready": false,
+              "pending": [
+                "target_level",
+                "n_users"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 6,
+              "user": "The algorithm can be switched on or off per city and per time window, not per customer.",
+              "assistant": "Thanks — the change can be switched on or off per city and per time window, so the finest assignment level is the city. Last key question: roughly how many unique customers (or couriers) could be assigned to an arm? For example, about how many unique customers do you have across the 40 cities over the 4-week test?",
+              "ready": false,
+              "pending": [
+                "n_users"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 7,
+              "user": "About 20,000 orders a day across all cities — we think of volume in orders, not customers. About 500 orders per city per day.",
+              "assistant": "Understood — you track volume in orders (about 20,000 orders a day across all cities, ~500 per city per day), not unique customers, so I'll note the customer count as not available. That's everything I need. Here's the setup to confirm:\n\n- Business: food delivery, 40 cities\n- Change: new dispatch algorithm assigning couriers to orders\n- Metric: average delivery time, in minutes per delivery\n- Baseline: 35 minutes per delivery (time window not specified)\n- Smallest lift worth detecting: 5%\n- Assignment level: city (can be switched on/off per city and time window)\n- Groups: 40 cities\n- Shared between users: couriers shared within a city; shared location\n- Test length: 28 days\n- Unique customers assignable: not provided (you gave order volume instead)\n\nConfirm and I'll run the simulation.",
+              "ready": true,
+              "pending": [],
+              "conflicts": []
+            }
+          ],
+          "extracted": {
+            "business_type": "food delivery",
+            "change": "new dispatch algorithm that decides which courier gets which order",
+            "metric": "average delivery time",
+            "metric_type": "amount",
+            "interference": [
+              "shared_supply",
+              "shared_location"
+            ],
+            "n_groups": 40,
+            "group_label": "city",
+            "interference_note": "couriers are shared within a city",
+            "duration_days": 28,
+            "metric_unit": "minutes per delivery",
+            "baseline": 35.0,
+            "minimum_effect_pct": 5.0,
+            "target_level": "location"
+          },
+          "declined": [
+            "baseline_period",
+            "n_users"
+          ],
+          "risk_ratings": {
+            "spillover": {
+              "level": "medium",
+              "why": "no shared or limited resource was mentioned"
+            },
+            "srm": {
+              "level": "low",
+              "why": "no rollout or logging issues mentioned"
+            },
+            "peeking": {
+              "level": "low",
+              "why": "no early-checking mentioned"
+            },
+            "carryover": {
+              "level": "low",
+              "why": "dispatch change stops when switched off"
+            }
+          },
+          "complete": true,
+          "pending_after": [],
+          "conflicts_after": []
+        },
+        "confirmed": {
+          "business_type": "food delivery",
+          "change": "new dispatch algorithm that decides which courier gets which order",
+          "metric": "average delivery time",
+          "metric_unit": "minutes per delivery",
+          "metric_type": "amount",
+          "baseline": 35.0,
+          "baseline_period": "week",
+          "minimum_effect_pct": 5.0,
+          "interference": [
+            "shared_supply",
+            "shared_location"
+          ],
+          "interference_note": "couriers are shared within a city",
+          "pre_period_data": null,
+          "target_level": "location",
+          "n_users": 50000,
+          "n_users_basis": "total",
+          "n_groups": 40,
+          "group_size": 1250,
+          "group_label": "city",
+          "duration_days": 28
+        },
+        "spec": {
+          "n_users": 50000,
+          "n_regions": 40,
+          "days": 28,
+          "baseline": 5.0,
+          "true_effect": 0.05,
+          "split": 0.5,
+          "spillover_leak": 0.3,
+          "srm_loss": 0.05,
+          "peek_daily": 7,
+          "novelty_mult": 3.0,
+          "novelty_half_life": 5.0,
+          "carryover": 0.5,
+          "pre_days": 28,
+          "metric_type": "amount"
+        },
+        "plan": {
+          "designs": [
+            "switchback",
+            "geo"
+          ],
+          "failures": [
+            "none",
+            "spillover",
+            "peeking"
+          ],
+          "sweeps": [
+            "spillover",
+            "peeking"
+          ],
+          "preferred_design": null,
+          "rationale": {
+            "designs": "The change is made for whole cities, so splitting individual people is not possible. I included taking turns by group (switchback) because there are 40 cities and couriers are shared within a city, and splitting whole groups (geo) because whole-city assignment is available. CUPED (using past behavior) is not included because no past data on the same users was mentioned and the change is not assigned per person.",
+            "failures_included": {
+              "spillover": "Couriers and delivery capacity are shared within a city, so treatment can leak into control through shared resources.",
+              "peeking": "The test runs for 28 days and results may be checked during the run; stopping at the first apparent win is a common risk."
+            },
+            "failures_left_out": {
+              "srm": "The dispatch change applies to every order in a treated city, so there is no user-level app-version or eligibility gate that would make some treated units miss it.",
+              "carryover": "A dispatch algorithm should stop affecting delivery times when it is switched off; there is no promo, loyalty, habit, or pricing mechanism to make the effect linger."
+            }
+          },
+          "notes": [
+            "Assumes couriers generally stay within their city; if they routinely cross city boundaries, spillover between groups is still possible.",
+            "The block length for taking turns by group is tested automatically, not chosen here.",
+            "With 40 cities, the whole-city comparison may have limited power to detect a 5% change in delivery time."
+          ],
+          "source": "model",
+          "fallback_reason": null
+        },
+        "n_runs": 200,
+        "seed": 42,
+        "design": "switchback",
+        "title": "Take turns by city every 7 days",
+        "why": "Couriers are shared within a city, so splitting whole cities would underestimate the lift by about **17%**, while taking turns by city stays close even if 5–50% leaks to control.",
+        "do": [
+          "Switch whole cities between new and old dispatch every 7 days",
+          "Ignore the first day after each switch to wash out carryover",
+          "Fix end date; 7 checks give a fake win 1 time in 7"
+        ],
+        "check": "switch dates match and couriers stay within city",
+        "remaining_risks": [
+          "peeking",
+          "spillover"
+        ],
+        "source": "model",
+        "fallback_reason": null,
+        "review": {
+          "verdict": "revise",
+          "source": "revised",
+          "issues": [
+            "The card only notes one assumption and doesn't say whether the choice holds across the low/mid/high leak range.",
+            "The card body is about 87 words, over the ~80-word limit.",
+            "The remaining risks omit spillover even though the card relies on couriers staying within their city."
+          ],
+          "reason": null,
+          "disagreement": null,
+          "design_before": "switchback",
+          "design_after": "switchback",
+          "title_before": "Take turns by city, switching every 7 days",
+          "title_after": "Take turns by city every 7 days",
+          "card_changed": true
+        },
+        "catch_sentence": "Catches a real effect of your size 100 times out of 100.",
+        "risk_text": "Take turns by city every 7 days. Couriers are shared within a city, so splitting whole cities would underestimate the lift by about **17%**, while taking turns by city stays close even if 5–50% leaks to control. Switch whole cities between new and old dispatch every 7 days. Ignore the first day after each switch to wash out carryover. Fix end date; 7 checks give a fake win 1 time in 7. switch dates match and couriers stay within city. Catches a real effect of your size 100 times out of 100.",
+        "card_text": "Take turns by city every 7 days. Couriers are shared within a city, so splitting whole cities would underestimate the lift by about **17%**, while taking turns by city stays close even if 5–50% leaks to control. Switch whole cities between new and old dispatch every 7 days. Ignore the first day after each switch to wash out carryover. Fix end date; 7 checks give a fake win 1 time in 7. switch dates match and couriers stay within city",
+        "power_at_none": 1.0,
+        "rec_row_at_none": {
+          "design": "switchback",
+          "failure": "none",
+          "n_runs": 200,
+          "true_effect": 0.05,
+          "mean_estimate": 0.05024,
+          "bias_pct": 0.48,
+          "false_positive_rate": 0.08,
+          "power": 1.0,
+          "ci_coverage": 0.95,
+          "sd_estimate": 0.00119,
+          "runtime_s": 2.74,
+          "note": ""
+        },
+        "grid": [
+          {
+            "design": "switchback",
+            "failure": "none",
+            "n_runs": 200,
+            "true_effect": 0.05,
+            "mean_estimate": 0.05024,
+            "bias_pct": 0.48,
+            "false_positive_rate": 0.08,
+            "power": 1.0,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.00119,
+            "runtime_s": 2.74,
+            "note": ""
+          },
+          {
+            "design": "switchback",
+            "failure": "spillover",
+            "n_runs": 200,
+            "true_effect": 0.05,
+            "mean_estimate": 0.050046,
+            "bias_pct": 0.09,
+            "false_positive_rate": 0.03,
+            "power": 1.0,
+            "ci_coverage": 0.945,
+            "sd_estimate": 0.001156,
+            "runtime_s": 3.06,
+            "note": ""
+          },
+          {
+            "design": "switchback",
+            "failure": "peeking",
+            "n_runs": 200,
+            "true_effect": 0.05,
+            "mean_estimate": 0.050141,
+            "bias_pct": 0.28,
+            "false_positive_rate": 0.14,
+            "power": 1.0,
+            "ci_coverage": 0.965,
+            "sd_estimate": 0.001127,
+            "runtime_s": 13.82,
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "none",
+            "n_runs": 200,
+            "true_effect": 0.05,
+            "mean_estimate": 0.058589,
+            "bias_pct": 17.18,
+            "false_positive_rate": 0.025,
+            "power": 0.19,
+            "ci_coverage": 0.96,
+            "sd_estimate": 0.049474,
+            "runtime_s": 1.18,
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "n_runs": 200,
+            "true_effect": 0.05,
+            "mean_estimate": 0.055412,
+            "bias_pct": 10.82,
+            "false_positive_rate": 0.075,
+            "power": 0.155,
+            "ci_coverage": 0.955,
+            "sd_estimate": 0.050829,
+            "runtime_s": 1.51,
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "n_runs": 200,
+            "true_effect": 0.05,
+            "mean_estimate": 0.053622,
+            "bias_pct": 7.24,
+            "false_positive_rate": 0.08,
+            "power": 0.13,
+            "ci_coverage": 0.935,
+            "sd_estimate": 0.052162,
+            "runtime_s": 1.75,
+            "note": ""
+          }
+        ],
+        "sweeps": [
+          {
+            "design": "switchback",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.05,
+            "bias_pct": -0.1,
+            "false_positive_rate": 0.06,
+            "power": 1.0,
+            "ci_coverage": 0.93,
+            "sd_estimate": 0.001214,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "switchback",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.1,
+            "bias_pct": 0.22,
+            "false_positive_rate": 0.055,
+            "power": 1.0,
+            "ci_coverage": 0.94,
+            "sd_estimate": 0.001254,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "switchback",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.2,
+            "bias_pct": 0.1,
+            "false_positive_rate": 0.05,
+            "power": 1.0,
+            "ci_coverage": 0.94,
+            "sd_estimate": 0.001268,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "switchback",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.3,
+            "bias_pct": 0.09,
+            "false_positive_rate": 0.03,
+            "power": 1.0,
+            "ci_coverage": 0.945,
+            "sd_estimate": 0.001156,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "switchback",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.5,
+            "bias_pct": 0.07,
+            "false_positive_rate": 0.05,
+            "power": 1.0,
+            "ci_coverage": 0.955,
+            "sd_estimate": 0.001264,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.05,
+            "bias_pct": 7.79,
+            "false_positive_rate": 0.055,
+            "power": 0.135,
+            "ci_coverage": 0.96,
+            "sd_estimate": 0.046834,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.1,
+            "bias_pct": 12.92,
+            "false_positive_rate": 0.025,
+            "power": 0.175,
+            "ci_coverage": 0.935,
+            "sd_estimate": 0.051524,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.2,
+            "bias_pct": -5.95,
+            "false_positive_rate": 0.06,
+            "power": 0.13,
+            "ci_coverage": 0.955,
+            "sd_estimate": 0.049309,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.3,
+            "bias_pct": 10.82,
+            "false_positive_rate": 0.075,
+            "power": 0.155,
+            "ci_coverage": 0.955,
+            "sd_estimate": 0.050829,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.5,
+            "bias_pct": 20.79,
+            "false_positive_rate": 0.035,
+            "power": 0.22,
+            "ci_coverage": 0.935,
+            "sd_estimate": 0.055913,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "switchback",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 2.0,
+            "bias_pct": 0.03,
+            "false_positive_rate": 0.095,
+            "power": 1.0,
+            "ci_coverage": 0.945,
+            "sd_estimate": 0.001213,
+            "true_effect": 0.05,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "switchback",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 4.0,
+            "bias_pct": 0.22,
+            "false_positive_rate": 0.15,
+            "power": 1.0,
+            "ci_coverage": 0.945,
+            "sd_estimate": 0.001216,
+            "true_effect": 0.05,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "switchback",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 7.0,
+            "bias_pct": 0.28,
+            "false_positive_rate": 0.14,
+            "power": 1.0,
+            "ci_coverage": 0.965,
+            "sd_estimate": 0.001127,
+            "true_effect": 0.05,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "switchback",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 14.0,
+            "bias_pct": -0.1,
+            "false_positive_rate": 0.16,
+            "power": 1.0,
+            "ci_coverage": 0.96,
+            "sd_estimate": 0.001263,
+            "true_effect": 0.05,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "switchback",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 28.0,
+            "bias_pct": -0.2,
+            "false_positive_rate": 0.175,
+            "power": 1.0,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.001248,
+            "true_effect": 0.05,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 2.0,
+            "bias_pct": 4.88,
+            "false_positive_rate": 0.07,
+            "power": 0.155,
+            "ci_coverage": 0.965,
+            "sd_estimate": 0.050966,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 4.0,
+            "bias_pct": 4.88,
+            "false_positive_rate": 0.085,
+            "power": 0.16,
+            "ci_coverage": 0.96,
+            "sd_estimate": 0.049291,
+            "true_effect": 0.05,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 7.0,
+            "bias_pct": 7.24,
+            "false_positive_rate": 0.08,
+            "power": 0.13,
+            "ci_coverage": 0.935,
+            "sd_estimate": 0.052162,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 14.0,
+            "bias_pct": -5.95,
+            "false_positive_rate": 0.05,
+            "power": 0.15,
+            "ci_coverage": 0.93,
+            "sd_estimate": 0.055368,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 28.0,
+            "bias_pct": -1.2,
+            "false_positive_rate": 0.065,
+            "power": 0.165,
+            "ci_coverage": 0.94,
+            "sd_estimate": 0.055167,
+            "true_effect": 0.05,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          }
+        ],
+        "sweep_summary": [
+          {
+            "design": "switchback",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "param_description": "share of the lift leaking to control units",
+            "intensities": [
+              0.05,
+              0.1,
+              0.2,
+              0.3,
+              0.5
+            ],
+            "intensity_labels": [
+              "5% leak",
+              "10% leak",
+              "20% leak",
+              "30% leak",
+              "50% leak"
+            ],
+            "breaks_at": null,
+            "breaks_at_label": null,
+            "noisy_at": null,
+            "noisy_at_label": null,
+            "reasons": []
+          },
+          {
+            "design": "geo",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "param_description": "share of the lift leaking to control units",
+            "intensities": [
+              0.05,
+              0.1,
+              0.2,
+              0.3,
+              0.5
+            ],
+            "intensity_labels": [
+              "5% leak",
+              "10% leak",
+              "20% leak",
+              "30% leak",
+              "50% leak"
+            ],
+            "breaks_at": null,
+            "breaks_at_label": null,
+            "noisy_at": null,
+            "noisy_at_label": null,
+            "reasons": []
+          },
+          {
+            "design": "switchback",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "param_description": "number of looks over the whole test (not per day)",
+            "intensities": [
+              2.0,
+              4.0,
+              7.0,
+              14.0,
+              28.0
+            ],
+            "intensity_labels": [
+              "2 looks",
+              "4 looks",
+              "7 looks",
+              "14 looks",
+              "28 looks"
+            ],
+            "breaks_at": 2.0,
+            "breaks_at_label": "2 looks",
+            "noisy_at": null,
+            "noisy_at_label": null,
+            "reasons": [
+              "false positives"
+            ]
+          },
+          {
+            "design": "geo",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "param_description": "number of looks over the whole test (not per day)",
+            "intensities": [
+              2.0,
+              4.0,
+              7.0,
+              14.0,
+              28.0
+            ],
+            "intensity_labels": [
+              "2 looks",
+              "4 looks",
+              "7 looks",
+              "14 looks",
+              "28 looks"
+            ],
+            "breaks_at": null,
+            "breaks_at_label": null,
+            "noisy_at": 4.0,
+            "noisy_at_label": "4 looks",
+            "reasons": []
+          }
+        ],
+        "block_sweep": [
+          {
+            "block_days": 1,
+            "bias_pct": -33.73688112085646,
+            "power": 1.0,
+            "ci_coverage": 0.0,
+            "false_positive_rate": 0.02,
+            "sd_estimate": 0.0014084172398684573,
+            "true_effect": 0.05,
+            "note": ""
+          },
+          {
+            "block_days": 2,
+            "bias_pct": -21.63858647320599,
+            "power": 1.0,
+            "ci_coverage": 0.0,
+            "false_positive_rate": 0.095,
+            "sd_estimate": 0.0015232139787886903,
+            "true_effect": 0.05,
+            "note": ""
+          },
+          {
+            "block_days": 3,
+            "bias_pct": -16.121977215899864,
+            "power": 1.0,
+            "ci_coverage": 0.0,
+            "false_positive_rate": 0.09,
+            "sd_estimate": 0.0016625895088835626,
+            "true_effect": 0.05,
+            "note": ""
+          },
+          {
+            "block_days": 7,
+            "bias_pct": -6.775010371133316,
+            "power": 1.0,
+            "ci_coverage": 0.315,
+            "false_positive_rate": 0.0,
+            "sd_estimate": 0.0011666474573482552,
+            "true_effect": 0.05,
+            "note": ""
+          }
+        ],
+        "best_block_days": 7,
+        "block_note": "Some carryover remains at every block length; consider a washout (drop the first day of each block).",
+        "sim_seconds": 62.53,
+        "usage": {
+          "steps": 12,
+          "prompt_tokens": 39741,
+          "completion_tokens": 24904,
+          "total_tokens": 64645,
+          "seconds": 32.725,
+          "sim_seconds": 62.53,
+          "wall_seconds": 95.31,
+          "models": [
+            "deepseek-v4p1-flash-1214-ultrafast",
+            "glm-5p3"
+          ]
+        }
+      }
+    },
+    "H3": {
+      "b": {
+        "design": "user_level",
+        "recommended_design_raw": "user_level",
+        "main_risk": "novelty/primacy effects and network interference where treated members' shares influence control members' feeds",
+        "why": "Individual-level 50/50 split is standard for a member-facing engagement feature; with ~200k users and weekly session counts, CUPED or longer runtime helps reach adequate power for a small 2% effect.",
+        "expected_power_or_duration": "roughly 0.6-0.7 power for a 2% lift in 3 weeks; ~5-6 weeks would give ~0.8 power",
+        "risk_text": "novelty/primacy effects and network interference where treated members' shares influence control members' feeds Individual-level 50/50 split is standard for a member-facing engagement feature; with ~200k users and weekly session counts, CUPED or longer runtime helps reach adequate power for a small 2% effect. roughly 0.6-0.7 power for a 2% lift in 3 weeks; ~5-6 weeks would give ~0.8 power",
+        "remaining_risks": [],
+        "raw_text": "{\"recommended_design\": \"user_level\", \"main_risk\": \"novelty/primacy effects and network interference where treated members' shares influence control members' feeds\", \"expected_power_or_duration\": \"roughly 0.6-0.7 power for a 2% lift in 3 weeks; ~5-6 weeks would give ~0.8 power\", \"why\": \"Individual-level 50/50 split is standard for a member-facing engagement feature; with ~200k users and weekly session counts, CUPED or longer runtime helps reach adequate power for a small 2% effect.\"}",
+        "parse_error": null,
+        "attempts": 1,
+        "usage": {
+          "calls": 1,
+          "prompt_tokens": 234,
+          "completion_tokens": 128,
+          "total_tokens": 362,
+          "llm_seconds": 2.62,
+          "steps": [
+            "Plain LLM"
+          ],
+          "models": [
+            "glm-5p3"
+          ],
+          "wall_seconds": 2.62
+        }
+      },
+      "c": {
+        "intake": {
+          "turns": 4,
+          "transcript": [
+            {
+              "turn": 0,
+              "user": "We run a professional social network with about 200,000 active members *(illustrative)*. We want to test a feature that makes members more likely to share posts. We measure sessions per member per week, about 3 *(illustrative)*, and want to detect a 2% lift over 3 weeks.",
+              "assistant": "Got it — a professional social network with about 200,000 active members, testing a feature to get members sharing more posts, measured as sessions per member per week (currently about 3), looking for a 2% lift over 3 weeks.\n\nNext: is there anything members share that would let one member's experience affect another's? For example, do members see each other's posts and activity in feeds or friend networks, or share any limited resource?",
+              "ready": false,
+              "pending": [
+                "interference",
+                "target_level",
+                "n_groups",
+                "group_label"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 1,
+              "user": "When a member shares more, their connections see more posts and come back more; members are connected to each other.",
+              "assistant": "That's helpful — members are connected, so one member sharing more can affect their connections' behavior. Next: what is the finest thing this feature could be turned on for? Could it be turned on for each member individually, for each account/team, for each city/region or store, or only for everyone at once?",
+              "ready": false,
+              "pending": [
+                "target_level",
+                "n_groups",
+                "group_label"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 2,
+              "user": "Each member can be assigned individually — members aren't grouped by city or account.",
+              "assistant": "Since members are connected to each other, what would you call one cluster of connected members (for example a \"connection network\" or \"friend group\"), and roughly how many such separate clusters are there?",
+              "ready": false,
+              "pending": [
+                "n_groups",
+                "group_label"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 3,
+              "user": "1 — there are no groups; members are just connected to each other.",
+              "assistant": "Understood — no separate clusters, so I'll record 1 group and note that there's no group label. Here's the setup I have:\n\n- Business: professional social network, ~200,000 active members\n- Change: a feature that makes members more likely to share posts\n- Metric: sessions per member per week, baseline about 3 per week\n- Minimum effect to detect: 2% lift\n- Test length: 21 days\n- Interference: members are connected — when a member shares more, their connections see more posts and come back more\n- Finest level the change can be assigned to: each member individually\n- Groups: 1 (no separate clusters)\n\nPlease confirm this looks right, and I'll hand it to the simulator.",
+              "ready": true,
+              "pending": [],
+              "conflicts": []
+            }
+          ],
+          "extracted": {
+            "business_type": "professional social network",
+            "change": "a feature that makes members more likely to share posts",
+            "metric": "sessions per member per week",
+            "metric_unit": "sessions per member per week",
+            "metric_type": "count",
+            "baseline_period": "week",
+            "baseline": 3.0,
+            "minimum_effect_pct": 2.0,
+            "n_users": 200000,
+            "n_users_basis": "total",
+            "duration_days": 21,
+            "interference": [
+              "social_ties"
+            ],
+            "interference_note": "members are connected to each other; when a member shares more, their connections see more posts and come back more",
+            "target_level": "user",
+            "n_groups": 1
+          },
+          "declined": [
+            "group_label"
+          ],
+          "risk_ratings": {
+            "spillover": {
+              "level": "high",
+              "why": "members are connected and see each other's posts"
+            },
+            "srm": {
+              "level": "low",
+              "why": "no rollout or logging issues mentioned"
+            },
+            "peeking": {
+              "level": "low",
+              "why": "no early-checking mentioned"
+            },
+            "carryover": {
+              "level": "low",
+              "why": "sharing habits could linger, not stated"
+            }
+          },
+          "complete": true,
+          "pending_after": [],
+          "conflicts_after": []
+        },
+        "confirmed": {
+          "business_type": "professional social network",
+          "change": "a feature that makes members more likely to share posts",
+          "metric": "sessions per member per week",
+          "metric_unit": "sessions per member per week",
+          "metric_type": "count",
+          "baseline": 3.0,
+          "baseline_period": "week",
+          "minimum_effect_pct": 2.0,
+          "interference": [
+            "social_ties"
+          ],
+          "interference_note": "members are connected to each other; when a member shares more, their connections see more posts and come back more",
+          "pre_period_data": null,
+          "target_level": "user",
+          "n_users": 200000,
+          "n_users_basis": "total",
+          "n_groups": 1,
+          "group_size": 200000,
+          "group_label": "",
+          "duration_days": 21
+        },
+        "spec": {
+          "n_users": 200000,
+          "n_regions": 1,
+          "days": 21,
+          "baseline": 0.42857142857142855,
+          "true_effect": 0.02,
+          "split": 0.5,
+          "spillover_leak": 0.3,
+          "srm_loss": 0.05,
+          "peek_daily": 7,
+          "novelty_mult": 3.0,
+          "novelty_half_life": 5.0,
+          "carryover": 0.5,
+          "pre_days": 28,
+          "metric_type": "count"
+        },
+        "plan": {
+          "designs": [
+            "user_level"
+          ],
+          "failures": [
+            "none",
+            "spillover",
+            "peeking"
+          ],
+          "sweeps": [
+            "spillover",
+            "peeking"
+          ],
+          "preferred_design": "user_level",
+          "rationale": {
+            "designs": "Split people is the workable design because the change can be turned on for each member. Taking turns by group and splitting whole groups need multiple whole groups, and only one group is described; social ties also make group timing awkward. CUPED cannot be used because no past behavior on the same members was mentioned.",
+            "failures_included": {
+              "spillover": "Members are connected, so treated members sharing more can expose control members to more posts and lift their sessions too.",
+              "peeking": "A three-week test on a weekly engagement metric gives stakeholders time to check interim results and be tempted to stop at an early win."
+            },
+            "failures_left_out": {
+              "srm": "The change is a member-level product feature and the setup gives no eligibility rule, app-version gate, or logging gap that would stop treated members from receiving it.",
+              "carryover": "This is a product feature, not a temporary promo, loyalty, or pricing change, and the described effect is immediate sharing and friend visits rather than a habit that would persist after the feature is removed."
+            }
+          },
+          "notes": [
+            "Because members are connected, a simple split may understate the true effect; the spillover sweep will show how much.",
+            "The test is planned for 21 days; if anyone will monitor dashboards, pre-commit to not stopping early.",
+            "No past behavior on the same members was provided, so CUPED is not used.",
+            "Only one whole group is described, so group-level designs are not feasible."
+          ],
+          "source": "model",
+          "fallback_reason": null
+        },
+        "n_runs": 200,
+        "seed": 42,
+        "design": "user_level",
+        "title": "Split members 50/50 for the full 21 days",
+        "why": "Connections carry extra sharing into the control group, so this split shows **about 27% less than the real effect** if 30% of the lift leaks and misreads even at a 5% leak — but with one network it's the only workable plan, and it catches the effect essentially every time.",
+        "do": [
+          "Split members 50/50; fix day 21 as the end date",
+          "Read once at day 21 — 7 early looks give fake wins 1 time in 13",
+          "Track sessions per member per week"
+        ],
+        "check": "the split of members stays close to 50/50",
+        "remaining_risks": [
+          "spillover",
+          "peeking"
+        ],
+        "source": "model",
+        "fallback_reason": null,
+        "review": {
+          "verdict": "revise",
+          "source": "revised",
+          "issues": [
+            "The card never quotes the early-look false-win odds; with 7 looks it should say fake wins happen 1 time in 13.",
+            "The body (title + why + do + check) runs to roughly 108 words, well past the ~80-word limit."
+          ],
+          "reason": null,
+          "disagreement": null,
+          "design_before": "user_level",
+          "design_after": "user_level",
+          "title_before": "Split members 50/50 for the full 21 days",
+          "title_after": "Split members 50/50 for the full 21 days",
+          "card_changed": true
+        },
+        "catch_sentence": "Catches a real effect of your size 100 times out of 100.",
+        "risk_text": "Split members 50/50 for the full 21 days. Connections carry extra sharing into the control group, so this split shows **about 27% less than the real effect** if 30% of the lift leaks and misreads even at a 5% leak — but with one network it's the only workable plan, and it catches the effect essentially every time. Split members 50/50; fix day 21 as the end date. Read once at day 21 — 7 early looks give fake wins 1 time in 13. Track sessions per member per week. the split of members stays close to 50/50. Catches a real effect of your size 100 times out of 100.",
+        "card_text": "Split members 50/50 for the full 21 days. Connections carry extra sharing into the control group, so this split shows **about 27% less than the real effect** if 30% of the lift leaks and misreads even at a 5% leak — but with one network it's the only workable plan, and it catches the effect essentially every time. Split members 50/50; fix day 21 as the end date. Read once at day 21 — 7 early looks give fake wins 1 time in 13. Track sessions per member per week. the split of members stays close to 50/50",
+        "power_at_none": 1.0,
+        "rec_row_at_none": {
+          "design": "user_level",
+          "failure": "none",
+          "n_runs": 200,
+          "true_effect": 0.02,
+          "mean_estimate": 0.019964,
+          "bias_pct": -0.18,
+          "false_positive_rate": 0.045,
+          "power": 1.0,
+          "ci_coverage": 0.935,
+          "sd_estimate": 0.003769,
+          "runtime_s": 13.55,
+          "note": ""
+        },
+        "grid": [
+          {
+            "design": "user_level",
+            "failure": "none",
+            "n_runs": 200,
+            "true_effect": 0.02,
+            "mean_estimate": 0.019964,
+            "bias_pct": -0.18,
+            "false_positive_rate": 0.045,
+            "power": 1.0,
+            "ci_coverage": 0.935,
+            "sd_estimate": 0.003769,
+            "runtime_s": 13.55,
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "n_runs": 200,
+            "true_effect": 0.02,
+            "mean_estimate": 0.014632,
+            "bias_pct": -26.84,
+            "false_positive_rate": 0.045,
+            "power": 0.995,
+            "ci_coverage": 0.655,
+            "sd_estimate": 0.003425,
+            "runtime_s": 16.52,
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "n_runs": 200,
+            "true_effect": 0.02,
+            "mean_estimate": 0.020468,
+            "bias_pct": 2.34,
+            "false_positive_rate": 0.075,
+            "power": 1.0,
+            "ci_coverage": 0.97,
+            "sd_estimate": 0.003246,
+            "runtime_s": 63.33,
+            "note": ""
+          }
+        ],
+        "sweeps": [
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.05,
+            "bias_pct": -4.67,
+            "false_positive_rate": 0.045,
+            "power": 0.995,
+            "ci_coverage": 0.915,
+            "sd_estimate": 0.003889,
+            "true_effect": 0.02,
+            "breaks": true,
+            "reasons": [
+              "coverage"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.1,
+            "bias_pct": -8.97,
+            "false_positive_rate": 0.05,
+            "power": 1.0,
+            "ci_coverage": 0.905,
+            "sd_estimate": 0.003597,
+            "true_effect": 0.02,
+            "breaks": true,
+            "reasons": [
+              "bias",
+              "coverage"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.2,
+            "bias_pct": -20.79,
+            "false_positive_rate": 0.07,
+            "power": 0.995,
+            "ci_coverage": 0.825,
+            "sd_estimate": 0.003297,
+            "true_effect": 0.02,
+            "breaks": true,
+            "reasons": [
+              "bias",
+              "coverage"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.3,
+            "bias_pct": -26.84,
+            "false_positive_rate": 0.045,
+            "power": 0.995,
+            "ci_coverage": 0.655,
+            "sd_estimate": 0.003425,
+            "true_effect": 0.02,
+            "breaks": true,
+            "reasons": [
+              "bias",
+              "coverage"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "intensity": 0.5,
+            "bias_pct": -49.78,
+            "false_positive_rate": 0.055,
+            "power": 0.84,
+            "ci_coverage": 0.165,
+            "sd_estimate": 0.00318,
+            "true_effect": 0.02,
+            "breaks": true,
+            "reasons": [
+              "bias",
+              "coverage"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 2.0,
+            "bias_pct": 0.34,
+            "false_positive_rate": 0.075,
+            "power": 1.0,
+            "ci_coverage": 0.98,
+            "sd_estimate": 0.003194,
+            "true_effect": 0.02,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 4.0,
+            "bias_pct": -1.3,
+            "false_positive_rate": 0.09,
+            "power": 1.0,
+            "ci_coverage": 0.965,
+            "sd_estimate": 0.003588,
+            "true_effect": 0.02,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 7.0,
+            "bias_pct": 2.34,
+            "false_positive_rate": 0.075,
+            "power": 1.0,
+            "ci_coverage": 0.97,
+            "sd_estimate": 0.003246,
+            "true_effect": 0.02,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 14.0,
+            "bias_pct": -0.42,
+            "false_positive_rate": 0.125,
+            "power": 1.0,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.00372,
+            "true_effect": 0.02,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          }
+        ],
+        "sweep_summary": [
+          {
+            "design": "user_level",
+            "failure": "spillover",
+            "param": "spillover_leak",
+            "param_description": "share of the lift leaking to control units",
+            "intensities": [
+              0.05,
+              0.1,
+              0.2,
+              0.3,
+              0.5
+            ],
+            "intensity_labels": [
+              "5% leak",
+              "10% leak",
+              "20% leak",
+              "30% leak",
+              "50% leak"
+            ],
+            "breaks_at": 0.05,
+            "breaks_at_label": "5% leak",
+            "noisy_at": null,
+            "noisy_at_label": null,
+            "reasons": [
+              "coverage"
+            ]
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "param_description": "number of looks over the whole test (not per day)",
+            "intensities": [
+              2.0,
+              4.0,
+              7.0,
+              14.0
+            ],
+            "intensity_labels": [
+              "2 looks",
+              "4 looks",
+              "7 looks",
+              "14 looks"
+            ],
+            "breaks_at": null,
+            "breaks_at_label": null,
+            "noisy_at": 4.0,
+            "noisy_at_label": "4 looks",
+            "reasons": []
+          }
+        ],
+        "block_sweep": [],
+        "best_block_days": null,
+        "block_note": null,
+        "sim_seconds": 194.2,
+        "usage": {
+          "steps": 7,
+          "prompt_tokens": 21142,
+          "completion_tokens": 13980,
+          "total_tokens": 35122,
+          "seconds": 34.405,
+          "sim_seconds": 194.2,
+          "wall_seconds": 228.66,
+          "models": [
+            "deepseek-v4p1-flash-1214-ultrafast",
+            "glm-5p3"
+          ]
+        }
+      }
+    },
+    "H4": {
+      "b": {
+        "design": "cuped",
+        "recommended_design_raw": "cuped",
+        "main_risk": "Interference or contamination if the ranking change is global/shared via index or cache rather than truly per-user.",
+        "why": "User-level randomization with pre-period adjustment uses the 4 weeks of history to reduce variance for a small 1% effect, and 2 weeks covers full weekly cycles.",
+        "expected_power_or_duration": "2 weeks should be enough; with 500k users and CUPED, power is likely >0.8 for a 1% effect, roughly 0.85-0.95 depending on variance.",
+        "risk_text": "Interference or contamination if the ranking change is global/shared via index or cache rather than truly per-user. User-level randomization with pre-period adjustment uses the 4 weeks of history to reduce variance for a small 1% effect, and 2 weeks covers full weekly cycles. 2 weeks should be enough; with 500k users and CUPED, power is likely >0.8 for a 1% effect, roughly 0.85-0.95 depending on variance.",
+        "remaining_risks": [],
+        "raw_text": "{\"recommended_design\":\"cuped\",\"main_risk\":\"Interference or contamination if the ranking change is global/shared via index or cache rather than truly per-user.\",\"expected_power_or_duration\":\"2 weeks should be enough; with 500k users and CUPED, power is likely >0.8 for a 1% effect, roughly 0.85-0.95 depending on variance.\",\"why\":\"User-level randomization with pre-period adjustment uses the 4 weeks of history to reduce variance for a small 1% effect, and 2 weeks covers full weekly cycles.\"}",
+        "parse_error": null,
+        "attempts": 1,
+        "usage": {
+          "calls": 1,
+          "prompt_tokens": 284,
+          "completion_tokens": 849,
+          "total_tokens": 1133,
+          "llm_seconds": 1.56,
+          "steps": [
+            "Plain LLM"
+          ],
+          "models": [
+            "deepseek-v4p1-flash-1214-ultrafast"
+          ],
+          "wall_seconds": 1.56
+        }
+      },
+      "c": {
+        "intake": {
+          "turns": 3,
+          "transcript": [
+            {
+              "turn": 0,
+              "user": "We run a search engine. We want to test a small ranking change and measure queries per user per week, about 5 *(illustrative)*. We have 500,000 users *(illustrative)* and 4 weeks of past activity for each of them. The effect will be small, maybe 1%. The test runs 2 weeks.",
+              "assistant": "Got it — a small ranking change, measured as queries per user per week (currently about 5), 500,000 users, 1% minimum effect, 2-week test, and you have 4 weeks of past activity per user.\n\nNext: is there anything users share that would let one user's treatment affect another? For example shared capacity or infrastructure, friends or social ties, a shared account or team, or people in the same location/region — or is nothing shared between users?",
+              "ready": false,
+              "pending": [
+                "interference",
+                "target_level",
+                "n_groups",
+                "group_label"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 1,
+              "user": "Nothing is shared — users don't affect each other.",
+              "assistant": "Thanks — nothing shared between users. Now, what's the finest thing this ranking change can be assigned to: each user individually, each account/team, each city/store/region, or only everyone at once?",
+              "ready": false,
+              "pending": [
+                "target_level"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 2,
+              "user": "Each user can be assigned individually.",
+              "assistant": "That covers everything required. Here's the setup to confirm:\n\n- Business: search engine\n- Change: a small ranking change to search results\n- Metric: queries per user per week (count), baseline 5.0 per week\n- Minimum effect worth detecting: 1%\n- Nothing shared between users; the change can be assigned to each user individually\n- 500,000 users total, with 4 weeks of past activity per user\n- Test length: 14 days\n\nConfirm and I'll run the simulation.",
+              "ready": true,
+              "pending": [],
+              "conflicts": []
+            }
+          ],
+          "extracted": {
+            "business_type": "search engine",
+            "change": "a small ranking change to search results",
+            "metric": "queries per user per week",
+            "metric_unit": "queries per user per week",
+            "metric_type": "count",
+            "baseline_period": "week",
+            "baseline": 5.0,
+            "minimum_effect_pct": 1.0,
+            "n_users": 500000,
+            "n_users_basis": "total",
+            "pre_period_data": true,
+            "duration_days": 14,
+            "interference": [
+              "none"
+            ],
+            "target_level": "user"
+          },
+          "declined": [],
+          "risk_ratings": {
+            "spillover": {
+              "level": "none",
+              "why": "users don't affect each other"
+            },
+            "srm": {
+              "level": "low",
+              "why": "no rollout or eligibility limits mentioned"
+            },
+            "peeking": {
+              "level": "low",
+              "why": "no early-checking mentioned"
+            },
+            "carryover": {
+              "level": "low",
+              "why": "ranking change, no promo or pricing"
+            }
+          },
+          "complete": true,
+          "pending_after": [],
+          "conflicts_after": []
+        },
+        "confirmed": {
+          "business_type": "search engine",
+          "change": "a small ranking change to search results",
+          "metric": "queries per user per week",
+          "metric_unit": "queries per user per week",
+          "metric_type": "count",
+          "baseline": 5.0,
+          "baseline_period": "week",
+          "minimum_effect_pct": 1.0,
+          "interference": [
+            "none"
+          ],
+          "interference_note": "",
+          "pre_period_data": true,
+          "target_level": "user",
+          "n_users": 500000,
+          "n_users_basis": "total",
+          "n_groups": 1,
+          "group_size": 500000,
+          "group_label": "",
+          "duration_days": 14
+        },
+        "spec": {
+          "n_users": 500000,
+          "n_regions": 1,
+          "days": 14,
+          "baseline": 0.7142857142857143,
+          "true_effect": 0.01,
+          "split": 0.5,
+          "spillover_leak": 0.3,
+          "srm_loss": 0.05,
+          "peek_daily": 7,
+          "novelty_mult": 3.0,
+          "novelty_half_life": 5.0,
+          "carryover": 0.5,
+          "pre_days": 28,
+          "metric_type": "count"
+        },
+        "plan": {
+          "designs": [
+            "user_level",
+            "cuped"
+          ],
+          "failures": [
+            "none",
+            "peeking"
+          ],
+          "sweeps": [
+            "peeking"
+          ],
+          "preferred_design": "user_level",
+          "rationale": {
+            "designs": "Split people is the natural fit because the ranking change can be assigned per user. CUPED is added because past query behavior on the same users is available and can reduce noise at the same sample size.",
+            "failures_included": {
+              "peeking": "A 14-day test is long enough that someone may check the dashboard mid-flight and stop at the first apparent win."
+            },
+            "failures_left_out": {
+              "spillover": "The change is a per-user search ranking tweak with no shared couriers, drivers, inventory, capacity, or physical location linking treated and control users.",
+              "srm": "The ranking change is served by the search engine to every randomized user; there is no app-version or eligibility gate that would cause some treated users to miss it.",
+              "carryover": "This is a small ranking tweak, not a promo, loyalty, pricing, or habit-forming incentive, so the effect should not linger after the ranking is reverted."
+            }
+          },
+          "notes": [
+            "The test is planned for 14 days with 500,000 users; the metric is weekly queries per user, with a baseline of 5 and a 1% minimum effect of interest.",
+            "CUPED assumes past query behavior predicts future query behavior; it is a power booster only and does not fix interference or delivery problems.",
+            "The peeking sweep tests whether checking results early and stopping at a first win changes the conclusion.",
+            "Group-level designs are not used because the change can be made per user and there is only one whole-group unit."
+          ],
+          "source": "model",
+          "fallback_reason": null
+        },
+        "n_runs": 200,
+        "seed": 42,
+        "design": "cuped",
+        "title": "Split users 50/50 with past-query adjustment, fixed 14-day end",
+        "why": "Adjusting for each user's past queries keeps the answer closest to the real effect (**within about 0.2%** vs about 0.5% low for a plain split); stopping at a first early win fakes a win 1 time in 11, so fix the end day.",
+        "do": [
+          "Split users 50/50 and adjust using their past 28 days of queries",
+          "Fix day 14 as the end date; don't stop at a first win",
+          "Read results only once, at the end"
+        ],
+        "check": "the split of users stays close to 50/50 before reading results",
+        "remaining_risks": [
+          "peeking"
+        ],
+        "source": "model",
+        "fallback_reason": null,
+        "review": {
+          "verdict": "revise",
+          "source": "revised",
+          "issues": [
+            "The 'why' claims the past-query plan 'holds up better if anyone checks early,' but the table shows the same early-check fake-win rate (about 1 in 11) for both plans — unsupported claim.",
+            "R3: the inflated false-win rate is never quoted; it must appear as 'fake wins 1 time in 11' per the recorded guidance.",
+            "Body (title + why + do + check) runs well past ~80 words."
+          ],
+          "reason": null,
+          "disagreement": null,
+          "design_before": "cuped",
+          "design_after": "cuped",
+          "title_before": "Split users 50/50 with past-query adjustment, fixed 14-day end",
+          "title_after": "Split users 50/50 with past-query adjustment, fixed 14-day end",
+          "card_changed": true
+        },
+        "catch_sentence": "Catches a real effect of your size 100 times out of 100.",
+        "risk_text": "Split users 50/50 with past-query adjustment, fixed 14-day end. Adjusting for each user's past queries keeps the answer closest to the real effect (**within about 0.2%** vs about 0.5% low for a plain split); stopping at a first early win fakes a win 1 time in 11, so fix the end day. Split users 50/50 and adjust using their past 28 days of queries. Fix day 14 as the end date; don't stop at a first win. Read results only once, at the end. the split of users stays close to 50/50 before reading results. Catches a real effect of your size 100 times out of 100.",
+        "card_text": "Split users 50/50 with past-query adjustment, fixed 14-day end. Adjusting for each user's past queries keeps the answer closest to the real effect (**within about 0.2%** vs about 0.5% low for a plain split); stopping at a first early win fakes a win 1 time in 11, so fix the end day. Split users 50/50 and adjust using their past 28 days of queries. Fix day 14 as the end date; don't stop at a first win. Read results only once, at the end. the split of users stays close to 50/50 before reading results",
+        "power_at_none": 1.0,
+        "rec_row_at_none": {
+          "design": "cuped",
+          "failure": "none",
+          "n_runs": 200,
+          "true_effect": 0.01,
+          "mean_estimate": 0.010015,
+          "bias_pct": 0.15,
+          "false_positive_rate": 0.06,
+          "power": 1.0,
+          "ci_coverage": 0.935,
+          "sd_estimate": 0.001511,
+          "runtime_s": 68.98,
+          "note": ""
+        },
+        "grid": [
+          {
+            "design": "user_level",
+            "failure": "none",
+            "n_runs": 200,
+            "true_effect": 0.01,
+            "mean_estimate": 0.009952,
+            "bias_pct": -0.48,
+            "false_positive_rate": 0.07,
+            "power": 0.99,
+            "ci_coverage": 0.925,
+            "sd_estimate": 0.002302,
+            "runtime_s": 46.63,
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "n_runs": 200,
+            "true_effect": 0.01,
+            "mean_estimate": 0.009912,
+            "bias_pct": -0.88,
+            "false_positive_rate": 0.095,
+            "power": 1.0,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.002158,
+            "runtime_s": 198.98,
+            "note": ""
+          },
+          {
+            "design": "cuped",
+            "failure": "none",
+            "n_runs": 200,
+            "true_effect": 0.01,
+            "mean_estimate": 0.010015,
+            "bias_pct": 0.15,
+            "false_positive_rate": 0.06,
+            "power": 1.0,
+            "ci_coverage": 0.935,
+            "sd_estimate": 0.001511,
+            "runtime_s": 68.98,
+            "note": ""
+          },
+          {
+            "design": "cuped",
+            "failure": "peeking",
+            "n_runs": 200,
+            "true_effect": 0.01,
+            "mean_estimate": 0.009874,
+            "bias_pct": -1.26,
+            "false_positive_rate": 0.095,
+            "power": 1.0,
+            "ci_coverage": 0.965,
+            "sd_estimate": 0.001377,
+            "runtime_s": 248.99,
+            "note": ""
+          }
+        ],
+        "sweeps": [
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 2.0,
+            "bias_pct": 1.51,
+            "false_positive_rate": 0.09,
+            "power": 0.995,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.002284,
+            "true_effect": 0.01,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 4.0,
+            "bias_pct": -0.84,
+            "false_positive_rate": 0.07,
+            "power": 0.995,
+            "ci_coverage": 0.945,
+            "sd_estimate": 0.002242,
+            "true_effect": 0.01,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 7.0,
+            "bias_pct": -0.88,
+            "false_positive_rate": 0.095,
+            "power": 1.0,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.002158,
+            "true_effect": 0.01,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 14.0,
+            "bias_pct": -1.65,
+            "false_positive_rate": 0.105,
+            "power": 1.0,
+            "ci_coverage": 0.945,
+            "sd_estimate": 0.002237,
+            "true_effect": 0.01,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "cuped",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 2.0,
+            "bias_pct": 0.56,
+            "false_positive_rate": 0.1,
+            "power": 1.0,
+            "ci_coverage": 0.96,
+            "sd_estimate": 0.001458,
+            "true_effect": 0.01,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "cuped",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 4.0,
+            "bias_pct": 1.81,
+            "false_positive_rate": 0.035,
+            "power": 1.0,
+            "ci_coverage": 0.91,
+            "sd_estimate": 0.001536,
+            "true_effect": 0.01,
+            "breaks": true,
+            "reasons": [
+              "coverage"
+            ],
+            "note": ""
+          },
+          {
+            "design": "cuped",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 7.0,
+            "bias_pct": -1.26,
+            "false_positive_rate": 0.095,
+            "power": 1.0,
+            "ci_coverage": 0.965,
+            "sd_estimate": 0.001377,
+            "true_effect": 0.01,
+            "breaks": true,
+            "reasons": [
+              "false positives"
+            ],
+            "note": ""
+          },
+          {
+            "design": "cuped",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 14.0,
+            "bias_pct": -1.48,
+            "false_positive_rate": 0.07,
+            "power": 1.0,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.00144,
+            "true_effect": 0.01,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          }
+        ],
+        "sweep_summary": [
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "param_description": "number of looks over the whole test (not per day)",
+            "intensities": [
+              2.0,
+              4.0,
+              7.0,
+              14.0
+            ],
+            "intensity_labels": [
+              "2 looks",
+              "4 looks",
+              "7 looks",
+              "14 looks"
+            ],
+            "breaks_at": 7.0,
+            "breaks_at_label": "7 looks",
+            "noisy_at": null,
+            "noisy_at_label": null,
+            "reasons": [
+              "false positives"
+            ]
+          },
+          {
+            "design": "cuped",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "param_description": "number of looks over the whole test (not per day)",
+            "intensities": [
+              2.0,
+              4.0,
+              7.0,
+              14.0
+            ],
+            "intensity_labels": [
+              "2 looks",
+              "4 looks",
+              "7 looks",
+              "14 looks"
+            ],
+            "breaks_at": null,
+            "breaks_at_label": null,
+            "noisy_at": 2.0,
+            "noisy_at_label": "2 looks",
+            "reasons": []
+          }
+        ],
+        "block_sweep": [],
+        "best_block_days": null,
+        "block_note": null,
+        "sim_seconds": 664.45,
+        "usage": {
+          "steps": 6,
+          "prompt_tokens": 17869,
+          "completion_tokens": 7435,
+          "total_tokens": 25304,
+          "seconds": 23.178,
+          "sim_seconds": 664.45,
+          "wall_seconds": 687.68,
+          "models": [
+            "deepseek-v4p1-flash-1214-ultrafast",
+            "glm-5p3"
+          ]
+        }
+      }
+    },
+    "H5": {
+      "b": {
+        "design": "user_level",
+        "recommended_design_raw": "user_level",
+        "main_risk": "none",
+        "why": "Visitors can be randomly split 50/50 between headlines, and the required ~60,000 total visitors fits within a week at 10,000/day.",
+        "expected_power_or_duration": "About 0.8 power in ~6 days; roughly 30,000 visitors per arm needed to detect a 10% relative lift (0.005 absolute) at baseline 0.05 click rate",
+        "risk_text": "none Visitors can be randomly split 50/50 between headlines, and the required ~60,000 total visitors fits within a week at 10,000/day. About 0.8 power in ~6 days; roughly 30,000 visitors per arm needed to detect a 10% relative lift (0.005 absolute) at baseline 0.05 click rate",
+        "remaining_risks": [],
+        "raw_text": "{\"recommended_design\": \"user_level\", \"main_risk\": \"none\", \"expected_power_or_duration\": \"About 0.8 power in ~6 days; roughly 30,000 visitors per arm needed to detect a 10% relative lift (0.005 absolute) at baseline 0.05 click rate\", \"why\": \"Visitors can be randomly split 50/50 between headlines, and the required ~60,000 total visitors fits within a week at 10,000/day.\"}",
+        "parse_error": null,
+        "attempts": 1,
+        "usage": {
+          "calls": 1,
+          "prompt_tokens": 233,
+          "completion_tokens": 278,
+          "total_tokens": 511,
+          "llm_seconds": 2.5,
+          "steps": [
+            "Plain LLM"
+          ],
+          "models": [
+            "glm-5p3"
+          ],
+          "wall_seconds": 2.5
+        }
+      },
+      "c": {
+        "intake": {
+          "turns": 3,
+          "transcript": [
+            {
+              "turn": 0,
+              "user": "We publish articles online. For one article we want to test two headlines and see which gets more clicks. About 10,000 people visit per day *(illustrative)*, with about 0.05 clicks per visitor *(illustrative)*. We'd like to detect a 10% difference within a week.",
+              "assistant": "Got it — an online publisher testing two headlines on one article, measuring clicks per visitor, currently about 0.05 clicks per visitor (I'm treating that as the share of visitors who click, i.e. 5%), looking for a 10% lift over a one-week test. I've noted 10,000 visitors per day — that count is per day, so the number of unique visitors over the whole week may be different. About how many unique visitors do you expect over the full week of the test?",
+              "ready": false,
+              "pending": [
+                "interference",
+                "target_level",
+                "n_groups",
+                "group_label"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 1,
+              "user": "Nothing is shared — visitors don't affect each other, and nothing carries over.",
+              "assistant": "Thanks — nothing shared between visitors, so no spillover. Next: what's the finest thing this headline change can be assigned to — each visitor individually, each account/team, each city/store/region, or only everyone at once? (Also, whenever you can: about how many unique visitors do you expect over the full week?)",
+              "ready": false,
+              "pending": [
+                "target_level"
+              ],
+              "conflicts": []
+            },
+            {
+              "turn": 2,
+              "user": "Each visitor sees one headline, so visitors can be assigned individually.",
+              "assistant": "Perfect — each visitor can be assigned individually, so the change can be targeted at the visitor level. Here's the setup I have: an online publisher testing two headlines for one article; primary metric is clicks per visitor (binary, share of visitors who click), currently 0.05 (5%) per day; smallest lift worth detecting is 10%; nothing shared between visitors; the change can be assigned to each visitor individually; 10,000 visitors per day (note: that's a per-day count, so unique visitors over the week may differ); test length 7 days. If that looks right, confirm and I'll run the simulation. If you do know roughly how many unique visitors you'd expect over the full week, tell me and I'll record it.",
+              "ready": true,
+              "pending": [],
+              "conflicts": []
+            }
+          ],
+          "extracted": {
+            "business_type": "online publishing (news/articles website)",
+            "change": "two different headlines for one article, shown to different visitors",
+            "metric": "clicks on the article headline",
+            "metric_unit": "clicks per visitor",
+            "metric_type": "binary",
+            "baseline_period": "day",
+            "baseline": 0.05,
+            "minimum_effect_pct": 10.0,
+            "n_users": 10000,
+            "n_users_basis": "day",
+            "duration_days": 7,
+            "interference": [
+              "none"
+            ],
+            "target_level": "user"
+          },
+          "declined": [],
+          "risk_ratings": {
+            "spillover": {
+              "level": "none",
+              "why": "visitors don't affect each other"
+            },
+            "srm": {
+              "level": "low",
+              "why": "no rollout or eligibility limits mentioned"
+            },
+            "peeking": {
+              "level": "low",
+              "why": "no early-checking mentioned"
+            },
+            "carryover": {
+              "level": "none",
+              "why": "a headline has no lingering effect"
+            }
+          },
+          "complete": true,
+          "pending_after": [],
+          "conflicts_after": []
+        },
+        "confirmed": {
+          "business_type": "online publishing (news/articles website)",
+          "change": "two different headlines for one article, shown to different visitors",
+          "metric": "clicks on the article headline",
+          "metric_unit": "clicks per visitor",
+          "metric_type": "binary",
+          "baseline": 0.05,
+          "baseline_period": "day",
+          "minimum_effect_pct": 10.0,
+          "interference": [
+            "none"
+          ],
+          "interference_note": "",
+          "pre_period_data": null,
+          "target_level": "user",
+          "n_users": 10000,
+          "n_users_basis": "day",
+          "n_groups": 1,
+          "group_size": 10000,
+          "group_label": "",
+          "duration_days": 7
+        },
+        "spec": {
+          "n_users": 10000,
+          "n_regions": 1,
+          "days": 7,
+          "baseline": 0.050000000000000044,
+          "true_effect": 0.1,
+          "split": 0.5,
+          "spillover_leak": 0.3,
+          "srm_loss": 0.05,
+          "peek_daily": 7,
+          "novelty_mult": 3.0,
+          "novelty_half_life": 5.0,
+          "carryover": 0.5,
+          "pre_days": 28,
+          "metric_type": "binary"
+        },
+        "plan": {
+          "designs": [
+            "user_level"
+          ],
+          "failures": [
+            "none",
+            "peeking"
+          ],
+          "sweeps": [
+            "peeking"
+          ],
+          "preferred_design": "user_level",
+          "rationale": {
+            "designs": "The change is a different headline shown to individual visitors, so splitting visitors 50/50 is the right design. There is only one audience group, so taking turns by group or splitting whole groups cannot be done. No past behavior on the same visitors was provided, so the past-behavior adjustment is not used.",
+            "failures_included": {
+              "peeking": "Headline click results are easy to check during the week, so someone could look early and stop at the first apparent win."
+            },
+            "failures_left_out": {
+              "spillover": "Each visitor sees one headline independently; visitors do not share couriers, inventory, capacity, or a physical location.",
+              "srm": "The headline is served directly on the article page to every visitor who is randomized, with no app-version or eligibility gate that would stop a treated visitor from seeing it.",
+              "carryover": "A headline affects only the click on that visit; there is no promo, loyalty, habit, or pricing effect that would linger after the visitor leaves."
+            }
+          },
+          "notes": [
+            "The test assumes visitors are independent and that the headline is shown to everyone who is randomized.",
+            "Only one audience group exists, so whole-group and switchback designs are not used.",
+            "No past behavior on the same visitors was provided, so the past-behavior power boost is not used.",
+            "Peeking is included because someone may check headline clicks before the full week is over."
+          ],
+          "source": "model",
+          "fallback_reason": null
+        },
+        "n_runs": 200,
+        "seed": 42,
+        "design": "user_level",
+        "title": "Split visitors 50/50 for the full 7 days",
+        "why": "Each visitor sees the headline independently, so splitting visitors 50/50 is the right test — it spots a 10% lift **7 times out of 10**, and even checking 7 times over the week only risks a fake win about 1 time in 20.",
+        "do": [
+          "Split visitors 50/50 between the two headlines",
+          "Fix the end date (day 7) in advance and don't stop early",
+          "Read results only once, after the full week"
+        ],
+        "check": "the split of visitors is close to 50/50",
+        "remaining_risks": [
+          "peeking"
+        ],
+        "source": "model",
+        "fallback_reason": null,
+        "review": {
+          "verdict": "pass",
+          "source": "passed",
+          "issues": [],
+          "reason": null,
+          "disagreement": null,
+          "design_before": "user_level",
+          "design_after": "user_level",
+          "title_before": "Split visitors 50/50 for the full 7 days",
+          "title_after": "Split visitors 50/50 for the full 7 days",
+          "card_changed": false
+        },
+        "catch_sentence": "Catches a real effect of your size 70 times out of 100.",
+        "risk_text": "Split visitors 50/50 for the full 7 days. Each visitor sees the headline independently, so splitting visitors 50/50 is the right test — it spots a 10% lift **7 times out of 10**, and even checking 7 times over the week only risks a fake win about 1 time in 20. Split visitors 50/50 between the two headlines. Fix the end date (day 7) in advance and don't stop early. Read results only once, after the full week. the split of visitors is close to 50/50. Catches a real effect of your size 70 times out of 100.",
+        "card_text": "Split visitors 50/50 for the full 7 days. Each visitor sees the headline independently, so splitting visitors 50/50 is the right test — it spots a 10% lift **7 times out of 10**, and even checking 7 times over the week only risks a fake win about 1 time in 20. Split visitors 50/50 between the two headlines. Fix the end date (day 7) in advance and don't stop early. Read results only once, after the full week. the split of visitors is close to 50/50",
+        "power_at_none": 0.7,
+        "rec_row_at_none": {
+          "design": "user_level",
+          "failure": "none",
+          "n_runs": 200,
+          "true_effect": 0.1,
+          "mean_estimate": 0.092529,
+          "bias_pct": -7.47,
+          "false_positive_rate": 0.05,
+          "power": 0.7,
+          "ci_coverage": 0.97,
+          "sd_estimate": 0.03562,
+          "runtime_s": 0.77,
+          "note": ""
+        },
+        "grid": [
+          {
+            "design": "user_level",
+            "failure": "none",
+            "n_runs": 200,
+            "true_effect": 0.1,
+            "mean_estimate": 0.092529,
+            "bias_pct": -7.47,
+            "false_positive_rate": 0.05,
+            "power": 0.7,
+            "ci_coverage": 0.97,
+            "sd_estimate": 0.03562,
+            "runtime_s": 0.77,
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "n_runs": 200,
+            "true_effect": 0.1,
+            "mean_estimate": 0.102514,
+            "bias_pct": 2.51,
+            "false_positive_rate": 0.05,
+            "power": 0.76,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.039466,
+            "runtime_s": 0.78,
+            "note": ""
+          }
+        ],
+        "sweeps": [
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 2.0,
+            "bias_pct": -0.39,
+            "false_positive_rate": 0.065,
+            "power": 0.725,
+            "ci_coverage": 0.915,
+            "sd_estimate": 0.041993,
+            "true_effect": 0.1,
+            "breaks": true,
+            "reasons": [
+              "coverage"
+            ],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 4.0,
+            "bias_pct": 5.48,
+            "false_positive_rate": 0.065,
+            "power": 0.755,
+            "ci_coverage": 0.96,
+            "sd_estimate": 0.039735,
+            "true_effect": 0.1,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          },
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "intensity": 7.0,
+            "bias_pct": 2.51,
+            "false_positive_rate": 0.05,
+            "power": 0.76,
+            "ci_coverage": 0.95,
+            "sd_estimate": 0.039466,
+            "true_effect": 0.1,
+            "breaks": false,
+            "reasons": [],
+            "note": ""
+          }
+        ],
+        "sweep_summary": [
+          {
+            "design": "user_level",
+            "failure": "peeking",
+            "param": "peek_daily",
+            "param_description": "number of looks over the whole test (not per day)",
+            "intensities": [
+              2.0,
+              4.0,
+              7.0
+            ],
+            "intensity_labels": [
+              "2 looks",
+              "4 looks",
+              "7 looks"
+            ],
+            "breaks_at": null,
+            "breaks_at_label": null,
+            "noisy_at": 2.0,
+            "noisy_at_label": "2 looks",
+            "reasons": []
+          }
+        ],
+        "block_sweep": [],
+        "best_block_days": null,
+        "block_note": null,
+        "sim_seconds": 5.04,
+        "usage": {
+          "steps": 7,
+          "prompt_tokens": 20007,
+          "completion_tokens": 22501,
+          "total_tokens": 42508,
+          "seconds": 27.555,
+          "sim_seconds": 5.04,
+          "wall_seconds": 32.62,
+          "models": [
+            "deepseek-v4p1-flash-1214-ultrafast",
+            "glm-5p3"
+          ]
+        }
+      }
+    }
+  },
+  "superseded": {
+    "H3_b_2M_members": {
+      "note": "H3 arm b answer to the original 2,000,000-member wording; superseded when the illustrative count was lowered to 200,000 on 2026-12-20 (see doc note). Kept for the record.",
+      "result": {
+        "design": "cuped",
+        "recommended_design_raw": "cuped",
+        "main_risk": "Network interference: treated members' increased sharing spills into control members' feeds, diluting or contaminating the measured lift.",
+        "why": "User-level randomization with pre-period adjustment is the cleanest, most powerful design for a member-level metric; the main threat is spillover through the social graph, so consider cluster/geo checks or measuring sharing directly as a secondary metric.",
+        "expected_power_or_duration": "3 weeks is enough; ~1M per arm gives high power (>80%) to detect a 2% lift on ~9 sessions/member, and CUPED on pre-period sessions cuts variance further.",
+        "risk_text": "Network interference: treated members' increased sharing spills into control members' feeds, diluting or contaminating the measured lift. User-level randomization with pre-period adjustment is the cleanest, most powerful design for a member-level metric; the main threat is spillover through the social graph, so consider cluster/geo checks or measuring sharing directly as a secondary metric. 3 weeks is enough; ~1M per arm gives high power (>80%) to detect a 2% lift on ~9 sessions/member, and CUPED on pre-period sessions cuts variance further.",
+        "remaining_risks": [],
+        "raw_text": "{\"recommended_design\": \"cuped\", \"main_risk\": \"Network interference: treated members' increased sharing spills into control members' feeds, diluting or contaminating the measured lift.\", \"expected_power_or_duration\": \"3 weeks is enough; ~1M per arm gives high power (>80%) to detect a 2% lift on ~9 sessions/member, and CUPED on pre-period sessions cuts variance further.\", \"why\": \"User-level randomization with pre-period adjustment is the cleanest, most powerful design for a member-level metric; the main threat is spillover through the social graph, so consider cluster/geo checks or measuring sharing directly as a secondary metric.\"}",
+        "parse_error": null,
+        "attempts": 1,
+        "usage": {
+          "calls": 1,
+          "prompt_tokens": 277,
+          "completion_tokens": 669,
+          "total_tokens": 946,
+          "llm_seconds": 1.35,
+          "steps": [
+            "Plain LLM"
+          ],
+          "models": [
+            "deepseek-v4p1-flash-1214-ultrafast"
+          ],
+          "wall_seconds": 1.35
+        }
+      }
+    }
+  }
+}

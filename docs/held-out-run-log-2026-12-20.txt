@@ -1,0 +1,60 @@
+[H1] arm b: running…
+[H1] arm b: done in 2.4s
+[H1] arm c: running…
+[H1] arm c: done in 166.7s
+[H2] arm b: running…
+[H2] arm b: done in 1.5s
+[H2] arm c: running…
+[H2] arm c: done in 95.3s
+[H3] arm b: running…
+[H3] arm b: done in 1.4s
+[H3] arm c: running…
+
+--- 2026-12-20T21:35:27Z: H3 arm c hung 33+ min on a Nexus call (socket CLOSE_WAIT, server closed); process killed; resuming: cached H1 b/c, H2 b/c, H3 b skipped, running H3 c, H4 b/c, H5 b/c ---
+NOTE: /Users/marcwitasee/Project/experiment_flight_test/docs/held-out-comparison-2026-12-20.json already has entries; cached ones are skipped (held-out protocol: each case/arm runs once).
+[H1] arm b: cached, skipping
+[H1] arm c: cached, skipping
+[H2] arm b: cached, skipping
+[H2] arm c: cached, skipping
+[H3] arm b: cached, skipping
+[H3] arm c: running…
+
+--- 2026-12-20T21:54:19Z: H3 arm c stalled a second time (16+ min, ~0 CPU; endpoint probed healthy at 0.7-1.6s/call); killed. Harness now injects OpenAI(timeout=120s, max_retries=2) for live runs (transport-only change, disclosed in report caveats). Resuming: cached H1 b/c, H2 b/c, H3 b skipped; running H3 c, H4 b/c, H5 b/c ---
+NOTE: /Users/marcwitasee/Project/experiment_flight_test/docs/held-out-comparison-2026-12-20.json already has entries; cached ones are skipped (held-out protocol: each case/arm runs once).
+[H1] arm b: cached, skipping
+[H1] arm c: cached, skipping
+[H2] arm b: cached, skipping
+[H2] arm c: cached, skipping
+[H3] arm b: cached, skipping
+[H3] arm c: running…
+
+--- 2026-12-20T22:08:51Z: Third H3 arm c stall confirmed the SDK deadlock (120s timeout never fired; probe: H3's real intake calls return in 1.2-1.8s via plain requests). Harness live transport switched to requests-based client (kernel-enforced timeouts 10s/240s, 2 attempts); app code untouched. Resuming: cached H1 b/c, H2 b/c, H3 b skipped; running H3 c, H4 b/c, H5 b/c ---
+NOTE: /Users/marcwitasee/Project/experiment_flight_test/docs/held-out-comparison-2026-12-20.json already has entries; cached ones are skipped (held-out protocol: each case/arm runs once).
+[H1] arm b: cached, skipping
+[H1] arm c: cached, skipping
+[H2] arm b: cached, skipping
+[H2] arm c: cached, skipping
+[H3] arm b: cached, skipping
+[H3] arm c: running…
+
+--- 2026-12-20T22:30:03Z: CORRECTION. The H3 arm c "hangs" above were misdiagnosed. They were never stalled model calls: arm c was running its simulation in spawned worker processes, and the CPU checks only looked at the parent (which waits on the workers). Killing the parent left the workers running, so four attempts' workers competed for CPU. All 22 leftover workers were stopped. The requests-transport change was reverted; the harness uses the same transport as the S-harness again. Fireworks/Nexus was never at fault.
+--- H3 illustrative member count lowered from 2,000,000 to 200,000 (a 2M-user simulation at 200 runs could not finish in reasonable time; expected answers unchanged; noted under the doc's lock line). H3 arm b's 2M answer moved to "superseded" in the results JSON and is rerun once on the new wording. Resuming: H3 b, H3 c, H4 b/c, H5 b/c ---
+NOTE: /Users/marcwitasee/Project/experiment_flight_test/docs/held-out-comparison-2026-12-20.json already has entries; cached ones are skipped (held-out protocol: each case/arm runs once).
+[H1] arm b: cached, skipping
+[H1] arm c: cached, skipping
+[H2] arm b: cached, skipping
+[H2] arm c: cached, skipping
+[H3] arm b: running…
+[H3] arm b: done in 2.6s
+[H3] arm c: running…
+[H3] arm c: done in 228.7s
+[H4] arm b: running…
+[H4] arm b: done in 1.6s
+[H4] arm c: running…
+[H4] arm c: done in 687.7s
+[H5] arm b: running…
+[H5] arm b: done in 2.5s
+[H5] arm c: running…
+[H5] arm c: done in 32.6s
+Wrote /Users/marcwitasee/Project/experiment_flight_test/docs/held-out-comparison-2026-12-20.json
+Wrote /Users/marcwitasee/Project/experiment_flight_test/docs/held-out-comparison-2026-12-20.md
