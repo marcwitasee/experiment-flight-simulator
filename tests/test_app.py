@@ -224,7 +224,9 @@ def _run_intake_to_results(at: AppTest) -> AppTest:
     """Drive the chat through extraction and submit the confirm card."""
     if at.session_state["stage"] == "landing":
         _start_intake(at)
-    at.chat_input[0].set_value("Test a new checkout button on purchase rate.").run()
+    at.chat_input[0].set_value(
+        "Test a new checkout button on purchase rate. Customers share limited stock."
+    ).run()
     assert at.session_state["intake"].complete()
     run_button = [b for b in at.button if b.label == "Run simulation"][0]
     run_button.click().run()
@@ -289,7 +291,9 @@ def test_intake_progress_line_uses_plain_field_names(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     _start_intake(at)
-    at.chat_input[0].set_value("Test a new checkout button on purchase rate.").run()
+    at.chat_input[0].set_value(
+        "Test a new checkout button on purchase rate. Customers share limited stock."
+    ).run()
 
     assert not at.exception
     captions = "\n".join(c.value for c in at.caption)
@@ -306,7 +310,9 @@ def test_confirm_card_carries_pre_period_data(fake_nexus):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     _start_intake(at)
-    at.chat_input[0].set_value("Test a new checkout button on purchase rate.").run()
+    at.chat_input[0].set_value(
+        "Test a new checkout button on purchase rate. Customers share limited stock."
+    ).run()
     label = "Do you have past data on the same users (before the test)?"
     idx = [s.label for s in at.selectbox].index(label)
     at.selectbox[idx].set_value("yes")
@@ -662,7 +668,9 @@ def test_block_sweep_skipped_without_switchback(monkeypatch):
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     _start_intake(at)
-    at.chat_input[0].set_value("Test a new checkout button on purchase rate.").run()
+    at.chat_input[0].set_value(
+        "Test a new checkout button on purchase rate. Customers share limited stock."
+    ).run()
     # interference is shared_supply in FULL_FIELDS, so use a plain user-level
     # turn by editing the plan path: the model plan with only user_level is
     # still feasible for user targeting.
