@@ -654,3 +654,52 @@ def test_held_becomes_too_noisy_when_the_design_cannot_detect_the_effect():
     # The threshold is POWER_FLOOR (0.5), not a new number.
     assert score_row(row(bias_pct=1.0), row(power=0.49))["verdict"] == TOO_NOISY
     assert score_row(row(bias_pct=1.0), row(power=0.5))["verdict"] == HELD
+
+
+# -------------------------------------------- valid design fixes only (#30)
+def test_fix_skips_a_survivor_with_a_high_rated_crash_break():
+    """#30: a design that survives the attack but has a "Breaks at the
+    smallest amount" cell in a HIGH-rated crash column is not a fix."""
+    report, attack = _fix_report(
+        [
+            row(design="switchback", bias_pct=-30.0),
+            row(design="user_level", bias_pct=2.0),
+            row(design="geo", bias_pct=1.0),
+        ]
+    )
+    crash = _crash_table({
+        "switchback": "works",
+        "user_level": "never_breaks",
+        "geo": "breaks_at_smallest",
+    })
+    high = {"spillover": {"level": "high", "why": "people share a pool"}}
+    assert suggest_fix_for_attack(
+        report, attack, crash_table=crash, risk_ratings=high
+    ) == (
+        "Use Split people — it held against this attack and holds up in the "
+        "crash test"
+    )
+
+
+def test_fix_is_not_suggested_when_the_only_survivor_has_a_high_rated_break():
+    report, attack = _fix_report(
+        [
+            row(design="switchback", bias_pct=-30.0),
+            row(design="geo", bias_pct=1.0),
+        ],
+        designs=["switchback", "geo"],
+    )
+    crash = _crash_table({"switchback": "works", "geo": "breaks_at_smallest"})
+    high = {"spillover": {"level": "high", "why": "people share a pool"}}
+    assert suggest_fix_for_attack(
+        report, attack, crash_table=crash, risk_ratings=high
+    ) == NO_FIX_MESSAGE
+    # The same break in a medium-rated column is not a HIGH break: geo is
+    # still suggested, with the honest breaks-elsewhere caveat.
+    medium = {"spillover": {"level": "medium", "why": "maybe"}}
+    assert suggest_fix_for_attack(
+        report, attack, crash_table=crash, risk_ratings=medium
+    ) == (
+        "Use Split whole regions — it held against this attack, but it breaks "
+        "elsewhere (see the crash test)"
+    )
