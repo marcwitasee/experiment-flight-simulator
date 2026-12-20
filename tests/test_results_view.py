@@ -273,41 +273,46 @@ def test_review_note_html_variants_are_small_and_plain():
     assert review_note_html(None) == ""
 
     passed = review_note_html(ReviewResult("pass", [], None, "passed"))
-    assert "Second-opinion check: passed." in passed
+    assert "Checked by a second model." in passed
     assert 'class="review-note"' in passed
 
     revised = review_note_html(
         ReviewResult("revise", ["missing the key number"], None, "revised")
     )
-    assert "Second-opinion check: revised" in revised
-    assert "missing the key number" in revised
+    assert "Checked by a second model." in revised
+    assert "missing the key number" not in revised
 
     revised_no_issue = review_note_html(ReviewResult("revise", [], None, "revised"))
-    assert "Second-opinion check: revised." in revised_no_issue
+    assert "Checked by a second model." in revised_no_issue
 
     kept = review_note_html(
         ReviewResult("revise", ["wrong design"], None, "kept", reason="ValueError: x")
     )
-    assert "original card kept" in kept
-    assert "wrong design" in kept
+    assert "Checked by a second model." in kept
+    assert "wrong design" not in kept
+    assert "kept" not in kept
 
+    # A failed review call must not claim that a model checked the card.
     unavailable = review_note_html(
         ReviewResult("unavailable", [], None, "unavailable", reason="RuntimeError: x")
     )
-    assert "Second-opinion check unavailable." in unavailable
+    assert unavailable == ""
 
-    # The reviewer proposed a different design: the visible disagreement note
-    # replaces the generic line (the original design stays on the card).
+    # A disagreement still shows only the plain "checked" line.
     disagree = review_note_html(
         ReviewResult(
             "revise", ["a plain split would do"], None, "kept",
             disagreement="Second opinion disagrees: a plain split would do",
         )
     )
-    assert "Second opinion disagrees: a plain split would do" in disagree
+    assert "Checked by a second model." in disagree
+    assert "Second opinion disagrees" not in disagree
+    assert "a plain split would do" not in disagree
     assert 'class="review-note"' in disagree
-    for html in (passed, revised, kept, unavailable, disagree):
+    for html in (passed, revised, kept, disagree):
         assert "<script>" not in html
+        assert "Second-opinion" not in html
+        assert "Second opinion" not in html
 
 
 # ------------------------------------------------------------------ step bar

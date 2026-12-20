@@ -12,6 +12,8 @@ Open items after the 2026-12-18 integration work. Newest requests first.
 - Where: `results_view.review_note_html` (rendered in `app_ui.py` under the
   recommendation card). The detailed outcome stays in `ReviewResult` and the
   `Review` row of the routing log.
+- **Done** — branch `overnight-fixes` (2026-12-19); shows `🔎 Checked by a
+  second model.` when the review ran, nothing when it was unavailable.
 
 ### Plan rationale leaks internal field names
 - Show the math → "Why these simulations" → Designs shows raw model text
@@ -24,6 +26,8 @@ Open items after the 2026-12-18 integration work. Newest requests first.
   out because no past data on the same users was mentioned."
 - Where: `plan.py` (`PLAN_SYSTEM_PROMPT` rationale rules, `_clean_rationale`),
   rendered in `app_ui.py` Show the math.
+- **Done** — branch `overnight-fixes` (2026-12-19); prompt rule plus
+  `_plain_reason` cleanup.
 
 ### Demo script names the old results-page layout
 - `docs/demo-script.md` still quotes the old expander labels ("Crash test —
@@ -32,6 +36,40 @@ Open items after the 2026-12-18 integration work. Newest requests first.
   ("Crash test" → "Show the ✅/⚠️/❌ grid…", "Show the math" → "Raw numbers,
   sweeps…") and the new order (Crash test → Show the math → Red team →
   Downloads), plus the content-width buttons.
+- **Done** — branch `overnight-fixes` (2026-12-19); demo script, test cases
+  and README updated (landing beat added, total still 2:45).
+
+### More live-testing findings (overnight, branch `overnight-fixes`)
+
+Fixed on the branch (tested, full suite green):
+- Intake progress line showed raw keys ("Extracted: `n_users_basis`…"); now
+  "Got so far: business, change… · still needed: …".
+- Plan rationale was hard-cut mid-word ("which are t"); now clipped at a word.
+- Routing log showed ~0 s for Simulate / Sweep / Block sweep after any rerun
+  (cache hits); first-run timings are now kept for the setup.
+- Routing log missed the red team steps on the run that clicked "Run red
+  team" (Show the math renders above the red team); now filled at page end.
+- Charts: ±2 standard-error noise bars (geo's "trend" under spillover is
+  visibly noise), y-axis follows the estimates (long bars clip), clean
+  line-symbol legend on the block chart, whole-number x labels.
+
+Open (need a decision):
+- **Intake guesses the assignment level.** "Raise the fee in 20 cities" was
+  stored as `target_level=location` ("the change assigned city by city")
+  without asking, which drops the split-people design (and the S1 demo's
+  "~70% of the real effect" story). The prompt says to ask, naming every
+  level; consider a code check that `target_level` was answered explicitly.
+- **Stale intake transcript during the run.** After "Run simulation" the
+  faded chat and confirm card stay visible under the spinners for the
+  ~1–3 min of Plan/Simulate (Streamlit keeps stale elements until the run
+  ends). Cosmetic but visible in the demo; options: render placeholders that
+  cover the old slots, or a CSS rule for stale chat/form containers.
+- **Peeking sweep chart defaults to Bias %.** Peeking breaks through false
+  positives (bias stays ~0), so the default view is flat and uninformative;
+  consider FPR as the default measure for the peeking chart only (you chose
+  bias as the default overall).
+- See `docs/benchmark-run-notes-2026-12-19-main.md` for the card issues
+  (noise quoted as bias, S15 sign flip, S17 block-length mismatch).
 
 ## Pre-submit (Sun Dec 20) — from `docs/build-plan.md`
 
@@ -80,6 +118,22 @@ Open items after the 2026-12-18 integration work. Newest requests first.
   did not work well — find a more effective way to style Streamlit (custom
   CSS injected via `st.markdown`, theme config, component-level styling;
   check both light and dark).
+
+## Benchmark rerun — 2026-12-19 `main` (`8e99cdf`)
+
+Full audit: `docs/benchmark-run-notes-2026-12-19-main.md`. Ours: right design
+12/17 (71%), main risk 8/14, wrong decisions 8/17 (47%) — plain LLM 41%,
+power calculator 82%. New issues from this run (owners in the notes):
+- Recommend presents Monte Carlo noise in a no-failure cell as a real error
+  (S13 "reads about 9% high"; S15 geo "about 20%") and flipped a sign (S15
+  "underestimates" vs grid +20.1%).
+- S17: `sweep_block_days` picks 3-day blocks (−15% bias, "unbiased" only by
+  noise width) while the card says 7 days; small print and pre-registration
+  use 3 days.
+- Intake repeats the per-period "unique customers over the test?" follow-up
+  (asked 3× on S1).
+- Still open from below: P5 spurious interference (S4, S6, S7, S11, S14,
+  S16), missed main risks (S5, S8, S16, S17).
 
 ## Benchmark findings — 2026-12-18/19
 
@@ -144,5 +198,6 @@ is missed.
 - **Per-transaction baseline period** still defaults to weekly.
 - **No hard cap on `n_users`**.
 - **Demo script / README**: fill the `[BENCHMARK: …]` placeholders and the
-  README evaluation numbers from the final benchmark run
-  (`docs/benchmark-comparison-2026-12-19-cuped-gated.md`).
+  README evaluation numbers from the final benchmark run. **Done** — branch
+  `overnight-fixes`, from `docs/benchmark-comparison-2026-12-19-main.md`
+  (re-fill if the benchmark is rerun after more fixes).

@@ -98,6 +98,32 @@ TARGET_LEVEL_LABELS = {
     "location": "Each store or region",
     "everyone": "Everyone at once",
 }
+# Plain names for the intake fields in the progress line under the chat (the
+# raw keys like ``n_users_basis`` read like a debug dump).
+FIELD_LABELS = {
+    "business_type": "business",
+    "change": "change",
+    "metric": "metric",
+    "metric_unit": "metric unit",
+    "metric_type": "metric type",
+    "baseline": "current value",
+    "baseline_period": "time period",
+    "minimum_effect_pct": "smallest lift",
+    "interference": "what's shared",
+    "target_level": "assignment level",
+    "n_users": "number of people",
+    "duration_days": "test length",
+    "n_groups": "number of groups",
+    "group_label": "group name",
+    "group_size": "people per group",
+}
+
+
+def _field_list(names) -> str:
+    """Plain, comma-separated field names; optional context fields are skipped."""
+    return ", ".join(FIELD_LABELS[name] for name in names if name in FIELD_LABELS)
+
+
 # Plain descriptions for the sweep headings in "See the math" (no raw keys).
 SWEEP_PARAM_LABELS = {
     "spillover_leak": "share of the lift leaking",
@@ -199,6 +225,7 @@ def _reset_experiment() -> None:
         "intake_context",
         "confirm_open",
         "progress",
+        "run_log",
     ):
         st.session_state.pop(key, None)
     st.session_state["stage"] = "landing"
@@ -423,6 +450,34 @@ LANDING_HTML = """
 """
 
 
+def _render_routing_log(logs) -> None:
+    """Routing log table plus the step / seconds / tokens totals caption."""
+    logs = [log for log in logs if log is not None and len(log)]
+    frames = [log.to_dataframe() for log in logs]
+    log_df = (
+        pd.concat(frames, ignore_index=True)
+        if frames
+        else pd.DataFrame(columns=["step", "model", "seconds"])
+    )
+    log_display = log_df.rename(
+        columns={
+            "step": "Step",
+            "model": "Model",
+            "seconds": "Seconds",
+            "prompt_tokens": "Prompt tokens",
+            "completion_tokens": "Completion tokens",
+            "total_tokens": "Total tokens",
+            "status": "Status",
+        }
+    )
+    st.dataframe(log_display, hide_index=True, width="stretch")
+    totals = [log.totals() for log in logs]
+    total_steps = sum(t["steps"] for t in totals)
+    total_seconds = sum(t["seconds"] for t in totals)
+    total_tokens = sum(t["total_tokens"] for t in totals)
+    st.caption(f"{total_steps} step(s) · {total_seconds:.2f}s · {total_tokens:,} tokens")
+
+
 def main() -> None:
     st.set_page_config(
         page_title="Experiment Flight Simulator",
@@ -483,18 +538,21 @@ def main() -> None:
                 st.warning(conflict["question"])
             else:
                 st.warning(
-                    f"Unresolved discrepancy on **{conflict['field']}**: earlier "
+                    "Unresolved discrepancy on "
+                    f"**{FIELD_LABELS.get(conflict['field'], conflict['field'])}**: earlier "
                     f"“{conflict['previous']}”, now “{conflict['new']}”."
                 )
 
         if intake.extracted or intake.pending():
-            filled = ", ".join(f"`{name}`" for name in intake.extracted) or "nothing yet"
-            line = f"**Extracted:** {filled}"
-            if intake.pending():
-                line += f" · missing: {', '.join(intake.pending())}"
-            if intake.declined:
-                line += f" · will default: {', '.join(intake.declined)}"
-            st.markdown(line)
+            filled = _field_list(intake.extracted) or "nothing yet"
+            line = f"**Got so far:** {filled}"
+            still_needed = _field_list(intake.pending())
+            if still_needed:
+                line += f" · **still needed:** {still_needed}"
+            defaulted_fields = _field_list(intake.declined)
+            if defaulted_fields:
+                line += f" · **will use a default for:** {defaulted_fields}"
+            st.caption(line)
 
         prompt = st.chat_input("Describe the experiment you want to run…")
         if prompt:
@@ -701,6 +759,7 @@ def main() -> None:
                         "redteam_report",
                         "redteam_log",
                         "progress",
+                        "run_log",
                     ):
                         st.session_state.pop(key, None)
                     st.session_state["chat"].append(
@@ -798,6 +857,11 @@ def main() -> None:
         st.stop()
 
     _show_steps()  # Plan done, Simulate active (all done on a later rerun)
+    # The simulations are cached, so on any later rerun (a toggle, the red
+    # team button) they return instantly. Time them only on the first pass
+    # for this setup and keep that log, so the routing log shows the real
+    # simulation seconds instead of ~0 s cache hits.
+    first_simulation = progress.get("simulate") is not True
     run_log = RoutingLog()
     with st.spinner("Running simulations…"):
         with run_log.step("Simulate", model="local Python"):
@@ -823,6 +887,9 @@ def main() -> None:
                     spec, DEFAULT_RUNS, DEFAULT_SEED, results
                 )
     progress["simulate"] = True
+    if first_simulation or "run_log" not in st.session_state:
+        st.session_state["run_log"] = run_log
+    run_log = st.session_state["run_log"]
     _show_steps()  # Simulate done, Recommend active
 
     block_sweep_context = (
@@ -1076,8 +1143,13 @@ def main() -> None:
                     metric=metric,
                     design_labels=DESIGN_LABELS,
                     failure_labels=FAILURE_LABELS,
+                    n_runs=DEFAULT_RUNS,
                 ),
                 width="stretch",
+            )
+            st.caption(
+                "Thin vertical lines show the simulation's noise (±2 standard errors): "
+                "a design whose line crosses 0 may not be biased at all."
             )
             with st.expander("Show table details", expanded=False):
                 st.dataframe(raw_grid, width="stretch", hide_index=True)
@@ -1098,6 +1170,10 @@ def main() -> None:
                 st.caption(
                     "Solid lines show bias %; dashed lines show the false-positive rate %."
                 )
+            st.caption(
+                "Thin vertical lines show the simulation's noise (±2 standard errors): "
+                "a design whose line crosses 0 may not be biased at all."
+            )
             for failure, (param, values) in FAILURE_SWEEPS.items():
                 group = sweeps[sweeps["failure"] == failure]
                 if group.empty:
@@ -1153,6 +1229,7 @@ def main() -> None:
                         failure,
                         show_fpr=show_fpr,
                         design_labels=DESIGN_LABELS,
+                        n_runs=DEFAULT_RUNS,
                     ),
                     width="stretch",
                 )
@@ -1183,7 +1260,10 @@ def main() -> None:
             ]
             st.altair_chart(
                 block_length_chart(
-                    block_table, best_block_days=best_block, show_fpr=show_fpr
+                    block_table,
+                    best_block_days=best_block,
+                    show_fpr=show_fpr,
+                    n_runs=DEFAULT_RUNS,
                 ),
                 width="stretch",
             )
@@ -1195,36 +1275,9 @@ def main() -> None:
                 st.caption(block_note)
 
         st.subheader("Routing log")
-        intake_log = st.session_state.get("intake_log")
-        recommend_log = st.session_state.get("recommend_log")
-        logs = [
-            log
-            for log in (intake_log, plan_log, run_log, recommend_log, redteam_log)
-            if log is not None and len(log)
-        ]
-        frames = [log.to_dataframe() for log in logs]
-        log_df = (
-            pd.concat(frames, ignore_index=True)
-            if frames
-            else pd.DataFrame(columns=["step", "model", "seconds"])
-        )
-        log_display = log_df.rename(
-            columns={
-                "step": "Step",
-                "model": "Model",
-                "seconds": "Seconds",
-                "prompt_tokens": "Prompt tokens",
-                "completion_tokens": "Completion tokens",
-                "total_tokens": "Total tokens",
-                "status": "Status",
-            }
-        )
-        st.dataframe(log_display, hide_index=True, width="stretch")
-        totals = [log.totals() for log in logs]
-        total_steps = sum(t["steps"] for t in totals)
-        total_seconds = sum(t["seconds"] for t in totals)
-        total_tokens = sum(t["total_tokens"] for t in totals)
-        st.caption(f"{total_steps} step(s) · {total_seconds:.2f}s · {total_tokens:,} tokens")
+        # Filled at the end of the page so this run's red team steps appear
+        # too (the red team section renders below Show the math).
+        routing_log_slot = st.container()
 
     # ---- 4. Red team
     st.divider()
@@ -1459,6 +1512,19 @@ def main() -> None:
         width="content",
         key="download_plain_report",
     )
+
+    # Routing log (inside Show the math), filled last so it includes every
+    # step of this run, red team included.
+    with routing_log_slot:
+        _render_routing_log(
+            [
+                st.session_state.get("intake_log"),
+                plan_log,
+                run_log,
+                st.session_state.get("recommend_log"),
+                st.session_state.get("redteam_log"),
+            ]
+        )
 
 
 if __name__ == "__main__":

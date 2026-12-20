@@ -20,6 +20,15 @@ that out before committing.
 
 ## What it does
 
+The app opens on a landing page: a gradient hero ("Test your experiment plan
+before you run it."), a crash-test grid illustration, four "How it works"
+cards (01 Describe, 02 Simulate, 03 Recommend, 04 Red team), and a primary
+**Start crash-testing your experiment** button ("Free to try · takes about 2
+minutes"). Clicking it opens the chat intake below the hero; a 5-step progress
+bar (Understand, Plan, Simulate, Recommend, Red team) highlights the step
+running now. "New experiment" returns to the landing page; "Edit setup"
+returns to the chat.
+
 Given a plain-English experiment question, the app:
 
 1. **Intake** — a chat collects facts about the business and the test (change,
@@ -51,33 +60,69 @@ Given a plain-English experiment question, the app:
    [docs/benchmark-scenarios.md](docs/benchmark-scenarios.md). A
    **second-opinion reviewer** then checks the card against the same rules
    (R0–R13) in one more Nexus call and can revise it (the revised card must
-   pass the same validation and jargon check).
+   pass the same validation and jargon check); a grey line under the card
+   reads "Checked by a second model." (with a note when the reviewer revised
+   the card or disagrees).
 
-The results page then shows a collapsed **Crash test**: a break-even grid
-(one row per design, one column per problem — nothing goes wrong / people
+The results page runs top to bottom as **Our recommendation** → **Crash
+test** → **Show the math** → **Red team: we tried to break this
+recommendation** → **Downloads**, each with its own header and dividers, and
+content-width buttons. **Crash test** shows a collapsed expander ("Show the
+✅/⚠️/❌ grid for every design × what could go wrong") holding a break-even
+grid (one row per design, one column per problem — nothing goes wrong / people
 influence each other / the effect lingers) with ✅ / ⚠️ / ❌ cells in plain
 words ("Works", "Never breaks", "Breaks past 20%", "Breaks at the smallest
 amount", "Doesn't apply") and a fix in breaking cells. Column subtitles carry
 the intake's per-risk likelihood for this user, guardrail cards cover peeking
 ("stopping early when it looks good") and sample ratio mismatch (wording
 follows the intake risk rating), and a three-card legend explains the colours.
-A **Red team** card sits under it: AI-proposed attacks are written as Python
-failure modules, validated, simulated against every design and scored against
-the no-failure baseline; attacks that break the recommended design get a fix
-suggestion — a simulated design that passes the absolute limits on its own
-row under the attack (no credit for a baseline that already fails) and has at
-least 80% power to detect your effect — or "No design both holds up and has
-enough power to detect your effect". The 80% bar is deliberately higher than
-the 50% floor `summary.py` uses to call the "if everything goes to plan" cell
-"Works" / "Too small to detect": a crash-test cell says how much can go
-wrong, while a fix suggestion tells you to switch designs, so it asks for
-enough power to actually detect the effect. A collapsed **Show the math**
-section holds the plan rationale and
-notes, the raw grid, the failure-intensity sweep tables, the block-length
-table and the routing log (which model ran each agent step). The page also
-offers a pre-registration download and a plain-language report in English or
-Spanish. Two demo scenarios: a delivery-fee marketplace and B2B SaaS upgrades
-(account-level randomization).
+**Show the math** is a collapsed expander ("Raw numbers, sweeps, simulation
+settings, full routing log") holding the plan rationale and notes, the
+settings, the raw results as a grouped bar chart with a **Metric** dropdown
+(table in a collapsed "Show table details" expander), the failure-intensity
+sweeps as line charts with a "Show false-positive rate too" toggle (tables in
+"Show table details"), the switchback block-length chart with a
+**Recommended** marker (table in "Show table details"), and the routing log
+(which model ran each agent step) with its totals. The **Red team** section
+holds the content-width **Run red team** button: AI-proposed attacks are
+written as Python failure modules, validated, simulated against every design
+and scored against the no-failure baseline; attacks that break the
+recommended design get a fix suggestion — a simulated design that passes the
+absolute limits on its own row under the attack (no credit for a baseline that
+already fails) and has at least 80% power to detect your effect — or "No
+design both holds up and has enough power to detect your effect". The 80% bar
+is deliberately higher than the 50% floor `summary.py` uses to call the "if
+everything goes to plan" cell "Works" / "Too small to detect": a crash-test
+cell says how much can go wrong, while a fix suggestion tells you to switch
+designs, so it asks for enough power to actually detect the effect. The
+**Downloads** section offers a pre-registration download and a plain-language
+report in English or Spanish. Two demo scenarios: a delivery-fee marketplace
+and B2B SaaS upgrades (account-level randomization).
+
+## Evaluation
+
+17 hand-labelled scenarios ([docs/benchmark-scenarios.md](docs/benchmark-scenarios.md),
+S1–S5 golden) run through three arms: (a) a standard power calculator that
+always recommends a user-level A/B test, (b) a plain LLM call with the
+question only, and (c) this app's full pipeline (intake → plan → simulation
++ sweeps → recommendation + second-model check). A decision is wrong when the
+design is not in the answer key's accepted set or the key's main risk is
+missed. Latest run (`main` @ `8e99cdf`, 2026-12-19,
+[report](docs/benchmark-comparison-2026-12-19-main.md),
+[run notes](docs/benchmark-run-notes-2026-12-19-main.md)):
+
+| Arm | Right design | Main risk flagged | Wrong-decision rate |
+| --- | --- | --- | --- |
+| (a) Power calculator + user-level | 9/17 (53%) | 2/14 | 14/17 (82%) |
+| (b) Plain LLM (question only) | 11/17 (65%) | 12/14 | 7/17 (41%) |
+| (c) This app | **12/17 (71%)** | 8/14 | 8/17 (47%) |
+
+Golden set S1–S5: 5/5 right design. Median 83 s and 41k tokens per question;
+no model fallbacks. The app picks the right design most often; the plain LLM
+still names the main risk more often — the gap is risks the plan adds without
+a reason (spurious "shared resource" leaks) and risks it misses (wrong metric,
+unit mismatch). Risk detection is keyword-based; see the run notes for the
+per-scenario audit.
 
 ## Stack
 
@@ -128,7 +173,7 @@ both demo stories) live in [docs/test-cases.md](docs/test-cases.md).
 | Path | Purpose |
 | --- | --- |
 | `app.py` | Thin Streamlit launcher (imports the UI only under `__main__`, so spawned simulation workers stay small) |
-| `src/experiment_flight_sim/app_ui.py` | Streamlit UI: chat intake, confirm card, then the results workspace (recommendation card + second-opinion line, crash test, red team card, Show the math, routing log, downloads) |
+| `src/experiment_flight_sim/app_ui.py` | Streamlit UI: landing page (hero, "How it works" cards, Start button), chat intake below the hero, 5-step bar, confirm card, then the results workspace (recommendation card + "Checked by a second model." line, crash test, Show the math with charts and table details, routing log, red team card, downloads) |
 | `src/experiment_flight_sim/` | Simulation engine (`simulation.py`, `engine.py`, `data.py`), designs (`designs/`: user_level, switchback, geo, cuped), failure plug-ins (`failures/`), validation, sweeps and block-length sweep (`sweeps.py`), analytic power check (`analytic.py`), intake (`intake.py`), Plan step (`plan.py`), crash-test wording and guardrails (`summary.py`), results-page rendering (`results_view.py`), labels (`labels.py`), recommendation and second-opinion review (`recommend.py`), red team (`redteam.py`, `redteam_score.py`, `redteam_sandbox.py`), plain-language report EN/ES (`report.py`), Nexus client, routing log |
 | `tests/` | Contract, design (incl. CUPED), failure, sweep, summary, results-view, red-team, Plan, routing, intake, recommendation/review, report, app, and Nexus tests (offline) |
 | `docs/spec.md` | Product spec: pitch, scenarios, intake, designs, failure modes, agent flow, evaluation |
@@ -156,9 +201,11 @@ Optional environment variables:
 
 ### Chat intake (Nexus Auto)
 
-The app interviews you in chat and fills the spec from your answers, then
-switches to a results workspace that opens with a compact summary of your
-question ("Edit setup" returns to the chat; "New experiment" starts fresh).
+The app opens on the landing page; **Start crash-testing your experiment**
+opens the chat intake below the hero (the hero stays). The app interviews you
+in chat and fills the spec from your answers, then switches to a results
+workspace that opens with a compact summary of your question ("Edit setup"
+returns to the chat; "New experiment" returns to the landing page).
 The Recommend and second-opinion Review steps also call Nexus Auto.
 
 The API key is app-hosted: put `FIREWORKS_API_KEY` in Streamlit secrets

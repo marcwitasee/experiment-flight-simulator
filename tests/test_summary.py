@@ -159,6 +159,24 @@ def test_isolated_broken_row_falls_back_to_lowest_broken_point():
     assert row["breaks_at"] == pytest.approx(0.5)
 
 
+def test_failure_left_out_of_the_plan_is_neutral_not_cant_run():
+    """Spillover with no sweep rows (plan judged it unlikely) is a grey
+    'likely low risk' cell, not a red can't-run card."""
+    sweeps = make_sweeps(("user_level", "peeking", 2.0))
+    grid = make_grid(("user_level", "none", 0.9), ("user_level", "peeking", 0.9))
+    table = crash_test_summary(grid, sweeps, N_RUNS)
+    row = cell_of(table, "user_level", "spillover")
+    assert row["verdict"] == "not_applicable"
+    assert row["icon"] == "➖"
+    assert row["headline"] == "Likely low risk for you"
+    assert "keep it in mind" in row["detail"]
+    assert row["fix"] == ""
+    # The neutral cell is grey in the grid, not red.
+    from experiment_flight_sim.results_view import _VERDICT_COLOR
+
+    assert _VERDICT_COLOR["not_applicable"] == "grey"
+
+
 def test_cant_run_from_note_row():
     note = "switchback needs at least 2 regions or groups to switch between"
     sweeps = make_sweeps(

@@ -225,6 +225,37 @@ def test_spanish_report_renders_not_applicable_and_cant_run_rows():
     assert "No se marcaron riesgos adicionales." in text
 
 
+def test_spanish_report_renders_low_risk_not_applicable_row():
+    table = pd.DataFrame([
+        {
+            "design": "user_level", "problem": "none", "verdict": "works",
+            "breaks_at": None, "icon": "✅", "headline": "Works",
+            "detail": "catches a real effect of your size 90 times out of 100",
+            "fix": "",
+        },
+        {
+            "design": "user_level", "problem": "spillover", "verdict": "not_applicable",
+            "breaks_at": None, "icon": "➖", "headline": "Likely low risk for you",
+            "detail": (
+                "this problem doesn't seem to apply to your setup — but it can "
+                "still happen, so keep it in mind"
+            ),
+            "fix": "",
+        },
+    ])
+    context = {
+        "business_type": "retail", "change": "new layout", "metric": "sales",
+        "metric_unit": "", "baseline": 100, "baseline_period": "month",
+        "minimum_effect_pct": 2, "duration_days": 28, "n_users": 1000,
+        "n_groups": 0, "group_label": "", "interference": [],
+    }
+    rec = {"design": "user_level", "title": "Split people", "why": "w", "do": [], "check": ""}
+    text = plain_report_markdown(context, rec, table, [], ["user_level"], lang="es")
+    assert "Probablemente sea un riesgo bajo para ti" in text
+    assert "tenlo en cuenta" in text
+    assert "low risk" not in text
+
+
 def test_spanish_report_translates_low_and_none_srm_and_fallback_peeking():
     context, rec, table, _, designs = _inputs()
     # SRM guardrail messages as produced once the card follows the risk rating.

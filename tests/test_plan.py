@@ -10,6 +10,8 @@ from experiment_flight_sim.intake import plan_designs
 from experiment_flight_sim.plan import (
     PLAN_FAILURES,
     PLAN_MAX_TOKENS,
+    _clip,
+    _plain_reason,
     build_messages,
     parse_plan,
     plan,
@@ -292,3 +294,138 @@ def test_plan_retries_once_when_cut_off_by_token_cap():
     assert result.source == "model"
     assert result.designs == ["user_level", "switchback"]
     assert budgets == [8192, 16384]
+
+
+def test_plain_reason_rewrites_internal_leaks():
+    # Exact leak seen live on S1: the CUPED gate read like a system error.
+    assert _plain_reason(
+        "cuped is not simulated because it is unavailable and facts.pre_period_data is null."
+    ) == "CUPED was left out because no past data on the same users was mentioned."
+    for leak in ("facts.", "null", "unavailable", "pre_period_data"):
+        assert leak not in _plain_reason(
+            "cuped is not simulated because it is unavailable and facts.pre_period_data is null."
+        )
+
+    # facts. prefix stripped and field names translated.
+    assert _plain_reason(
+        "facts.target_level is location and facts.n_groups is 6."
+    ) == "the level the change can be assigned at is location and number of groups is 6."
+    assert _plain_reason("facts.baseline was used.") == "baseline was used."
+    assert (
+        _plain_reason("geo is marked unavailable.")
+        == "geo can't be used here."
+    )
+    assert (
+        _plain_reason("facts.pre_period_data is false.")
+        == "no past data on the same users was mentioned."
+    )
+    assert (
+        _plain_reason("pre_period_data is not true.")
+        == "no past data on the same users was mentioned."
+    )
+    assert (
+        _plain_reason("pre_period_data is true.")
+        == "past data on the same users was mentioned."
+    )
+    assert (
+        _plain_reason("user_level is the main design.")
+        == "user-level split is the main design."
+    )
+    # Standalone words only: no mangling inside other identifiers.
+    assert _plain_reason("supercuped_x stays.") == "supercuped_x stays."
+
+
+def test_plain_reason_never_crashes_or_empties():
+    assert _plain_reason("") == ""
+    assert _plain_reason("   ") == ""
+    assert _plain_reason(None) == ""
+    assert _plain_reason(123) == ""
+    # Plain text passes through untouched.
+    assert (
+        _plain_reason("Couriers are shared within a city.")
+        == "Couriers are shared within a city."
+    )
+    # Idempotent on already-clean text.
+    once = _plain_reason("cuped is unavailable and facts.pre_period_data is null.")
+    assert _plain_reason(once) == once
+
+
+def test_parse_plan_cleans_model_rationale_and_notes():
+    payload = {
+        **MODEL_PLAN,
+        "rationale": {
+            "designs": (
+                "user_level works; cuped is not simulated because it is unavailable "
+                "and facts.pre_period_data is null."
+            ),
+            "failures_included": {
+                "spillover": "facts.interference_note says couriers are shared."
+            },
+            "failures_left_out": {
+                "peeking": "facts.target_level is user and facts.n_groups is 20."
+            },
+        },
+        "notes": ["cuped is unavailable and facts.pre_period_data is null."],
+    }
+    result = parse_plan(payload, FACTS)
+    designs_reason = result.rationale["designs"]
+    assert "facts." not in designs_reason
+    assert "null" not in designs_reason
+    assert "pre_period_data" not in designs_reason
+    assert "unavailable" not in designs_reason
+    assert designs_reason.startswith("user-level split works; CUPED was left out because")
+    assert result.rationale["failures_included"]["spillover"] == (
+        "interference_note says couriers are shared."
+    )
+    assert result.rationale["failures_left_out"]["peeking"] == (
+        "the level the change can be assigned at is user and number of groups is 20."
+    )
+    assert result.notes[0] == (
+        "CUPED can't be used here and no past data on the same users was mentioned."
+    )
+
+
+def test_prompt_asks_for_plain_words_in_rationale_and_notes():
+    prompt = " ".join(build_messages(FACTS)[0]["content"].split())
+    assert "Write \"rationale\" and \"notes\" in plain words for a non-statistician" in prompt
+    assert "Never mention payload field names" in prompt
+    assert "pre_period_data" in prompt and "target_level" in prompt and "n_groups" in prompt
+    assert "split people" in prompt
+    assert "take turns by group (switchback)" in prompt
+    assert "split whole groups (geo)" in prompt
+    assert "CUPED (using past behavior)" in prompt
+    assert "no past data on the same users was mentioned" in prompt
+
+
+def test_clip_cuts_at_a_word_boundary_with_an_ellipsis():
+    text = ("word " * 200).strip()
+    out = _clip(text, 50)
+    assert len(out) <= 50
+    assert out.endswith("…")
+    assert not out[:-1].endswith(" ")
+    # every kept token is a whole word
+    assert all(tok == "word" for tok in out[:-1].split())
+    assert _clip("short text", 50) == "short text"
+    assert _clip("  padded  ", 50) == "padded"
+
+
+def test_long_design_rationale_is_not_cut_mid_word():
+    long = (
+        "The fee change can in principle be shown to individual customers, so a "
+        "straight 50/50 split of people is possible, but customers in the same "
+        "city share the same couriers, so that split will leak the effect between "
+        "the two halves. With 20 whole cities available, we can also simulate "
+        "taking turns by city over time (switchback) and splitting whole cities "
+        "into treatment and control (geo), which are the realistic candidates "
+        "for a pricing change that affects a shared courier pool."
+    )
+    payload = {
+        "designs": ["user_level", "switchback"],
+        "failures": ["none", "spillover"],
+        "rationale": {"designs": long},
+        "notes": [],
+    }
+    result = parse_plan(payload, FACTS)
+    designs_text = result.rationale["designs"]
+    assert designs_text == long or designs_text.endswith("…")
+    assert "which are t" not in designs_text or "which are the" in designs_text

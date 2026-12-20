@@ -9,6 +9,42 @@ in the deployed app), then starts.
 
 ---
 
+## 2026-12-19 · Eng lead (evening, Claude unattended) · branch `overnight-fixes`
+
+**Branch state:** local branch `overnight-fixes` (worktree
+`.claude/worktrees/overnight-fixes`), off `main` @ `8e99cdf`. **Not pushed,
+not merged** — waiting for Marc's review. Full suite green on the branch
+(530+ passed, ruff clean); live end-to-end runs done on S1-style and
+email-subject cases, incl. red team, FPR toggle, New experiment.
+
+**Done**
+- Benchmark arm (c) rerun on `main`: right design 12/17 (71%), main risk
+  8/14, wrong decisions 8/17 (47%) — plain LLM 41%, power calculator 82%; no
+  errors or fallbacks. Report + raw JSON + console log + per-scenario audit
+  (`docs/benchmark-run-notes-2026-12-19-main.md`). README Evaluation section
+  and demo-script `[BENCHMARK: …]` numbers filled.
+- Backlog fixes: grey note → "🔎 Checked by a second model."; Plan
+  rationale in plain words (prompt rule + `_plain_reason` cleanup); demo
+  script / test cases / README match the current UI.
+- Live-testing fixes: plain intake progress line; word-boundary clipping of
+  rationale; routing log keeps real simulation seconds and includes red team
+  steps on the same run; chart noise bars, y-axis clamp, legend, axis labels.
+
+**Decisions / open questions** (details in `docs/backlog.md` and the run notes)
+- Intake stores `target_level=location` from "in 20 cities" without asking.
+- Stale faded intake transcript shows during the 1–3 min run.
+- Peeking sweep chart default (bias vs FPR).
+- Recommend quotes Monte Carlo noise as bias and flipped a sign (S15);
+  S17 card says 7-day blocks while `best_block_days`=3 feeds the small print
+  and pre-registration (stats-lead rule).
+- P5 spurious interference still the biggest benchmark drag.
+
+**Start here next shift**
+- Review `overnight-fixes` (`git log main..overnight-fixes`), merge to
+  `main`, push, reboot the Cloud app, run golden S1–S5 on the deployed app.
+
+---
+
 ## 2026-12-19 · Eng lead (late) · branch `results-math-charts` — note for stats lead
 
 **Observation (live S1 run):** the crash-test grid showed switchback
