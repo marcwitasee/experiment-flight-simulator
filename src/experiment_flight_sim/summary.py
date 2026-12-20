@@ -46,6 +46,11 @@ ICONS: dict[str, str] = {
     "not_applicable": "➖",
 }
 
+# The power floor for "too small to detect" (the 'everything goes to plan'
+# verdict). Shared with the Recommend step so the design choice and the card
+# text follow the same rule.
+POWER_FLOOR = 0.5
+
 CANT_RUN_HEADLINE = "Can't run with your setup"
 SPILLOVER_FIX = "take turns by region (switchback) or split whole regions (geo)"
 POWER_FIX = (
@@ -105,7 +110,7 @@ def _none_cell(design: str, grid_row: Mapping[str, object] | None) -> dict[str, 
             design, "none", "cant_run", None, CANT_RUN_HEADLINE,
             "this design can't run with your setup", "",
         )
-    if power < 0.5:
+    if power < POWER_FLOOR:
         return _cell(
             design, "none", "underpowered", None, "Too small to detect",
             "too small to detect reliably", POWER_FIX,
@@ -157,34 +162,41 @@ def _sweep_cell(
     intensities = [float(r["intensity"]) for r in ordered]
     reason_lists = [break_reasons(row, n_runs) for row in ordered]
     broken = [bool(reasons) for reasons in reason_lists]
+    # The sweeps' break-even rule, and nothing else: a design breaks at the
+    # lowest intensity from which every higher intensity also fails. A single
+    # failing point with passes around it is Monte Carlo noise at the pass-rule
+    # boundary, not a break — even when it is the lowest tested amount.
+    noisy_at: float | None = None
     if not any(broken):
         verdict, at = "never_breaks", None
-    elif broken[0]:
-        verdict, at = "breaks_at_smallest", intensities[0]
     else:
-        verdict = "breaks_past"
-        # The sweeps' break-even (ignores isolated noisy rows); if the rule
-        # finds no stable threshold, fall back to the lowest broken point.
-        at = break_even(
+        result = break_even(
             pd.DataFrame(
                 {"intensity": intensities, "breaks": broken, "reasons": reason_lists}
             )
-        )["threshold"]
+        )
+        at = result["threshold"]
+        noisy_at = result.get("noisy_at")
         if at is None:
-            at = min(
-                i
-                for i, is_broken in zip(intensities, broken, strict=True)
-                if is_broken
-            )
+            verdict = "never_breaks"  # isolated noisy point, not a break
+        elif float(at) == intensities[0]:
+            verdict = "breaks_at_smallest"
+        else:
+            verdict = "breaks_past"
 
     breaking = verdict in ("breaks_at_smallest", "breaks_past")
+    noise_note = (
+        "; one tested amount looked off, treated as noise (the amounts around it pass)"
+        if noisy_at is not None and verdict == "never_breaks"
+        else ""
+    )
     if problem == "spillover":
         fix = SPILLOVER_FIX if breaking else ""
         if verdict == "never_breaks":
             headline = "Never breaks"
             detail = (
                 "holds up at every amount of leaking we tested "
-                f"(up to {intensities[-1]:.0%})"
+                f"(up to {intensities[-1]:.0%}){noise_note}"
             )
         elif verdict == "breaks_at_smallest":
             headline = "Breaks at the smallest amount"
@@ -210,7 +222,7 @@ def _sweep_cell(
             headline = "Never breaks"
             detail = (
                 "holds up at every amount of lingering we tested "
-                f"(up to {intensities[-1]:.0%})"
+                f"(up to {intensities[-1]:.0%}){noise_note}"
             )
         elif verdict == "breaks_at_smallest":
             if design == "switchback" and best_block_days:
@@ -486,3 +498,48 @@ def guardrails(
         ],
     }
     return [peeking, srm]
+
+
+def all_underpowered(crash: pd.DataFrame) -> bool:
+    """True when no design catches the effect even if everything goes to plan.
+
+    Follows the crash test's own verdicts: at least one design ran and every
+    design that ran is "too small to detect" (no design is "works"). Designs
+    that cannot run do not disqualify the verdict — they are not an
+    alternative, they are absent.
+    """
+    if crash is None or crash.empty or "verdict" not in crash.columns:
+        return False
+    none_rows = crash[crash["problem"] == "none"]
+    if none_rows.empty:
+        return False
+    if (none_rows["verdict"] == "works").any():
+        return False
+    return bool((none_rows["verdict"] == "underpowered").any())
+
+
+def high_risk_breaks(
+    crash: pd.DataFrame,
+    risk_ratings: Mapping[str, Mapping[str, object]] | None,
+) -> dict[str, list[str]]:
+    """Designs that break at the smallest amount of a risk rated HIGH.
+
+    ``{design: [problem, ...]}`` for crash-test cells with the
+    "Breaks at the smallest amount" verdict in a column the intake rated
+    "high" for this setup. Such a design must never be recommended while
+    another design is absent from this mapping — its survival at the
+    illustrative default intensities is not evidence (issue #22).
+    """
+    breaks: dict[str, list[str]] = {}
+    if crash is None or crash.empty or "verdict" not in crash.columns:
+        return breaks
+    if not risk_ratings:
+        return breaks
+    smallest = crash[crash["verdict"] == "breaks_at_smallest"]
+    for _, row in smallest.iterrows():
+        problem = str(row["problem"])
+        rating = risk_ratings.get(problem) or {}
+        level = str(rating.get("level") or "").strip().lower() if hasattr(rating, "get") else ""
+        if level == "high":
+            breaks.setdefault(str(row["design"]), []).append(problem)
+    return breaks

@@ -18,8 +18,17 @@ from typing import Any
 
 import pandas as pd
 
-from experiment_flight_sim.intake import JSON_RESPONSE_FORMAT, extract_json
-from experiment_flight_sim.labels import design_title
+from experiment_flight_sim.analytic import (
+    doubled_duration_power,
+    smallest_detectable_effect,
+)
+from experiment_flight_sim.intake import (
+    JSON_RESPONSE_FORMAT,
+    SIMULATION_DEFAULTS,
+    extract_json,
+)
+from experiment_flight_sim.labels import PROBLEM_TITLES, design_title
+from experiment_flight_sim.summary import POWER_FLOOR, all_underpowered, high_risk_breaks
 from experiment_flight_sim.validation import FPR_RANGE, MAX_ABS_BIAS_PCT
 
 DESIGN_LABELS: dict[str, str] = {
@@ -92,6 +101,32 @@ coverage < 93%), or null if it never broke. When "breaks_at" is null but
 one noisy point failed (say so; do not call it a break). Cite the break-even
 using those labels (e.g. "breaks once 20% of the lift leaks"). For peeking,
 "2 looks" means 2 checks over the whole test, never "2 peeks per day".
+If "guidance" is present, it constrains the design choice. It is computed
+from power, the intake risk ratings and the crash-test results only — never
+from the illustrative default intensities of the failure rows:
+- "high_risk_breaks" maps a design to the problems (e.g. spillover) where it
+  breaks at the SMALLEST tested amount and the problem is likely (rated high)
+  for this setup. Never recommend a design that appears in that map while
+  another evaluated design is absent from it. When "every_design_broken" is
+  true, every design has such a break: say so plainly ("No tested design
+  holds up…") and name the design with the best "power_by_design" as the
+  least-bad option.
+- When "all_underpowered" is true, every design is too small to detect an
+  effect of the user's size: lead the title and why with that in plain words
+  ("Too small to detect…"), recommend the design with the most
+  "power_by_design" among those not in "high_risk_breaks", and give concrete
+  fixes: the smallest lift this test can catch with 80% power
+  ("smallest_detectable_lift" per design; null means no formula exists, so do
+  not quote a lift), more people or more groups, and past behavior (CUPED) —
+  only when experiment_context.pre_period_data is true, otherwise phrase it
+  as "if you have past data". Also include the duration line from
+  "double_duration_power" ([chance now, chance at twice the test length]):
+  "running twice as long would raise the chance of spotting your lift from X%
+  to Y% (power)" — say plainly when it barely helps. When
+  "double_duration_power" is null for the recommended design (a design that
+  splits whole groups) or absent, do not quote a duration number: say plainly
+  that with "groups" groups running longer barely helps and adding more groups
+  is the main lever.
 
 Rules (use these for what the simulation numbers cannot show):
 - R0. Numbers first, rules for what numbers can't see. Base the design choice
@@ -176,7 +211,13 @@ only the designs, failure modes and numbers given in this message (spec,
 designs_evaluated, failures_evaluated, preferred_design, results, and any
 experiment_context, block_sweep or sweep_summary — same fields as the Recommend
 step; results has one row per design and failure mode with bias_pct,
-false_positive_rate, power and ci_coverage).
+false_positive_rate, power and ci_coverage). When "guidance" is present it
+constrains the card the same way as in the Recommend step: a design in
+"high_risk_breaks" must not be the recommended design while another evaluated
+design is absent from it; when "all_underpowered" is true the card must lead
+with "too small to detect" in plain words and give the concrete fixes
+(smallest detectable lift, more people or groups, past behavior only if the
+user has it, and the duration line or the groups sentence).
 
 You may change WORDING only. The design choice comes from the simulation
 numbers, not from you: keep "recommended_design" exactly as the card has it.
@@ -274,6 +315,7 @@ class Recommendation:
     remaining_risks: list[str] = field(default_factory=list)
     source: str = "model"  # "model" or "fallback"
     fallback_reason: str | None = None
+    too_small: bool = False  # every design is "too small to detect" (#23)
 
     @property
     def text(self) -> str:
@@ -305,6 +347,7 @@ def _recommend_payload(
     preferred_design: str | None = None,
     context: Mapping[str, Any] | None = None,
     sweep_summary: Sequence[Mapping[str, Any]] | None = None,
+    guidance: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The JSON payload shared by Recommend and the second-opinion reviewer."""
     payload: dict[str, Any] = {
@@ -318,6 +361,8 @@ def _recommend_payload(
         payload["experiment_context"] = dict(context)
     if sweep_summary:
         payload["sweep_summary"] = [dict(row) for row in sweep_summary]
+    if guidance:
+        payload["guidance"] = dict(guidance)
     return payload
 
 
@@ -329,10 +374,12 @@ def build_messages(
     preferred_design: str | None = None,
     context: Mapping[str, Any] | None = None,
     sweep_summary: Sequence[Mapping[str, Any]] | None = None,
+    guidance: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Messages for the Recommend call: system prompt plus a JSON payload."""
     payload = _recommend_payload(
-        spec, designs, failures, results, preferred_design, context, sweep_summary
+        spec, designs, failures, results, preferred_design, context, sweep_summary,
+        guidance,
     )
     return [
         {"role": "system", "content": RECOMMEND_SYSTEM_PROMPT},
@@ -349,10 +396,12 @@ def build_review_messages(
     preferred_design: str | None = None,
     context: Mapping[str, Any] | None = None,
     sweep_summary: Sequence[Mapping[str, Any]] | None = None,
+    guidance: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Messages for the Review call: the Recommend payload plus the card to check."""
     payload = _recommend_payload(
-        spec, designs, failures, results, preferred_design, context, sweep_summary
+        spec, designs, failures, results, preferred_design, context, sweep_summary,
+        guidance,
     )
     payload["recommendation_card"] = {
         "recommended_design": recommendation.design,
@@ -466,17 +515,125 @@ def cuped_power_eligible(results: pd.DataFrame, *, pre_period_data: Any) -> bool
     return cuped_power > max(others)
 
 
-def _best_design(
-    results: pd.DataFrame, pre_period_data: Any = None
-) -> tuple[str, float]:
-    """Rank the designs by mean |bias| then FPR — never on the srm row.
+# ------------------------------------------------- small-volume logic (#22, #23)
+def _powers_by_design(results: pd.DataFrame) -> dict[str, float]:
+    """No-failure power per design (NaN / cant-run designs are absent)."""
+    if results is None or getattr(results, "empty", True):
+        return {}
+    if not {"design", "failure", "power"} <= set(results.columns):
+        return {}
+    none_rows = results[results["failure"] == "none"]
+    powers: dict[str, float] = {}
+    for _, row in none_rows.iterrows():
+        if pd.isna(row["power"]):
+            continue
+        power = float(row["power"])
+        if math.isfinite(power):
+            powers[str(row["design"])] = power
+    return powers
 
-    SRM breaks every design the same way (it is a guardrail, not a crash-test
-    cell), and crediting CUPED's smaller srm damage is exactly the artifact
-    that must not pick a design (see :func:`cuped_power_eligible`), so srm
-    rows are dropped from the ranking for every design. CUPED itself is
-    excluded unless it is power-eligible.
+
+def _results_all_underpowered(results: pd.DataFrame) -> bool:
+    """Every design with numbers is under the power floor (crash absent)."""
+    powers = _powers_by_design(results)
+    if not powers:
+        return False
+    return all(power < POWER_FLOOR for power in powers.values())
+
+
+def build_guidance(
+    results: pd.DataFrame,
+    *,
+    crash: pd.DataFrame | None = None,
+    risk_ratings: Mapping[str, Mapping[str, object]] | None = None,
+    spec: Mapping[str, Any] | None = None,
+    context: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The facts that constrain the design choice (issues #22 and #23).
+
+    Derived only from power, the intake risk ratings and the simulation /
+    crash-test results — never from the illustrative default intensities of
+    the failure rows. Passed to the Recommend and Review payloads and used by
+    the deterministic picker (:func:`choose_design`) so the card text and the
+    design choice follow the same rules.
     """
+    breaks = high_risk_breaks(crash, risk_ratings)
+    powers = _powers_by_design(results)
+    underpowered = (
+        all_underpowered(crash) if crash is not None
+        else _results_all_underpowered(results)
+    )
+    guidance: dict[str, Any] = {
+        "all_underpowered": underpowered,
+        "high_risk_breaks": breaks,
+        "every_design_broken": bool(breaks) and set(breaks) >= set(powers),
+        "power_by_design": {d: round(p, 3) for d, p in powers.items()},
+    }
+    if spec:
+        full_spec = {**SIMULATION_DEFAULTS, **dict(spec)}
+        designs = [d for d in powers if d in DESIGN_LABELS]
+        guidance["smallest_detectable_lift"] = {}
+        guidance["double_duration_power"] = {}
+        for design in designs:
+            lift = smallest_detectable_effect(full_spec, design=design)
+            guidance["smallest_detectable_lift"][design] = (
+                round(lift, 4) if lift is not None else None
+            )
+            pair = doubled_duration_power(full_spec, design=design)
+            guidance["double_duration_power"][design] = (
+                [round(pair[0], 3), round(pair[1], 3)] if pair else None
+            )
+        guidance["groups"] = int(full_spec.get("n_regions", 0) or 0)
+    return guidance
+
+
+@dataclass(frozen=True)
+class DesignChoice:
+    """The deterministic design pick, plus why it was constrained.
+
+    ``all_underpowered``: every design is "too small to detect" even if
+    everything goes to plan, so the pick was made on power alone (#23).
+    ``every_design_broken``: every design breaks at the smallest amount of a
+    risk rated high for this setup, so the named design is least-bad, not
+    safe (#22) — the card must say so plainly.
+    """
+
+    design: str
+    mean_abs_bias: float
+    power: float | None
+    all_underpowered: bool
+    every_design_broken: bool
+
+
+def choose_design(
+    results: pd.DataFrame,
+    *,
+    pre_period_data: Any = None,
+    guidance: Mapping[str, Any] | None = None,
+) -> DesignChoice:
+    """Pick the design on power, risk ratings and results — never defaults.
+
+    SRM rows are dropped for every design (SRM breaks all designs the same
+    way) and CUPED stays excluded unless it is power-eligible, as before.
+    On top of that:
+
+    - a design that breaks at the smallest amount of a risk the intake rated
+      high is never picked while another design does not have such a break
+      (#22) — its survival at the illustrative default intensities is not
+      evidence;
+    - when every design is too small to detect the effect, the pick is the
+      most-powered design without such a break (#23) — the failure rows sit
+      at illustrative default intensities and must not decide the design;
+    - when every design has such a break, the most-powered one is still
+      named (least-bad) and ``every_design_broken`` says so.
+    """
+    guidance = dict(guidance or {})
+    breaks: Mapping[str, Any] = guidance.get("high_risk_breaks") or {}
+    underpowered = bool(guidance.get("all_underpowered")) or (
+        "all_underpowered" not in guidance
+        and _results_all_underpowered(results)
+    )
+
     ranked = results
     if {"design", "failure"} <= set(results.columns):
         ranked = ranked[ranked["failure"] != "srm"]
@@ -484,16 +641,45 @@ def _best_design(
             without_cuped = ranked[ranked["design"] != "cuped"]
             if not without_cuped.empty:
                 ranked = without_cuped
+
+    designs = [str(d) for d in ranked["design"].drop_duplicates()]
+    if not designs:
+        raise ValueError("no designs to choose from")
+    safe = [d for d in designs if d not in breaks]
+    pool = safe if safe else designs
+    every_broken = bool(breaks) and not safe
+
     summary = (
-        ranked.groupby("design", as_index=False)
+        ranked[ranked["design"].isin(pool)]
+        .groupby("design", as_index=False)
         .agg(
             mean_abs_bias=("bias_pct", lambda s: s.abs().mean()),
             mean_fpr=("false_positive_rate", "mean"),
         )
-        .sort_values(["mean_abs_bias", "mean_fpr"])
     )
+    powers = _powers_by_design(ranked)
+    if (underpowered or every_broken) and powers:
+        # Power decides; the illustrative default intensities never do (#23).
+        # When every design breaks, the most-powered one is the least-bad
+        # option (#22) — no design is safe, so how often it catches the
+        # effect is all that is left to rank on.
+        summary["power"] = summary["design"].map(powers).astype(float)
+        summary = summary.sort_values(
+            ["power", "mean_abs_bias", "mean_fpr"],
+            ascending=[False, True, True],
+            na_position="last",
+        )
+    else:
+        summary = summary.sort_values(["mean_abs_bias", "mean_fpr"])
     best = summary.iloc[0]
-    return str(best["design"]), float(best["mean_abs_bias"])
+    design = str(best["design"])
+    return DesignChoice(
+        design=design,
+        mean_abs_bias=float(best["mean_abs_bias"]),
+        power=powers.get(design),
+        all_underpowered=underpowered,
+        every_design_broken=every_broken,
+    )
 
 
 def _remaining_risks(results: pd.DataFrame, design: str) -> list[str]:
@@ -512,35 +698,148 @@ _RISK_FIXES: dict[str, str] = {
     "srm": "randomize only people who can get the change, then check the split",
 }
 
+# Plain words for a problem name in card text (formal term in parentheses).
+_PROBLEM_PLAIN: dict[str, str] = {
+    "spillover": "people affecting each other (spillover)",
+    "carryover": "the effect lingering after a switch (carryover)",
+    "peeking": "stopping early when it looks good (peeking)",
+    "srm": "some people never getting the change (srm)",
+}
+
+
+def _plain_problem(problem: str) -> str:
+    return _PROBLEM_PLAIN.get(problem, PROBLEM_TITLES.get(problem, problem).lower())
+
+
+def _underpowered_fixes(
+    spec: Mapping[str, Any],
+    context: Mapping[str, Any],
+    design: str,
+) -> list[str]:
+    """Concrete fixes when every design is too small to detect (#23).
+
+    The lift and duration numbers come from ``analytic.py``: the power formula
+    for the user-level / CUPED test, and (for geo) the same formula with the
+    variance inflated by the cluster design effect. Geo and switchback get no
+    duration number — with a fixed number of groups running longer barely
+    helps, so the card says that in plain words instead.
+    """
+    full_spec = {**SIMULATION_DEFAULTS, **dict(spec)}
+    fixes: list[str] = []
+    lift = smallest_detectable_effect(full_spec, design=design)
+    if lift is not None:
+        fixes.append(
+            f"only count on lifts of about {lift:.0%} or bigger — the smallest "
+            "this test catches 8 times out of 10"
+        )
+    if design in ("geo", "switchback"):
+        groups = int(full_spec.get("n_regions", 0) or 0)
+        where = f"with {groups} groups, " if groups else "with this many groups, "
+        fixes.append(
+            f"{where}running longer barely helps — adding more groups is the "
+            "main lever"
+        )
+    else:
+        fixes.append("add more people, or more groups, before running the test")
+    if (context or {}).get("pre_period_data") is True:
+        fixes.append("use each person's past behavior to cut noise (CUPED)")
+    else:
+        fixes.append(
+            "if you have past data on the same people, use it to cut noise (CUPED)"
+        )
+    if design not in ("geo", "switchback"):
+        pair = doubled_duration_power(full_spec, design=design)
+        if pair is not None:
+            now, twice = pair
+            if twice - now < 0.05:
+                fixes.append(
+                    "running twice as long would barely help: the chance of "
+                    f"spotting your lift goes from {now:.0%} to {twice:.0%} (power)"
+                )
+            else:
+                fixes.append(
+                    "running twice as long would raise the chance of spotting "
+                    f"your lift from {now:.0%} to {twice:.0%} (power)"
+                )
+    return fixes
+
 
 def fallback_recommendation(
     spec: Mapping[str, Any],
     results: pd.DataFrame,
     reason: str | None = None,
     context: Mapping[str, Any] | None = None,
+    *,
+    guidance: Mapping[str, Any] | None = None,
 ) -> Recommendation:
-    """Deterministic, plain-language recommendation when the model is unusable."""
-    design, mean_abs_bias = _best_design(
-        results, pre_period_data=(context or {}).get("pre_period_data")
+    """Deterministic, plain-language recommendation when the model is unusable.
+
+    Follows the small-volume rules: never a design that breaks at the smallest
+    amount of a risk rated high while another design holds up (#22); when
+    every design is too small to detect, the most-powered safe design is
+    named and the card leads with that, with concrete fixes (#23); when every
+    design has such a break, the card says so plainly and names the
+    most-powered one as least-bad.
+    """
+    context = dict(context or {})
+    guidance = dict(guidance or {})
+    breaks = guidance.get("high_risk_breaks") or {}
+    choice = choose_design(
+        results,
+        pre_period_data=context.get("pre_period_data"),
+        guidance=guidance,
     )
-    group_label = str((context or {}).get("group_label") or "")
-    title = design_title(design, group_label)
+    design = choice.design
+    group_label = str(context.get("group_label") or "")
+    design_name = design_title(design, group_label)
     days = spec.get("days")
     runtime = f" for the full {int(days)} days" if days else ""
-    why = (
-        f"{title}{runtime} stays closest to the real effect across the problems "
-        f"we tested: on average it lands within about {mean_abs_bias:.0f}% of the "
-        "true effect."
-    )
     risks = _remaining_risks(results, design)
-    do = [_RISK_FIXES[r] for r in risks if r in _RISK_FIXES][:2]
-    if not do:
-        do = [f"run the test for the full {int(days)} days and don't stop early"]
     check = (
         "the split of groups is close to 50/50 before reading results"
         if design != "user_level"
         else "both groups are the same size before reading results"
     )
+    power_phrase = (
+        f"about {round(100 * choice.power)} times out of 100"
+        if choice.power is not None
+        else "rarely"
+    )
+
+    if choice.every_design_broken:
+        problems = list(breaks.get(design) or sorted({p for ps in breaks.values() for p in ps}))
+        names = " and ".join(_plain_problem(p) for p in problems)
+        title = "No tested design holds up"
+        why = (
+            f"Every design gives a misleading answer even at the smallest "
+            f"amount of {names} we tested. The least-bad option is "
+            f"{design_name}{runtime} — it catches the effect {power_phrase}."
+        )
+        if choice.all_underpowered:
+            why += " It is also too small to detect an effect of your size."
+            do = _underpowered_fixes(spec, context, design)
+        else:
+            do = [_RISK_FIXES[r] for r in risks if r in _RISK_FIXES][:2]
+            if not do:
+                do = [f"run the test for the full {int(days)} days and don't stop early"]
+    elif choice.all_underpowered:
+        title = "Too small to detect the lift"
+        why = (
+            "Every tested way of running this is too small to detect an effect "
+            f"of your size: the best, {design_name}{runtime}, would spot it "
+            f"{power_phrase}."
+        )
+        do = _underpowered_fixes(spec, context, design)
+    else:
+        title = design_name
+        why = (
+            f"{design_name}{runtime} stays closest to the real effect across the "
+            f"problems we tested: on average it lands within about "
+            f"{choice.mean_abs_bias:.0f}% of the true effect."
+        )
+        do = [_RISK_FIXES[r] for r in risks if r in _RISK_FIXES][:2]
+        if not do:
+            do = [f"run the test for the full {int(days)} days and don't stop early"]
     return Recommendation(
         design=design,
         title=title,
@@ -550,6 +849,7 @@ def fallback_recommendation(
         remaining_risks=risks,
         source="fallback",
         fallback_reason=reason,
+        too_small=choice.all_underpowered,
     )
 
 
@@ -598,14 +898,22 @@ def recommend(
     preferred_design: str | None = None,
     context: Mapping[str, Any] | None = None,
     sweep_summary: Sequence[Mapping[str, Any]] | None = None,
+    guidance: Mapping[str, Any] | None = None,
 ) -> Recommendation:
     """Model-written recommendation, with a deterministic fallback.
 
     ``nexus`` is any object with ``complete(messages, *, log=..., step=...)``
     (normally ``NexusClient``). On any model or validation error we fall back
     to :func:`fallback_recommendation` so the app never shows nothing.
+    ``guidance`` (from :func:`build_guidance`, built here from the results
+    when not given) constrains the choice: a design that breaks at the
+    smallest amount of a risk rated high is rejected while another design
+    holds up (#22), and the card must lead with "too small to detect" when
+    every design is underpowered (#23).
     """
     reason = "no model available"
+    if guidance is None:
+        guidance = build_guidance(results, spec=spec, context=context)
     if nexus is not None:
         try:
             response = _complete_json(
@@ -618,6 +926,7 @@ def recommend(
                     preferred_design,
                     context,
                     sweep_summary,
+                    guidance,
                 ),
                 log=log,
                 step="Recommend",
@@ -637,6 +946,20 @@ def recommend(
                     "more often than the other designs (its srm row never "
                     "justifies it)"
                 )
+            breaks = (guidance or {}).get("high_risk_breaks") or {}
+            if (
+                parsed["recommended_design"] in breaks
+                and not (guidance or {}).get("every_design_broken")
+                and [d for d in designs if d not in breaks]
+            ):
+                # Never recommend a broken design while another holds up (#22):
+                # its survival at the illustrative default intensities is not
+                # evidence. Reject the choice; the fallback picks a safe design.
+                raise ValueError(
+                    f"{parsed['recommended_design']} was recommended but it breaks "
+                    "at the smallest amount of a problem rated likely (high) for "
+                    "this setup, while another design holds up"
+                )
             return Recommendation(
                 design=parsed["recommended_design"],
                 title=parsed["title"],
@@ -648,7 +971,9 @@ def recommend(
             )
         except Exception as exc:  # noqa: BLE001 - fall back rather than break the dashboard
             reason = f"{type(exc).__name__}: {exc}"
-    return fallback_recommendation(spec, results, reason=reason, context=context)
+    return fallback_recommendation(
+        spec, results, reason=reason, context=context, guidance=guidance
+    )
 
 
 # ------------------------------------------------- second-opinion reviewer
@@ -742,6 +1067,7 @@ def review_recommendation(
     preferred_design: str | None = None,
     context: Mapping[str, Any] | None = None,
     sweep_summary: Sequence[Mapping[str, Any]] | None = None,
+    guidance: Mapping[str, Any] | None = None,
 ) -> ReviewResult:
     """Second-opinion check of a recommendation card against rules R0-R13.
 
@@ -752,7 +1078,8 @@ def review_recommendation(
     is not adopted; the original card stays and ``disagreement`` carries a
     visible "Second opinion disagrees: <reason>" note. Any model or parse
     error returns an "unavailable" result that keeps the original card, so the
-    reviewer never crashes or blocks the results page.
+    reviewer never crashes or blocks the results page. ``guidance`` carries
+    the same constraints as the Recommend step (see :func:`build_guidance`).
     """
     if nexus is None:
         return ReviewResult(
@@ -773,6 +1100,7 @@ def review_recommendation(
                 preferred_design,
                 context,
                 sweep_summary,
+                guidance,
             ),
             log=log,
             step="Review",

@@ -82,6 +82,7 @@ from experiment_flight_sim import RoutingLog, run_simulation  # noqa: E402
 from experiment_flight_sim.intake import (  # noqa: E402
     FIELD_NAMES,
     PERIOD_DAYS,
+    RISK_KEYS,
     IntakeSession,
     fallback_question,
     intake_turn,
@@ -90,6 +91,7 @@ from experiment_flight_sim.intake import (  # noqa: E402
 from experiment_flight_sim.nexus import DEFAULT_MAX_TOKENS, NexusClient  # noqa: E402
 from experiment_flight_sim.plan import plan as run_plan  # noqa: E402
 from experiment_flight_sim.recommend import (  # noqa: E402
+    build_guidance,
     recommend,
     review_recommendation,
 )
@@ -1871,6 +1873,24 @@ def run_ours_arm(
         "plan_rationale": plan_result.rationale,
         "block_sweep": block_sweep_context,
     }
+    # Crash-test verdicts and intake risk ratings feed the Recommend step,
+    # exactly as app_ui.py does: never a design that breaks at the smallest
+    # amount of a likely problem; power decides when everything is too small.
+    crash = crash_test_summary(
+        results,
+        sweeps,
+        n_runs,
+        best_block_days=best_block,
+        block_sweep=block_table if not block_table.empty else None,
+    )
+    risk_ratings = {key: session.risk_rating(key) for key in RISK_KEYS}
+    guidance = build_guidance(
+        results,
+        crash=crash,
+        risk_ratings=risk_ratings,
+        spec=spec,
+        context=recommend_context,
+    )
     sweep_rows = sweep_summary(sweeps) if not sweeps.empty else None
     recommendation = recommend(
         spec,
@@ -1882,6 +1902,7 @@ def run_ours_arm(
         preferred_design=plan_result.preferred_design,
         context=recommend_context,
         sweep_summary=sweep_rows,
+        guidance=guidance,
     )
     # Second-opinion Review step, exactly as app_ui.py runs it: only for a
     # model-written card, and the revised card is adopted when the reviewer
@@ -1899,6 +1920,7 @@ def run_ours_arm(
             preferred_design=plan_result.preferred_design,
             context=recommend_context,
             sweep_summary=sweep_rows,
+            guidance=guidance,
         )
         adopted = review_result.recommendation or recommendation
         review = {

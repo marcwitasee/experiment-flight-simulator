@@ -7,11 +7,16 @@ import pandas as pd
 import pytest
 
 from experiment_flight_sim import RoutingLog
+from experiment_flight_sim.analytic import smallest_detectable_effect
+from experiment_flight_sim.intake import SIMULATION_DEFAULTS
 from experiment_flight_sim.nexus import NexusClient
 from experiment_flight_sim.recommend import (
+    _JARGON,
     REVIEW_SYSTEM_PROMPT,
     Recommendation,
     ReviewResult,
+    _outside_parentheses,
+    build_guidance,
     build_messages,
     build_review_messages,
     cuped_power_eligible,
@@ -21,6 +26,7 @@ from experiment_flight_sim.recommend import (
     recommend,
     review_recommendation,
 )
+from experiment_flight_sim.summary import ICONS, SUMMARY_COLUMNS
 
 SPEC = {"days": 28, "true_effect": 0.03, "n_users": 50_000}
 
@@ -775,3 +781,264 @@ def test_review_retries_once_when_cut_off_by_token_cap():
     )
     assert result.verdict == "pass" and result.source == "passed"
     assert budgets == [8192, 16384]
+
+
+# ------------------------------------------------- small-volume logic (#22, #23)
+# Synthetic results and crash tables only: the rules are driven by power, the
+# intake risk ratings and the crash-test verdicts, never by scenario specifics.
+
+SMALL_SPEC = {**SIMULATION_DEFAULTS, "n_users": 15_000, "n_regions": 20}
+HIGH_SPILLOVER = {"spillover": {"level": "high", "why": "people share a pool"}}
+
+
+def _small_results(powers, *, spillover_bias=None):
+    """A synthetic grid: one none row per design, plus a spillover row whose
+    bias is set independently (to prove the default intensities never decide)."""
+    spillover_bias = spillover_bias or {}
+    rows = []
+    for design, power in powers.items():
+        rows.append(
+            {
+                "design": design, "failure": "none", "bias_pct": 0.5,
+                "false_positive_rate": 0.05, "power": power, "ci_coverage": 0.95,
+            }
+        )
+        rows.append(
+            {
+                "design": design, "failure": "spillover",
+                "bias_pct": spillover_bias.get(design, 2.0),
+                "false_positive_rate": 0.05, "power": power, "ci_coverage": 0.94,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _crash_cell(design, problem, verdict):
+    return {
+        "design": design, "problem": problem, "verdict": verdict, "breaks_at": None,
+        "icon": ICONS[verdict], "headline": "", "detail": "", "fix": "",
+    }
+
+
+def _small_crash(none_verdicts, spillover_verdicts):
+    rows = []
+    for design, verdict in none_verdicts.items():
+        rows.append(_crash_cell(design, "none", verdict))
+    for design, verdict in spillover_verdicts.items():
+        rows.append(_crash_cell(design, "spillover", verdict))
+    return pd.DataFrame(rows, columns=list(SUMMARY_COLUMNS))
+
+
+def _card_text(rec):
+    return " ".join([rec.title, rec.why, rec.check, *rec.do])
+
+
+def _assert_plain_language(rec):
+    for text in [rec.title, rec.why, rec.check, *rec.do]:
+        match = _JARGON.search(_outside_parentheses(text))
+        assert match is None, f"jargon {match and match.group(0)!r} in {text!r}"
+
+
+def test_all_underpowered_skips_the_broken_cluster_design():
+    """#22 + #23: everything is too small, and the most-powered design (geo)
+    breaks at the smallest amount of a HIGH-rated risk — so the most-powered
+    SAFE design wins, the card leads with too-small, and the fixes and the
+    duration line are all there."""
+    results = _small_results({"user_level": 0.31, "geo": 0.44, "switchback": 0.28})
+    crash = _small_crash(
+        {d: "underpowered" for d in ("user_level", "geo", "switchback")},
+        {
+            "user_level": "breaks_past",
+            "geo": "breaks_at_smallest",  # the HIGH-rated column
+            "switchback": "never_breaks",
+        },
+    )
+    guidance = build_guidance(
+        results, crash=crash, risk_ratings=HIGH_SPILLOVER, spec=SMALL_SPEC,
+        context={"pre_period_data": None},
+    )
+    assert guidance["all_underpowered"] is True
+    assert guidance["high_risk_breaks"] == {"geo": ["spillover"]}
+    assert guidance["every_design_broken"] is False
+
+    rec = fallback_recommendation(
+        SMALL_SPEC, results, context={"pre_period_data": None}, guidance=guidance
+    )
+    assert rec.design == "user_level"  # geo had the most power but is broken
+    assert rec.too_small is True
+    text = _card_text(rec)
+    assert "too small to detect" in rec.title.lower()
+    assert "too small to detect" in rec.why.lower()
+    # Concrete fixes: smallest lift at 80% power, more people/groups, CUPED
+    # (no pre-period data stated -> "if you have past data"), duration line.
+    lift = smallest_detectable_effect(SMALL_SPEC)
+    assert lift is not None and f"{lift:.0%}" in text
+    assert "8 times out of 10" in text
+    assert "add more people" in text
+    assert "if you have past data" in text
+    assert "running twice as long" in text
+    assert "(power)" in text
+    _assert_plain_language(rec)
+
+
+def test_all_underpowered_with_no_high_risk_break_picks_most_powered():
+    """#23: nothing is broken in a HIGH column, so the most-powered design
+    wins even though another design looks better on the failure rows — the
+    illustrative default intensities never decide the design."""
+    # user_level has the clean spillover row; switchback has the most power.
+    results = _small_results(
+        {"user_level": 0.31, "switchback": 0.44},
+        spillover_bias={"user_level": 1.0, "switchback": 40.0},
+    )
+    crash = _small_crash(
+        {"user_level": "underpowered", "switchback": "underpowered"},
+        {"user_level": "never_breaks", "switchback": "breaks_past"},
+    )
+    guidance = build_guidance(
+        results, crash=crash, risk_ratings=HIGH_SPILLOVER, spec=SMALL_SPEC,
+    )
+    assert guidance["every_design_broken"] is False
+    rec = fallback_recommendation(SMALL_SPEC, results, guidance=guidance)
+    assert rec.design == "switchback"
+    assert rec.too_small is True
+    assert "too small to detect" in rec.title.lower()
+
+    # Same pick from the results alone when no crash table is available.
+    assert fallback_recommendation(SMALL_SPEC, results).design == "switchback"
+
+
+def test_one_powered_design_that_holds_wins_and_no_too_small_branch():
+    """The too-small branch does not fire when a design is powered and holds
+    on every HIGH-rated column, even if a broken design has cleaner default
+    failure rows."""
+    results = _small_results(
+        {"user_level": 0.92, "geo": 0.40},
+        spillover_bias={"user_level": 40.0, "geo": 1.0},
+    )
+    crash = _small_crash(
+        {"user_level": "works", "geo": "underpowered"},
+        {"user_level": "never_breaks", "geo": "breaks_at_smallest"},
+    )
+    guidance = build_guidance(
+        results, crash=crash, risk_ratings=HIGH_SPILLOVER, spec=SMALL_SPEC,
+    )
+    assert guidance["all_underpowered"] is False
+    rec = fallback_recommendation(SMALL_SPEC, results, guidance=guidance)
+    assert rec.design == "user_level"
+    assert rec.too_small is False
+    text = _card_text(rec).lower()
+    assert "too small to detect" not in text
+    assert "stays closest to the real effect" in text
+
+
+def test_every_design_broken_is_said_plainly_and_least_bad_is_most_powered():
+    """#22: when every design breaks at the smallest amount of a HIGH-rated
+    risk, the card says so explicitly and names the most-powered design as
+    the least-bad option."""
+    results = _small_results({"user_level": 0.92, "geo": 0.85})
+    crash = _small_crash(
+        {"user_level": "works", "geo": "works"},
+        {"user_level": "breaks_at_smallest", "geo": "breaks_at_smallest"},
+    )
+    guidance = build_guidance(
+        results, crash=crash, risk_ratings=HIGH_SPILLOVER, spec=SMALL_SPEC,
+    )
+    assert guidance["every_design_broken"] is True
+    rec = fallback_recommendation(SMALL_SPEC, results, guidance=guidance)
+    assert rec.design == "user_level"  # most powered, so least-bad
+    assert rec.too_small is False
+    text = _card_text(rec)
+    assert "No tested design holds up" in rec.title
+    assert "least-bad option" in text
+    assert "smallest amount" in text
+    assert "spillover" in text  # formal term, in parentheses in the card
+    _assert_plain_language(rec)
+
+
+def test_model_card_picking_a_broken_design_is_rejected():
+    """#22 on the model path: a card that recommends a design with a HIGH-risk
+    break at the smallest amount is rejected and the deterministic fallback
+    picks a safe design."""
+    results = _small_results({"user_level": 0.92, "geo": 0.85})
+    crash = _small_crash(
+        {"user_level": "works", "geo": "works"},
+        {"user_level": "never_breaks", "geo": "breaks_at_smallest"},
+    )
+    guidance = build_guidance(
+        results, crash=crash, risk_ratings=HIGH_SPILLOVER, spec=SMALL_SPEC,
+    )
+    broken_card = {
+        "recommended_design": "geo",
+        "title": "Split whole cities",
+        "why": "Splitting whole cities keeps the answer close to the real effect.",
+        "do": ["fix the end date in advance"],
+        "check": "the split of cities is close to 50/50",
+        "remaining_risks": [],
+    }
+    rec = recommend(
+        SMALL_SPEC,
+        ["user_level", "geo"],
+        ["none", "spillover"],
+        results,
+        nexus=_fake_nexus(json.dumps(broken_card)),
+        guidance=guidance,
+    )
+    assert rec.source == "fallback"
+    assert rec.design == "user_level"
+    assert "breaks at the smallest amount" in (rec.fallback_reason or "")
+
+    # The same card for the safe design passes through untouched.
+    safe_card = {**broken_card, "recommended_design": "user_level", "title": "Split people"}
+    rec = recommend(
+        SMALL_SPEC,
+        ["user_level", "geo"],
+        ["none", "spillover"],
+        results,
+        nexus=_fake_nexus(json.dumps(safe_card)),
+        guidance=guidance,
+    )
+    assert rec.source == "model" and rec.design == "user_level"
+
+
+def test_build_messages_includes_the_guidance():
+    results = _small_results({"user_level": 0.31, "geo": 0.44})
+    crash = _small_crash(
+        {"user_level": "underpowered", "geo": "underpowered"},
+        {"user_level": "never_breaks", "geo": "breaks_at_smallest"},
+    )
+    guidance = build_guidance(
+        results, crash=crash, risk_ratings=HIGH_SPILLOVER, spec=SMALL_SPEC,
+    )
+    messages = build_messages(
+        SMALL_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+        guidance=guidance,
+    )
+    payload = json.loads(messages[1]["content"])
+    assert payload["guidance"]["all_underpowered"] is True
+    assert payload["guidance"]["high_risk_breaks"] == {"geo": ["spillover"]}
+    assert payload["guidance"]["power_by_design"] == {"user_level": 0.31, "geo": 0.44}
+    assert payload["guidance"]["smallest_detectable_lift"]["geo"] > (
+        payload["guidance"]["smallest_detectable_lift"]["user_level"]
+    )
+    assert payload["guidance"]["double_duration_power"]["geo"] is None
+    assert payload["guidance"]["double_duration_power"]["user_level"][1] > (
+        payload["guidance"]["double_duration_power"]["user_level"][0]
+    )
+    assert payload["guidance"]["groups"] == 20
+
+
+def test_recommend_prompt_states_the_small_volume_rules():
+    prompt = " ".join(
+        build_messages(
+            SMALL_SPEC, ["user_level"], ["spillover"], _results()
+        )[0]["content"].split()
+    )
+    assert "Never recommend a design that appears in that map" in prompt
+    assert "No tested design holds up" in prompt
+    assert "lead the title and why with that in plain words" in prompt
+    assert "smallest lift this test can catch" in prompt
+    assert "running twice as long would raise the chance" in prompt
+    assert "adding more groups is the main lever" in prompt
+    # The rules stay general: no scenario, industry or group-count specifics.
+    for word in ("restaurant", "SaaS", "company", "1,200", "15,000"):
+        assert word not in prompt

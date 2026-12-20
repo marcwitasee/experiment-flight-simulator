@@ -35,7 +35,11 @@ from experiment_flight_sim.intake import (
 )
 from experiment_flight_sim.nexus import NexusClient
 from experiment_flight_sim.plan import plan as run_plan
-from experiment_flight_sim.recommend import recommend, review_recommendation
+from experiment_flight_sim.recommend import (
+    build_guidance,
+    recommend,
+    review_recommendation,
+)
 from experiment_flight_sim.redteam import run_red_team, suggest_fix_for_attack
 from experiment_flight_sim.redteam_score import BROKE, score_row
 from experiment_flight_sim.report import plain_report_markdown
@@ -307,6 +311,26 @@ def run_scenario(key: str, nexus: Any) -> dict[str, Any]:
         }
         sweep_rows = sweep_summary(sweeps) if not sweeps.empty else None
 
+        # Crash-test verdicts and intake risk ratings feed the Recommend step,
+        # exactly as app_ui.py does (small-volume rules: never a design that
+        # breaks at the smallest amount of a likely problem; power decides
+        # when everything is too small to detect).
+        crash = crash_test_summary(
+            results,
+            sweeps,
+            N_RUNS,
+            best_block_days=best_block,
+            block_sweep=block_table if not block_table.empty else None,
+        )
+        risk_ratings = {k: session.risk_rating(k) for k in RISK_KEYS}
+        guidance = build_guidance(
+            results,
+            crash=crash,
+            risk_ratings=risk_ratings,
+            spec=spec,
+            context=recommend_context,
+        )
+
         recommendation = recommend(
             spec,
             designs,
@@ -317,6 +341,7 @@ def run_scenario(key: str, nexus: Any) -> dict[str, Any]:
             preferred_design=plan_result.preferred_design,
             context=recommend_context,
             sweep_summary=sweep_rows,
+            guidance=guidance,
         )
         out["recommendation"] = {
             "design": recommendation.design,
@@ -343,6 +368,7 @@ def run_scenario(key: str, nexus: Any) -> dict[str, Any]:
                 preferred_design=plan_result.preferred_design,
                 context=recommend_context,
                 sweep_summary=sweep_rows,
+                guidance=guidance,
             )
             adopted = review.recommendation or recommendation
             out["review"] = {
@@ -362,14 +388,6 @@ def run_scenario(key: str, nexus: Any) -> dict[str, Any]:
         else:
             out["review"] = None
 
-        crash = crash_test_summary(
-            results,
-            sweeps,
-            N_RUNS,
-            best_block_days=best_block,
-            block_sweep=block_table if not block_table.empty else None,
-        )
-        risk_ratings = {k: session.risk_rating(k) for k in RISK_KEYS}
         guards = guardrails(
             spec,
             sweeps,

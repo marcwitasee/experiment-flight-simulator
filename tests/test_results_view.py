@@ -68,6 +68,7 @@ def _frames():
         sweep_row("user_level", "carryover", 0.75, 0.0),
         sweep_row("switchback", "carryover", 0.25, 0.0),
         sweep_row("switchback", "carryover", 0.5, -60.0, cov=0.06),
+        sweep_row("switchback", "carryover", 0.75, -70.0, cov=0.06),
         sweep_row("user_level", "peeking", 7, 0.0, 0.145),
     ])
     return grid, sweeps
