@@ -56,10 +56,24 @@ _REASON_TOO_NOISY = "this design can't detect your effect, so passing means litt
 
 _ERROR_NOTE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)$", re.DOTALL)
 _ERROR_HINTS = {
-    "MemoryError": "ran out of memory",
     "TimeoutError": "took too long",
     "RecursionError": "hit infinite recursion",
 }
+# User-facing text for an attack/result that ran out of memory. Never show the
+# raw "MemoryError: ..." (or the interpreter's allocation message) to users.
+MEMORY_ERROR_MESSAGE = "Couldn't run: the demo server ran out of memory"
+_MEMORY_ERROR = re.compile(r"\bMemoryError\b")
+
+
+def is_memory_error(value: object) -> bool:
+    """True when a sandbox note or error message reports a MemoryError."""
+    return bool(_MEMORY_ERROR.search(str(value or "")))
+
+
+def friendly_note(value: object) -> str:
+    """Display text for a sandbox note/error: no raw MemoryError to users."""
+    text = "" if value is None else str(value)
+    return MEMORY_ERROR_MESSAGE if is_memory_error(text) else text
 # Design refusal messages start with the design's own name (see designs/).
 _DESIGN_REFUSAL_PREFIXES = ("geo needs", "switchback needs")
 
@@ -178,6 +192,8 @@ def _unscorable_reason(
                 return f"this design can't run here: {baseline_message}"
         elif message.lower().startswith(_DESIGN_REFUSAL_PREFIXES):
             return f"this design can't run here: {message}"
+        if error_type == "MemoryError" or is_memory_error(note):
+            return MEMORY_ERROR_MESSAGE
         hint = _ERROR_HINTS.get(error_type)
         detail = f"{error_type}, e.g. {hint}" if hint else error_type
         return f"couldn't run ({detail})"

@@ -27,6 +27,7 @@ from experiment_flight_sim.labels import (
     PROBLEM_TITLES,
     design_small_print,
     design_title,
+    format_setting,
 )
 
 PROBLEM_ORDER: tuple[str, ...] = ("none", "spillover", "carryover")
@@ -529,19 +530,20 @@ def _experiment_lines(context: Mapping[str, Any], designs: Sequence[str],
         metric = _text(context.get("metric"))
         unit = _text(context.get("metric_unit"))
         lines.append(f"- Métrica: {metric}" + (f" ({unit})" if unit else ""))
-        baseline = _text(context.get("baseline"))
+        baseline = format_setting(context.get("baseline"))
         period = _period_es(context.get("baseline_period"))
         lines.append(f"- Línea base: {baseline} por {period}".rstrip())
         lines.append(
             "- Aumento más pequeño que vale la pena detectar: "
-            f"{_text(context.get('minimum_effect_pct'))}%"
+            f"{format_setting(context.get('minimum_effect_pct'))}%"
         )
-        days = _text(context.get("duration_days"))
+        days = format_setting(context.get("duration_days"))
         lines.append(f"- Duración: {days} días" if days else "- Duración: no indicada")
         lines.append(
-            f"- Personas en la prueba: {_count_es(context.get('n_users'))}"
+            f"- Personas en la prueba: "
+            f"{_count_es(format_setting(context.get('n_users')))}"
         )
-        groups = _count_es(context.get("n_groups"))
+        groups = _count_es(format_setting(context.get("n_groups")))
         group_word = _group_word_es(group_label, plural=True)
         lines.append(f"- Grupos: {groups} {group_word}".rstrip())
         lines.append(
@@ -565,17 +567,19 @@ def _experiment_lines(context: Mapping[str, Any], designs: Sequence[str],
     metric = _text(context.get("metric"))
     unit = _text(context.get("metric_unit"))
     lines.append(f"- Metric: {metric}" + (f" ({unit})" if unit else ""))
-    baseline = _text(context.get("baseline"))
+    baseline = format_setting(context.get("baseline"))
     period = _text(context.get("baseline_period"))
     lines.append(f"- Baseline: {baseline} per {period}".rstrip())
     lines.append(
         "- Smallest lift worth detecting: "
-        f"{_text(context.get('minimum_effect_pct'))}%"
+        f"{format_setting(context.get('minimum_effect_pct'))}%"
     )
-    days = _text(context.get("duration_days"))
+    days = format_setting(context.get("duration_days"))
     lines.append(f"- Duration: {days} days" if days else "- Duration: not given")
-    lines.append(f"- People in the test: {_text(context.get('n_users'))}")
-    groups = _text(context.get("n_groups"))
+    lines.append(
+        f"- People in the test: {format_setting(context.get('n_users'))}"
+    )
+    groups = format_setting(context.get("n_groups"))
     lines.append(f"- Groups: {groups} {group_label}".rstrip())
     lines.append(
         "- What is shared: " + _interference_text(context.get("interference"), lang)

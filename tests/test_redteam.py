@@ -5,6 +5,7 @@ import math
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 
 from experiment_flight_sim import RoutingLog
 from experiment_flight_sim.nexus import NexusClient
@@ -15,6 +16,7 @@ from experiment_flight_sim.redteam import (
     WRITE_RETRY_NOTE,
     AttackIdea,
     AttackResult,
+    RedTeamReport,
     already_tested_failures,
     attack_writing_timing,
     build_propose_messages,
@@ -768,7 +770,7 @@ def test_plain_status_for_broken_held_up_and_failed_attacks():
                "power": float("nan"), "note": "MemoryError: out of memory"}],
     )
     assert plain_attack_status(nan_attack, "switchback") == (
-        "Couldn't be scored — couldn't run (MemoryError, e.g. ran out of memory)"
+        "Couldn't be scored — Couldn't run: the demo server ran out of memory"
     )
     leaky = AttackResult(
         idea,
@@ -889,3 +891,95 @@ def test_propose_prompt_asks_for_how_to_detect_and_procedure_fix():
     assert '"how_to_detect"' in system
     assert '"procedure_fix"' in system
     assert "a process step, not a different design" in system
+
+
+# ------------------------------------------------ duplicate attack proposals
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "Treated blocks land on weekends",
+        "  treated blocks land on weekends!! ",
+        "TREATED   blocks, land on weekends.",
+        "Treated-blocks land on weekends?",
+    ],
+)
+def test_parse_attacks_dedupes_normalized_titles_and_keeps_the_first(variant):
+    first = {
+        **_idea("first_attack", "Mechanism one.", key="one"),
+        "title": "Treated blocks land on weekends",
+    }
+    second = {**_idea("second_attack", "Mechanism two.", key="two"), "title": variant}
+    ideas, rejected = parse_attacks({"attacks": [first, second]})
+    assert [idea.slug for idea in ideas] == ["first_attack"]
+    assert any("duplicate attack" in item["reason"] for item in rejected)
+
+
+def test_parse_attacks_dedupes_same_mechanism_for_same_target_design():
+    base = _idea("first_attack", "Couriers slow down, treated rate falls.", key="one")
+    dup = {
+        **_idea("second_attack", "Couriers slow down treated rate falls!!", key="two"),
+        "target_design": "switchback",
+    }
+    first = {**base, "target_design": "switchback"}
+    ideas, rejected = parse_attacks({"attacks": [first, dup]})
+    assert [idea.slug for idea in ideas] == ["first_attack"]
+    assert any("duplicate attack" in item["reason"] for item in rejected)
+
+    # Same mechanism aimed at a different design is not a duplicate.
+    other_target = {**dup, "target_design": "geo"}
+    ideas, rejected = parse_attacks({"attacks": [first, other_target]})
+    assert [idea.slug for idea in ideas] == ["first_attack", "second_attack"]
+    assert not any("duplicate attack" in item["reason"] for item in rejected)
+
+
+def test_red_team_never_writes_or_scores_a_duplicate_proposal():
+    first = {
+        **_idea("first_attack", "Mechanism one.", key="one"),
+        "title": "Treated blocks land on weekends",
+    }
+    second = {
+        **_idea("second_attack", "Mechanism two.", key="two"),
+        "title": "treated blocks land on weekends",
+    }
+    nexus = _ScriptedNexus(_proposal(first, second), [_fenced(VALID_ATTACK)])
+    report = run_red_team(
+        SPEC, "user_level", ["user_level"], None, nexus=nexus, n_runs=5
+    )
+    assert report.status == "ok"
+    assert [attack.idea.slug for attack in report.attacks] == ["first_attack"]
+    write_calls = [
+        call for call in nexus.calls if call["step"].startswith("Red team: write ")
+    ]
+    assert len(write_calls) == 1
+    assert any("duplicate attack" in item["reason"] for item in report.rejected_ideas)
+
+
+def test_report_metrics_ranked_and_display_never_repeat_a_duplicate_row():
+    idea_a = AttackIdea(
+        slug="first_attack", title="Treated blocks land on weekends",
+        mechanism="Mechanism one.", intensity_key="one", default_intensity=0.3,
+        brief="b",
+    )
+    idea_b = AttackIdea(
+        slug="second_attack", title="Treated blocks land on weekends!",
+        mechanism="Mechanism two.", intensity_key="two", default_intensity=0.3,
+        brief="b",
+    )
+    row = {
+        "design": "switchback", "n_runs": 100, "true_effect": 0.03,
+        "mean_estimate": 0.03, "bias_pct": 0.0, "false_positive_rate": 0.05,
+        "power": 0.8, "ci_coverage": 0.95, "sd_estimate": 0.02,
+        "runtime_s": 1.0, "note": "",
+    }
+    report = RedTeamReport(
+        status="ok", recommended_design="switchback", designs=["switchback"],
+        attacks=[
+            AttackResult(idea_a, "valid", rows=[dict(row)]),
+            AttackResult(idea_b, "valid", rows=[dict(row)]),
+        ],
+        baseline_rows=[{**row, "failure": "none"}],
+        n_runs=100,
+    )
+    assert len(report.unique_attacks()) == 1
+    assert len(report.metrics()) == 1
+    assert len(report.ranked()) == 1

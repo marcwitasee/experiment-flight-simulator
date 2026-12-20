@@ -68,7 +68,7 @@ RECOMMENDATION = {
         "alternate whole regions, switching every 7 days",
         "ignore the first day after each switch (washout)",
     ],
-    "check": "the split of regions is close to 50/50",
+    "check": "the split of region-days is close to 50/50",
     "remaining_risks": [],
 }
 
@@ -410,7 +410,7 @@ def test_confirm_moves_to_results_page(fake_nexus):
     )
     assert "<b>Do:</b> fix the end date in advance" in markdown_html
     assert (
-        "<b>Check before trusting results:</b> the split of regions is close to 50/50."
+        "<b>Check before trusting results:</b> the split of region-days is close to 50/50."
         in markdown_html
     )
     assert "Remaining risks" not in markdown_html
@@ -485,6 +485,11 @@ def test_confirm_moves_to_results_page(fake_nexus):
         df.value for df in math.dataframe if "Setting" in getattr(df.value, "columns", [])
     ][0]
     values = dict(zip(settings["Setting"], settings["Value"], strict=True))
+    # #15: whole-number settings show as integers, non-integers keep decimals.
+    assert values["Days"] == "21"
+    assert values["People"] == "50000"
+    assert values["Groups"] == "20"
+    assert values["Split"] == "0.5"
     assert values["Spillover leak (default)"] == "0.3"
     assert values["Carryover (default)"] == "0.5"
     assert values["Peeking looks (default)"] == "not simulated"
@@ -1341,3 +1346,36 @@ def test_simulation_timings_survive_cached_reruns(fake_nexus):
     # A new experiment clears the stored timings.
     [b for b in at.button if b.label == "New experiment"][0].click().run()
     assert "run_log" not in at.session_state
+
+
+def test_redteam_memory_errors_never_show_raw_text(fake_nexus):
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _start_intake(at)
+    _run_intake_to_results(at)
+    report = _fake_redteam_report()
+    memory_row = report.attacks[0].rows[0]
+    memory_row.update(
+        {
+            "bias_pct": float("nan"),
+            "false_positive_rate": float("nan"),
+            "power": float("nan"),
+            "ci_coverage": float("nan"),
+            "note": "MemoryError: Unable to allocate 14.9 MiB for an array",
+        }
+    )
+    report.attacks[1].error = "MemoryError: Unable to allocate 14.9 MiB for an array"
+    at.session_state["redteam_report"] = report
+    at.session_state["redteam_log"] = _fake_redteam_log()
+    at.run()
+
+    assert not at.exception
+    details = [e for e in at.expander if e.label == "Technical details"][0]
+    raw = [df.value for df in details.dataframe if "Note" in df.value.columns][0]
+    notes = list(raw["Note"].astype(str))
+    assert "Couldn't run: the demo server ran out of memory" in notes
+    assert not any("MemoryError" in note for note in notes)
+    rejected = [df.value for df in details.dataframe if "Attempts" in df.value.columns][0]
+    reasons = rejected["Reason"].astype(str).tolist()
+    assert "Couldn't run: the demo server ran out of memory" in reasons
+    assert not any("MemoryError" in str(v) for v in rejected["Reason"])

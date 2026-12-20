@@ -703,7 +703,7 @@ def test_redteam_table_without_crash_table_keeps_the_old_suggestion():
     assert "crash test" not in html
 
 
-def test_redteam_table_couldnt_score_keeps_its_note():
+def test_redteam_table_memory_error_shows_friendly_message_not_raw_text():
     report = _report()
     report.attacks = [report.attacks[0]]
     report.attacks[0].rows = [
@@ -715,7 +715,9 @@ def test_redteam_table_couldnt_score_keeps_its_note():
         },
     ]
     html = redteam_table_html(report)
-    assert "⚠️ check the attack's code" in html
+    assert "Couldn't score: Couldn't run: the demo server ran out of memory" in html
+    assert "MemoryError" not in html
+    assert "check the attack's code" not in html
     assert "Use Split people" not in html
 
 
@@ -820,3 +822,35 @@ def test_preregistration_markdown_has_setup_design_and_checks():
     # What is shared is plain words, not the raw intake code.
     assert "What is shared: people share couriers, inventory or capacity" in text
     assert "shared_supply" not in text
+
+
+def test_preregistration_formats_whole_number_settings_as_integers():
+    context = {
+        "business_type": "food delivery",
+        "change": "raise delivery fee",
+        "metric": "orders",
+        "metric_unit": "orders per week",
+        "baseline": 0.8,
+        "baseline_period": "week",
+        "minimum_effect_pct": 3.0,
+        "duration_days": 28.0,
+        "n_users": 50000.0,
+        "n_groups": 20.0,
+        "group_label": "city",
+        "interference": ["shared_supply"],
+    }
+    rec = {
+        "design": "switchback",
+        "title": "Take turns by city, switching every 7 days",
+        "why": "Riders share drivers.",
+        "do": ["fix the end date in advance"],
+        "check": "the split of city-days is close to 50/50",
+    }
+    text = preregistration_markdown(
+        context, rec, ["user_level", "switchback"], best_block_days=7
+    )
+    assert "- Duration: 28 days" in text
+    assert "- People in the test: 50000" in text
+    assert "- Groups: 20 city" in text
+    assert "- Smallest lift worth detecting: 3%" in text
+    assert "28.0" not in text and "50000.0" not in text and "20.0" not in text

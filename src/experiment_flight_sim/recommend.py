@@ -141,8 +141,13 @@ once and then replaced):
   splitting people (people, customers, users) for a plain split or CUPED;
   whole groups — using the user's own word for them — for a cluster split;
   whole groups switched over time blocks for taking turns. Say "eligible"
-  only when the setup actually limits who gets the change (a rollout or
-  eligibility rule was recorded); otherwise do not use that word.
+  or describe any eligibility filter only when the user's own messages say
+  so (an eligibility rule, only some people can get the change, a rollout);
+  model-written notes do not count, so otherwise do not use it.
+- The "check" line must name the chosen design's own randomization unit and
+  never another design's: people/users/customers for a plain split, the
+  whole groups (user's word) for a cluster split, and group-days or blocks
+  for taking turns (e.g. "the split of city-days is close to 50/50").
 - When recommending taking turns and any lingering effect is plausible
   (carryover rated above none in "guidance"), one bullet must say to ignore
   the first day after each switch (washout).
@@ -214,10 +219,12 @@ Return ONLY a JSON object with these keys:
 - "do": list of 2 to 3 short instructions (imperatives of at most 15 words,
   without the word "Do:"), e.g. "fix the end date (day 28) in advance and
   don't stop early".
-- "check": one short line (no "Check before trusting results:" prefix) tailored
-  to the case: an app change -> "old app versions can't get the change"; an
-  email change -> "spam filters don't block the emails"; a split of regions ->
-  "the split of cities is close to 50/50".
+- "check": one short line (no "Check before trusting results:" prefix) naming
+  the chosen design's own randomization unit (people for a split, the whole
+  groups for a cluster split, group-days or blocks for taking turns) and
+  never another design's unit; tailor the rest to the case, e.g. "the split
+  of cities is close to 50/50", "the split of city-days is close to 50/50",
+  "customers on old app versions can't get the change".
 - "remaining_risks": list of failure mode names exactly as given in
   "failures_evaluated" (e.g., ["spillover", "peeking"]), one per failure mode
   that still threatens the recommended design
@@ -285,14 +292,18 @@ Rules:
   the user's own words and the concrete plan; "why" ONE sentence with the key
   number in plain words wrapped in **double asterisks**; "do" at most 3 short
   imperative bullets (at most 15 words each, no "Do:" prefix); "check" one
-  short line on what to check before trusting results (no prefix);
+  short line on what to check before trusting results (no prefix), naming
+  the chosen design's own randomization unit only (people / whole groups /
+  group-days or blocks);
   "remaining_risks" failure-mode names exactly as given in
   failures_evaluated; body (title + why + do + check) under ~80 words.
 - Card rules (a rewrite that breaks them is not adopted): at most 3 "do"
   bullets and the too-small running-longer line in "why", never in "do"; the
   "do" bullets name what the design randomizes (people / whole groups in the
-  user's own word / whole groups over time blocks), with "eligible" only when
-  a rollout or eligibility limit was recorded; a taking-turns card says to
+  user's own word / whole groups over time blocks), and the "check" line
+  names that same unit only (never another design's); "eligible" or any
+  eligibility filter only when the user's own messages mention one (model
+  notes do not count); a taking-turns card says to
   ignore the first day after each switch (washout) when lingering is plausible;
   the checking sentence uses the recorded number of checks and never "daily"
   unless daily checking was recorded; a quoted fake-win odds figure matches
@@ -384,7 +395,16 @@ _PEOPLE_WORDS = re.compile(
     re.IGNORECASE,
 )
 _ELIGIBILITY_MARKERS = (
-    "eligib", "rollout", "only reaches", "app version", "old app", "staggered",
+    "eligib", "qualif", "only some", "subset of", "rollout", "only reaches",
+    "staggered", "not everyone", "only part of",
+)
+_ONLY_SOME_PEOPLE = re.compile(
+    r"\bonly\s+(?:a\s+)?(?:\w+\s+){0,2}"
+    r"(?:people|persons?|customers?|users?|individuals?|subscribers?|members?|"
+    r"buyers?|shoppers?|riders?|drivers?|employees?|workers?|patients?|"
+    r"students?|visitors?|guests?|diners?|sellers?|clients?|contacts?|"
+    r"households?)\b",
+    re.IGNORECASE,
 )
 # A card that fails a rule is retried once with the reasons, then falls back
 # to the rule-based card (see recommend()).
@@ -644,20 +664,34 @@ def _results_all_underpowered(results: pd.DataFrame) -> bool:
     return all(power < POWER_FLOOR for power in powers.values())
 
 
-def _may_say_eligible(
-    risk_ratings: Mapping[str, Mapping[str, object]] | None,
-    context: Mapping[str, Any] | None,
-) -> bool:
-    """True only when the intake recorded a rollout or eligibility limit (#10).
+def _user_text(context: Mapping[str, Any] | None) -> str:
+    """The user's own words (all their chat messages), never model notes."""
+    context = context or {}
+    text = context.get("user_text")
+    if isinstance(text, str) and text.strip():
+        return text
+    messages = context.get("user_messages")
+    if isinstance(messages, (list, tuple)):
+        return " ".join(str(item) for item in messages if isinstance(item, str))
+    return ""
 
-    The only record of that is the srm rating's plain why and the intake's
-    interference note; without one of those the card must not say "eligible".
+
+def _mentions_eligibility(text: object) -> bool:
+    """True when the text mentions eligibility or only some people qualifying."""
+    low = str(text or "").lower()
+    return any(marker in low for marker in _ELIGIBILITY_MARKERS) or bool(
+        _ONLY_SOME_PEOPLE.search(low)
+    )
+
+
+def _may_say_eligible(context: Mapping[str, Any] | None) -> bool:
+    """True only when the user's own messages mention an eligibility limit (#10).
+
+    Model-written notes (interference_note, risk-rating reasons) are
+    deliberately NOT evidence: counting them would let the model invent an
+    eligibility filter with its own prose.
     """
-    texts = [str((context or {}).get("interference_note") or "")]
-    srm = (risk_ratings or {}).get("srm") or {}
-    texts.append(str(srm.get("why") or ""))
-    blob = " ".join(texts).lower()
-    return any(marker in blob for marker in _ELIGIBILITY_MARKERS)
+    return _mentions_eligibility(_user_text(context))
 
 
 def build_guidance(
@@ -693,7 +727,7 @@ def build_guidance(
         "every_design_broken": bool(breaks) and set(breaks) >= set(powers),
         "power_by_design": {d: round(p, 3) for d, p in powers.items()},
         "carryover_rating": str(carryover.get("level") or "").strip().lower() or None,
-        "may_say_eligible": _may_say_eligible(ratings, context),
+        "may_say_eligible": _may_say_eligible(context),
     }
     if spec and sweeps is not None:
         full_spec = {**SIMULATION_DEFAULTS, **dict(spec)}
@@ -816,6 +850,39 @@ def choose_design(
     )
 
 
+_TIME_UNIT_WORDS = re.compile(
+    r"\b(?:days?|blocks?|turns?|switch(?:es|ing)?|alternat\w*|periods?|weeks?)\b",
+    re.IGNORECASE,
+)
+
+
+def _group_word_named(text: str, label: str) -> bool:
+    """True when the text names the groups (user's word, 'whole X', 'X-days')."""
+    low = text.lower()
+    groups = groups_word(label).lower()
+    return (
+        (bool(groups) and groups in low)
+        or (bool(label) and label in low)
+        or "region" in low
+        or bool(re.search(r"\bwhole\s+[a-z]+", low))
+        or bool(re.search(r"\b[a-z]+-days?\b", low))
+    )
+
+
+def _unit_words(text: str, label: str) -> tuple[bool, bool, bool]:
+    """(people, groups, time) named in a piece of card text.
+
+    Uses the same unit vocabulary as the Do-bullet rule: people words for a
+    plain split, the user's group word (or a generic group word / "whole X" /
+    "X-days") for whole-group designs, and a time/block word for taking turns.
+    """
+    return (
+        bool(_PEOPLE_WORDS.search(text)),
+        _group_word_named(text, label) or "group" in text.lower(),
+        bool(_TIME_UNIT_WORDS.search(text)),
+    )
+
+
 def card_rule_violations(
     parsed: Mapping[str, Any],
     *,
@@ -932,10 +999,43 @@ def card_rule_violations(
         violations.append(
             f"the Do bullets must name what the design randomizes ({expected})"
         )
-    if "eligible" in low_text and not g.get("may_say_eligible"):
+    # 2b. The Check line names the chosen design's unit, never another one (#10).
+    check_people, check_groups, check_time = _unit_words(check, label)
+    if design in ("user_level", "cuped"):
+        if not check_people:
+            violations.append(
+                "the Check line must name what the design randomizes (people)"
+            )
+        elif check_time or _group_word_named(check, label):
+            violations.append(
+                "the Check line names another design's unit; name people only"
+            )
+    elif design == "geo":
+        if not check_groups:
+            violations.append(
+                "the Check line must name what the design randomizes "
+                f"(whole {groups or 'groups'})"
+            )
+        elif check_people or check_time:
+            violations.append(
+                "the Check line names another design's unit; name the groups only"
+            )
+    elif design == "switchback":
+        if not (check_groups and check_time):
+            violations.append(
+                "the Check line must name what the design randomizes "
+                f"(whole {groups or 'groups'} over time: {groups or 'group'}-days "
+                "or blocks)"
+            )
+        elif check_people:
+            violations.append(
+                "the Check line names another design's unit; name group-days or blocks"
+            )
+    # "eligible" or any eligibility filter only from the user's own words.
+    if _mentions_eligibility(card_text) and not g.get("may_say_eligible"):
         violations.append(
-            'say "eligible" only when the intake recorded a rollout or '
-            "eligibility limit; this setup has none"
+            'say "eligible" or describe an eligibility filter only when the '
+            "user's own messages mention one; this setup has none"
         )
 
     # 3. Washout bullet for taking turns when lingering is plausible (#2).
@@ -1181,11 +1281,20 @@ def fallback_recommendation(
     days = spec.get("days")
     runtime = f" for the full {int(days)} days" if days else ""
     risks = _remaining_risks(results, design)
-    check = (
-        "the split of groups is close to 50/50 before reading results"
-        if design != "user_level"
-        else "both groups are the same size before reading results"
-    )
+    groups = groups_word(group_label) or "groups"
+    if design in ("user_level", "cuped"):
+        check = "the split of people is close to 50/50 before reading results"
+    elif design == "geo":
+        check = (
+            f"the split of {groups} is close to 50/50 before reading results"
+        )
+    else:  # switchback: groups over time blocks
+        singular = (
+            groups[:-3] + "y" if groups.endswith("ies") else groups.removesuffix("s")
+        )
+        check = (
+            f"the split of {singular}-days is close to 50/50 before reading results"
+        )
     power_phrase = (
         f"about {round(100 * choice.power)} times out of 100"
         if choice.power is not None

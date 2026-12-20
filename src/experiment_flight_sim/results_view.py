@@ -23,6 +23,7 @@ from experiment_flight_sim.labels import (
     PROBLEM_TITLES,
     design_small_print,
     design_title,
+    format_setting,
 )
 from experiment_flight_sim.recommend import ReviewResult
 from experiment_flight_sim.redteam import (
@@ -35,7 +36,9 @@ from experiment_flight_sim.redteam_score import (
     BROKE,
     COULDN_T_SCORE,
     HELD,
+    MEMORY_ERROR_MESSAGE,
     TOO_NOISY,
+    is_memory_error,
     score_row,
 )
 
@@ -482,12 +485,14 @@ def redteam_headline(
     things to monitor during your test", plus "(J of them have a better
     design)" when at least one blind spot has a valid replacement design.
     """
-    invented = len(report.attacks)
-    passed = len(report.valid_attacks())
+    unique = report.unique_attacks() if hasattr(report, "unique_attacks") else report.attacks
+    invented = len(unique)
+    valid = [attack for attack in unique if attack.status == "valid"]
+    passed = len(valid)
     baseline = _report_baseline(report)
     broke = 0
     fixed = 0
-    for attack in report.valid_attacks():
+    for attack in valid:
         row = next(
             (r for r in attack.rows if r.get("design") == report.recommended_design),
             None,
@@ -554,14 +559,19 @@ def redteam_table_html(
         '<th style="text-align:left;padding:6px 8px;">Fix or note</th></tr>'
     )
     baseline = _report_baseline(report)
+    unique = report.unique_attacks() if hasattr(report, "unique_attacks") else report.attacks
     rows: list[str] = []
-    for attack in report.attacks:
+    for attack in unique:
         if attack.status != "valid":
+            status_text = (
+                f"couldn't score: {MEMORY_ERROR_MESSAGE}"
+                if is_memory_error(attack.error)
+                else f"rejected: {_rejected_reason(attack.error)}"
+            )
             rows.append(
                 '<tr class="attack-rejected" style="color:#777777;background:#f3f3f3;">'
                 f'<td style="padding:6px 8px;">“{_esc(attack.idea.title)}”</td>'
-                '<td style="padding:6px 8px;">rejected: '
-                f"{_esc(_rejected_reason(attack.error))}</td>"
+                f'<td style="padding:6px 8px;">{_esc(status_text)}</td>'
                 '<td style="padding:6px 8px;">—</td></tr>'
             )
             continue
@@ -592,7 +602,12 @@ def redteam_table_html(
                 # No design avoids this: amber watch-for note, not a red X.
                 icon, note = "⚠️", no_fix_note(attack)
         elif status == COULDN_T_SCORE:
-            icon, note = _verdict_icon(status), "check the attack's code"
+            icon = _verdict_icon(status)
+            note = (
+                "—"
+                if is_memory_error(row.get("note"))
+                else "check the attack's code"
+            )
         else:
             icon, note = _verdict_icon(status), "—"
         rows.append(
@@ -612,6 +627,8 @@ def redteam_table_html(
 
 def _rejected_reason(error: str | None) -> str:
     """Short plain reason from a validation error (after the ':' prefix)."""
+    if is_memory_error(error):
+        return MEMORY_ERROR_MESSAGE
     text = (error or "").lower()
     if "moves_results" in text:
         return "didn't change the result"
@@ -683,8 +700,9 @@ def redteam_timing_html(
 
 def redteam_n_written(log: Any, report: RedTeamReport) -> int:
     """Number of attack simulations written, for the timing box label."""
-    if report.attacks:
-        return len(report.attacks)
+    unique = report.unique_attacks() if hasattr(report, "unique_attacks") else report.attacks
+    if unique:
+        return len(unique)
     if log is not None:
         return len(
             [
@@ -711,11 +729,13 @@ def preregistration_markdown(
         f"- Business: {context.get('business_type', '')}",
         f"- Change: {context.get('change', '')}",
         f"- Metric: {context.get('metric', '')} ({context.get('metric_unit', '')})",
-        f"- Baseline: {context.get('baseline', '')} per {context.get('baseline_period', '')}",
-        f"- Smallest lift worth detecting: {context.get('minimum_effect_pct', '')}%",
-        f"- Duration: {context.get('duration_days', '')} days",
-        f"- People in the test: {context.get('n_users', '')}",
-        f"- Groups: {context.get('n_groups', '')} {group_label}".rstrip(),
+        f"- Baseline: {format_setting(context.get('baseline'))} "
+        f"per {context.get('baseline_period', '')}",
+        f"- Smallest lift worth detecting: "
+        f"{format_setting(context.get('minimum_effect_pct'))}%",
+        f"- Duration: {format_setting(context.get('duration_days'))} days",
+        f"- People in the test: {format_setting(context.get('n_users'))}",
+        f"- Groups: {format_setting(context.get('n_groups'))} {group_label}".rstrip(),
         f"- What is shared: {_interference_subtitle(context.get('interference'))}",
         "",
         "## Design",

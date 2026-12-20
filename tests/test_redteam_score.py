@@ -125,7 +125,7 @@ def test_runtime_error_is_couldnt_run_with_error_type():
         row(),
     )
     assert verdict["verdict"] == COULDN_T_SCORE
-    assert verdict["reason"] == "couldn't run (MemoryError, e.g. ran out of memory)"
+    assert verdict["reason"] == "Couldn't run: the demo server ran out of memory"
     assert math.isnan(verdict["damage"])
     assert verdict["passes"] is False
 
@@ -164,7 +164,7 @@ def test_attack_error_on_a_refusing_design_is_still_a_runtime_error():
         baseline,
     )
     assert verdict["verdict"] == COULDN_T_SCORE
-    assert verdict["reason"] == "couldn't run (MemoryError, e.g. ran out of memory)"
+    assert verdict["reason"] == "Couldn't run: the demo server ran out of memory"
 
 
 def test_missing_or_nan_metrics_are_couldnt_measure():
@@ -703,3 +703,45 @@ def test_fix_is_not_suggested_when_the_only_survivor_has_a_high_rated_break():
         "Use Split whole regions — it held against this attack, but it breaks "
         "elsewhere (see the crash test)"
     )
+
+
+# ------------------------------------------------------ memory error display
+@pytest.mark.parametrize(
+    "note",
+    [
+        "MemoryError: Unable to allocate 14.9 MiB for an array with shape (1953125,)",
+        "MemoryError: out of memory",
+        "invalid: attack failed at its default intensity: MemoryError: oom",
+        "MemoryError",
+    ],
+)
+def test_memory_errors_never_show_raw_text_and_are_couldnt_score(note):
+    from experiment_flight_sim.redteam_score import (
+        MEMORY_ERROR_MESSAGE,
+        friendly_note,
+        is_memory_error,
+    )
+
+    assert is_memory_error(note) is True
+    assert friendly_note(note) == MEMORY_ERROR_MESSAGE
+    assert friendly_note(note) == "Couldn't run: the demo server ran out of memory"
+    verdict = score_row(row(bias_pct=float("nan"), note=note), row())
+    assert verdict["verdict"] == COULDN_T_SCORE
+    assert verdict["reason"] == MEMORY_ERROR_MESSAGE
+    assert "MemoryError" not in str(verdict)
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "",
+        "ZeroDivisionError: division by zero",
+        "geo needs at least 4 regions or groups (2 per side)",
+        "not a memory problem",
+    ],
+)
+def test_non_memory_notes_are_left_as_given(note):
+    from experiment_flight_sim.redteam_score import friendly_note, is_memory_error
+
+    assert is_memory_error(note) is False
+    assert friendly_note(note) == note

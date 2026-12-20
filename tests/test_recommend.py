@@ -127,7 +127,7 @@ VALID = {
         "fix the end date in advance",
         "skip the first day after each switch",
     ],
-    "check": "the split of cities is close to 50/50",
+    "check": "the split of city-days is close to 50/50",
     "remaining_risks": ["carryover"],
 }
 
@@ -143,7 +143,7 @@ def test_parse_recommendation_accepts_valid_payload():
         "fix the end date in advance",
         "skip the first day after each switch",
     ]
-    assert parsed["check"] == "the split of cities is close to 50/50"
+    assert parsed["check"] == "the split of city-days is close to 50/50"
     assert parsed["remaining_risks"] == ["carryover"]
 
 
@@ -657,7 +657,7 @@ CUPED_CARD = {
         "randomize only customers on the latest app version",
         "check the customer split is near 50/50",
     ],
-    "check": "old app versions cannot load the new checkout",
+    "check": "customers on old app versions cannot load the new checkout",
     "remaining_risks": ["srm"],
 }
 
@@ -702,7 +702,10 @@ def test_s11_cuped_is_allowed_on_power_grounds_with_pre_period_data():
         _s11_results(),
         nexus=_fake_nexus(json.dumps(CUPED_CARD)),
         preferred_design="user_level",
-        context={"pre_period_data": True},
+        context={
+            "pre_period_data": True,
+            "user_text": "only customers on the latest app version can get the new checkout",
+        },
     )
     assert rec.source == "model"
     assert rec.design == "cuped"
@@ -738,7 +741,10 @@ def test_cuped_is_not_chosen_when_only_the_srm_row_favours_it():
     results.loc[
         (results["design"] == "user_level") & (results["failure"] == "srm"), "bias_pct"
     ] = 160.0
-    context = {"pre_period_data": True}
+    context = {
+        "pre_period_data": True,
+        "user_text": "only customers on the latest app version can get the new checkout",
+    }
 
     rec = recommend(
         SPEC,
@@ -1005,6 +1011,7 @@ def test_model_card_picking_a_broken_design_is_rejected():
         "recommended_design": "user_level",
         "title": "Split people",
         "do": ["split people 50/50 between the two versions", "fix the end date in advance"],
+        "check": "the split of people is close to 50/50",
     }
     rec = recommend(
         SMALL_SPEC,
@@ -1074,7 +1081,7 @@ P2_USER_CARD = {
     "why": "Splitting people keeps the answer close: it catches a 3% lift "
     "**92 times out of 100**.",
     "do": ["split people 50/50 between the two versions", "fix the end date in advance"],
-    "check": "both groups are the same size before reading results",
+    "check": "the split of customers is close to 50/50 before reading results",
     "remaining_risks": [],
 }
 
@@ -1194,7 +1201,7 @@ def test_too_small_card_keeps_the_duration_line_in_why_not_do():
             "running twice as long would raise the chance of spotting your "
             "lift from 61% to 89% (power)",
         ],
-        "check": "both groups are the same size before reading results",
+        "check": "the split of customers is close to 50/50 before reading results",
         "remaining_risks": [],
     }
     fixed = {
@@ -1274,7 +1281,7 @@ def test_do_bullets_must_name_the_randomization_unit():
     )
     assert len(calls) == 1 and rec.source == "model"
 
-    # "eligible" with no recorded rollout limit is a violation.
+    # "eligible" with no user mention of an eligibility limit is a violation.
     eligible = {**P2_USER_CARD, "do": [
         "split people 50/50 between the two versions",
         "randomize only eligible customers",
@@ -1285,10 +1292,12 @@ def test_do_bullets_must_name_the_randomization_unit():
         nexus=nexus, context=P2_CONTEXT, guidance=guidance,
     )
     assert len(calls) == 2 and rec.source == "fallback"
-    assert 'say "eligible" only when' in (rec.fallback_reason or "")
+    assert 'say "eligible" or describe an eligibility filter only when' in (
+        rec.fallback_reason or ""
+    )
 
-    # With a recorded rollout limit (the srm rating's why names one), the
-    # same card passes.
+    # Model-written notes (an srm rating's why, the interference note) do NOT
+    # count as the user's own words.
     rollout_guidance = _p2_guidance(
         results,
         risk_ratings={
@@ -1298,11 +1307,20 @@ def test_do_bullets_must_name_the_randomization_unit():
             }
         },
     )
-    assert rollout_guidance["may_say_eligible"] is True
+    assert rollout_guidance["may_say_eligible"] is False
+
+    # Only the user's own messages mentioning eligibility / only some
+    # customers qualifying allow the same card.
+    user_context = {
+        **P2_CONTEXT,
+        "user_text": "only customers on the latest app version can get the change",
+    }
+    user_guidance = _p2_guidance(results, context=user_context)
+    assert user_guidance["may_say_eligible"] is True
     nexus, calls = _scripted_nexus(json.dumps(eligible))
     rec = recommend(
         P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
-        nexus=nexus, context=P2_CONTEXT, guidance=rollout_guidance,
+        nexus=nexus, context=user_context, guidance=user_guidance,
     )
     assert len(calls) == 1 and rec.source == "model"
 
@@ -1326,7 +1344,7 @@ def test_switchback_card_must_say_the_washout_when_lingering_is_plausible():
             "alternate whole cities, switching every 7 days",
             "fix the end date in advance",
         ],
-        "check": "the split of cities is close to 50/50",
+        "check": "the split of city-days is close to 50/50",
         "remaining_risks": ["carryover"],
     }
     nexus, calls = _scripted_nexus(
@@ -1600,8 +1618,153 @@ def test_recommend_prompt_states_the_card_rules():
     assert 'At most 3 "do" bullets' in prompt
     assert "the running-longer line goes in" in prompt
     assert "must name what the recommended design randomizes" in prompt
-    assert 'Say "eligible" only when the setup actually limits' in prompt
+    assert 'Say "eligible" or describe any eligibility filter only when' in prompt
+    assert 'The "check" line must name the chosen design' in prompt
     assert "ignore the first day after each switch (washout)" in prompt
     assert "never says \"daily\" unless daily checking was" in prompt
     assert "how often the test catches the effect once" in prompt
     assert "Never state an assumed default intensity as a fact" in prompt
+
+
+# ------------------------------------ check-line unit and eligibility (#10)
+_CHECK_CARDS = {
+    "user_level": {
+        "do": ["split people 50/50 between the two versions"],
+        "good": [
+            "the split of customers is close to 50/50 before reading results",
+            "both groups of users are the same size before reading results",
+        ],
+        "bad": [
+            "both groups are the same size before reading results",
+            "the split of cities is close to 50/50 before reading results",
+            "the split of city-days is close to 50/50 before reading results",
+        ],
+    },
+    "geo": {
+        "do": ["split whole cities 50/50 between the two versions"],
+        "good": [
+            "the split of cities is close to 50/50 before reading results",
+            "whole cities are balanced 50/50 before reading results",
+        ],
+        "bad": [
+            "the split of users is close to 50/50 before reading results",
+            "the split of city-days is close to 50/50 before reading results",
+            "the split of people is close to 50/50 before reading results",
+        ],
+    },
+    "switchback": {
+        "do": ["alternate whole cities, switching every 7 days"],
+        "good": [
+            "the split of city-days is close to 50/50 before reading results",
+            "the split of cities in each block is close to 50/50",
+        ],
+        "bad": [
+            "the split of cities is close to 50/50 before reading results",
+            "the split of user-days is close to 50/50 before reading results",
+            "both groups are the same size before reading results",
+        ],
+    },
+}
+
+
+def _check_card(design, check):
+    spec = _CHECK_CARDS[design]
+    return {
+        "recommended_design": design,
+        "title": "A short title",
+        "why": "A plain why sentence.",
+        "do": list(spec["do"]),
+        "check": check,
+        "remaining_risks": [],
+    }
+
+
+@pytest.mark.parametrize("design", sorted(_CHECK_CARDS))
+def test_check_line_must_name_the_chosen_designs_unit_only(design):
+    context = {"group_label": "city"}
+    for check in _CHECK_CARDS[design]["good"]:
+        assert card_rule_violations(
+            _check_card(design, check),
+            designs=[design], spec=P2_SPEC, context=context, guidance={},
+        ) == [], check
+    for check in _CHECK_CARDS[design]["bad"]:
+        violations = card_rule_violations(
+            _check_card(design, check),
+            designs=[design], spec=P2_SPEC, context=context, guidance={},
+        )
+        assert any("Check line" in item for item in violations), check
+
+
+def test_fallback_check_lines_name_each_designs_own_unit():
+    cases = [
+        ("user_level", {"user_level": 0.92}, "people"),
+        ("geo", {"geo": 0.85}, "cities"),
+        ("switchback", {"switchback": 0.85}, "city-days"),
+    ]
+    for design, powers, word in cases:
+        results = _small_results(powers)
+        rec = fallback_recommendation(P2_SPEC, results, context=P2_CONTEXT)
+        assert rec.design == design
+        assert word in rec.check
+        assert card_rule_violations(
+            _as_parsed(rec), designs=[design], spec=P2_SPEC,
+            context=P2_CONTEXT, guidance={},
+        ) == [], rec.check
+
+
+@pytest.mark.parametrize(
+    "user_text",
+    [
+        "only some customers can get the new checkout",
+        "customers on the latest app version are eligible",
+        "we are rolling out to a subset of users",
+        "not everyone qualifies for the change",
+    ],
+)
+def test_eligibility_words_are_allowed_when_the_user_said_so(user_text):
+    context = {**P2_CONTEXT, "user_text": user_text}
+    guidance = _p2_guidance(_small_results({"user_level": 0.92}), context=context)
+    assert guidance["may_say_eligible"] is True
+    card = {
+        **P2_USER_CARD,
+        "do": [
+            "split people 50/50 between the two versions",
+            "randomize only eligible customers",
+        ],
+    }
+    assert card_rule_violations(
+        card, designs=["user_level"], spec=P2_SPEC, context=context,
+        guidance=guidance,
+    ) == []
+
+
+@pytest.mark.parametrize(
+    "model_note_context",
+    [
+        {"interference_note": "some users are eligible for the rollout"},
+        {"user_messages": []},
+        {"user_text": "we will test a new checkout button"},
+    ],
+)
+def test_model_notes_or_unrelated_words_do_not_allow_eligible(model_note_context):
+    context = {**P2_CONTEXT, **model_note_context}
+    guidance = _p2_guidance(
+        _small_results({"user_level": 0.92}),
+        context=context,
+        risk_ratings={
+            "srm": {"level": "high", "why": "only reaches eligible app versions"}
+        },
+    )
+    assert guidance["may_say_eligible"] is False
+    card = {
+        **P2_USER_CARD,
+        "do": [
+            "split people 50/50 between the two versions",
+            "randomize only eligible customers",
+        ],
+    }
+    violations = card_rule_violations(
+        card, designs=["user_level"], spec=P2_SPEC, context=context,
+        guidance=guidance,
+    )
+    assert any("eligibility filter" in item for item in violations)
