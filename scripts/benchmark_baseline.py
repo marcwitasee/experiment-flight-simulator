@@ -2372,7 +2372,10 @@ def build_report(
     add = lines.append
 
     label = str(meta.get("label") or "").strip()
-    title = "# Benchmark baseline comparison — 2026-12-18"
+    run_date = str(meta.get("generated_at") or "")[:10]
+    title = "# Benchmark baseline comparison"
+    if run_date:
+        title += f" — {run_date}"
     if label:
         title += f" — {label}"
     add(title)
@@ -2818,32 +2821,32 @@ def build_report(
         "risk in the key and does not earn the risk flag on its own."
     )
     add(
-        "- **S8 intake:** the scripted user gave about 1,800 customers a day and $15/3% when "
-        "asked; the intake model declined the daily customer count as a visit rate, so "
-        "`n_users` fell back to the 50,000 default and the simulation reported high power, "
-        "missing the low-power risk. This is a real intake/default interaction, not a "
+        "- **S8 intake:** the scripted user gave about 300 customers a day per restaurant and "
+        "$15/3% when asked; the intake stored the per-day count as `n_users=300` (basis "
+        "day) for 6 restaurants, and the simulation reported high power (100%), so the card "
+        "does not name the low-power risk. This is a real intake/default interaction, not a "
         "scripting error, and it is why S8's card says power is high."
     )
     add(
         "- **S12 scripted user:** the S12 facts mention that drivers in a city draw from the "
-        "same dispatch pool (the key's mild-spillover note), which made the app simulate "
-        "spillover and recommend switchback; a user who says the UI change does not affect "
-        "which driver gets which trip would get user_level."
+        "same dispatch pool (the key's mild-spillover note). In the final run the app still "
+        "recommended user_level and named spillover (counted right); on the 2026-12-19 run "
+        "the same facts led it to recommend switchback. A user who says the UI change does "
+        "not affect which driver gets which trip would get user_level."
     )
     add(
-        "- **Arm (c) fallbacks:** the app's deterministic fallback (used when the Recommend "
-        "or Plan model call returns empty/unparseable JSON) recommends the design with the "
-        "lowest mean absolute bias across the simulated grid, which is not always the "
-        "answer-key design (e.g. geo on S6/S13 in the first run). Those are counted as arm "
-        "(c) results, not excluded."
+        "- **Arm (c) fallbacks:** the app's deterministic fallback is used when the Recommend "
+        "or Plan model call returns empty/unparseable JSON, or when the model's card still "
+        "breaks the card rules after the retry. The fallback card does not always name the "
+        "main risk (S1 in the final run: card-rule failure on the fake-win odds, fallback "
+        "missed spillover). Fallbacks are counted as arm (c) results, not excluded."
     )
     add(
         "- **CUPED needs pre-period data:** only S9 states the company has pre-period data. "
-        "The intake has no field asking whether pre-period data exists, so on builds where "
-        "CUPED is simulated the Plan/Recommend steps treat it as available whenever "
-        "target_level is user and may recommend it where no pre-period data was stated "
-        "(S4, S11, S13, S16 in the integration run). The answer key expects user_level for "
-        "S4 (CUPED is listed there as a fix), S11 (randomize only eligible users) and S13."
+        "The intake records a `pre_period_data` fact and CUPED is planned or recommended "
+        "only when it is true; in the final run only S9 planned/recommended `cuped`. The "
+        "answer key expects user_level for S4 (CUPED is listed there as a fix), S11 "
+        "(randomize only eligible users) and S13."
     )
     add(
         "- **CUPED under SRM:** in the simulator CUPED roughly halves the SRM bias (S11: "
@@ -2853,11 +2856,12 @@ def build_report(
         "which is what S11's key expects."
     )
     add(
-        "- **Review step:** on the integration build the second-opinion reviewer revised "
-        "16 of 17 cards and changed the recommended design on S9 (cuped -> user_level, "
-        "because the clean run showed no power gain); it did not change any other design. "
-        "Reviewer issues (missing assumptions, missing peeking numbers, word limits) are "
-        "recorded per scenario in the raw JSON."
+        "- **Review step:** the second-opinion reviewer may revise the card's wording only "
+        "and cannot change the design; the revised card must pass the same validation and "
+        "jargon checks. In the final run it revised 13 cards, passed 1, and 3 scenarios "
+        "fell back before review; it changed no design. Reviewer issues (missing peeking "
+        "numbers, word limits, missing assumptions) are recorded per scenario in the raw "
+        "JSON."
     )
     add("")
 
@@ -3040,20 +3044,23 @@ def main(argv: list[str] | None = None) -> int:
     results = load_results(args.results)
     results.setdefault("scenarios", {})
     branch, commit = _git_info()
-    results["meta"] = {
-        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "scenarios_file": str(args.scenarios),
-        "n_runs": args.n_runs,
-        "seed": args.seed,
-        "offline": bool(args.offline),
-        "model": "offline-fake" if args.offline else "auto",
-        "arms": arms,
-        "label": args.label,
-        "branch": branch,
-        "commit": commit,
-    }
-    if args.build_note:
-        results["meta"]["build_note"] = args.build_note
+    if not args.report_only:
+        # A report-only regeneration must not clobber the run's metadata (its
+        # generated_at, build note, branch and commit describe the actual run).
+        results["meta"] = {
+            "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "scenarios_file": str(args.scenarios),
+            "n_runs": args.n_runs,
+            "seed": args.seed,
+            "offline": bool(args.offline),
+            "model": "offline-fake" if args.offline else "auto",
+            "arms": arms,
+            "label": args.label,
+            "branch": branch,
+            "commit": commit,
+        }
+        if args.build_note:
+            results["meta"]["build_note"] = args.build_note
 
     if not args.report_only:
         nexus_factory = make_nexus_factory(args.offline)

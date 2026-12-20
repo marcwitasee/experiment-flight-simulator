@@ -1,6 +1,6 @@
 # Backlog
 
-Open items after the 2026-12-18 integration work. Newest requests first.
+Open items and decisions after the final build (2026-12-20). Newest first.
 
 ## Found in live testing — 2026-12-19
 
@@ -119,6 +119,28 @@ Open (need a decision):
   CSS injected via `st.markdown`, theme config, component-level styling;
   check both light and dark).
 
+## Final benchmark run — 2026-12-20 `main` (`24b8249`, Preflight Lab)
+
+Full audit: `docs/benchmarks/benchmark-run-notes-2026-12-20-final.md`; report
+`docs/benchmarks/benchmark-comparison-2026-12-20-final.md`. Ours: right design
+**14/17 (82%)**, main risk 8/14, wrong decisions 8/17 (47%) — plain LLM 41%,
+power calculator 82%. Golden S1–S5: 5/5 right design. Median 80 s / 41k
+tokens. Open issues from this run (owners in the notes):
+- **Recommend fallbacks on card rules (S1, S4, S9):** S1's deterministic
+  fallback card does not name spillover, so a golden scenario became a wrong
+  decision. The fallback card should carry the key risk, or one failed check
+  should not discard the whole model card.
+- **S12 card argues against its own design:** design `user_level`, why says
+  taking turns by city is safer. Card rules should reject a why that
+  recommends another design.
+- **P5 spurious interference persists:** S6, S7, S11, S14 add spillover with
+  nothing shared; S6 and S14 lose their designs (switchback).
+- **Missed main risks:** S5 (spillover HIGH), S8 (low power), S16 (wrong
+  metric), S17 (unit mismatch).
+- **S8 per-day count:** 300 customers/day kept as `n_users=300` (basis day)
+  → 100% power, so no low-power risk named.
+- **S15:** expected geo, got switchback (10 regions is low-power in the sim).
+
 ## Benchmark rerun — 2026-12-19 `main` (`8e99cdf`)
 
 Full audit: `docs/benchmarks/benchmark-run-notes-2026-12-19-main.md`. Ours: right design
@@ -126,12 +148,14 @@ Full audit: `docs/benchmarks/benchmark-run-notes-2026-12-19-main.md`. Ours: righ
 power calculator 82%. New issues from this run (owners in the notes):
 - Recommend presents Monte Carlo noise in a no-failure cell as a real error
   (S13 "reads about 9% high"; S15 geo "about 20%") and flipped a sign (S15
-  "underestimates" vs grid +20.1%).
+  "underestimates" vs grid +20.1%). **Fixed** by the Sunday card checks
+  (numbers must match the recorded data).
 - S17: `sweep_block_days` picks 3-day blocks (−15% bias, "unbiased" only by
   noise width) while the card says 7 days; small print and pre-registration
-  use 3 days.
+  use 3 days. **Fixed** — Sunday 4c picks the lowest-bias length that fits
+  the test; final run: S17 geo, no block sweep.
 - Intake repeats the per-period "unique customers over the test?" follow-up
-  (asked 3× on S1).
+  (asked 3× on S1). Still open (not re-checked in the final run).
 - Still open from below: P5 spurious interference (S4, S6, S7, S11, S14,
   S16), missed main risks (S5, S8, S16, S17).
 
@@ -198,6 +222,5 @@ is missed.
 - **Per-transaction baseline period** still defaults to weekly.
 - **No hard cap on `n_users`**.
 - **Demo script / README**: fill the `[BENCHMARK: …]` placeholders and the
-  README evaluation numbers from the final benchmark run. **Done** — branch
-  `overnight-fixes`, from `docs/benchmarks/benchmark-comparison-2026-12-19-main.md`
-  (re-fill if the benchmark is rerun after more fixes).
+  README evaluation numbers from the final benchmark run. **Done** — updated
+  from `docs/benchmarks/benchmark-comparison-2026-12-20-final.md` (2026-12-20).

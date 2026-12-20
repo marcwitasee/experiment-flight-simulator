@@ -7,6 +7,49 @@ work, and make sure CI is green (or say why it isn't).
 The next person reads this note, runs the end-to-end check (golden question 1
 in the deployed app), then starts.
 
+> **Docs moved on 2026-12-20:** dated benchmark and held-out reports, raw JSON
+> and logs now live in `docs/benchmarks/`, app run records in `docs/runs/`,
+> and the old eng-lead to-do in `docs/archive/`. Entries below keep the paths
+> they were written with; see `docs/README.md` for the current index.
+
+---
+
+## 2026-12-20 · Final build (Preflight Lab) · `main`
+
+**Done**
+- **Renamed to Preflight Lab** in the UI (hero kicker, page title, results
+  title) and docs. Package `experiment_flight_sim`, repo name and Streamlit
+  URL unchanged.
+- **Docs organized:** `docs/benchmarks/` (dated S1–S17 + held-out reports,
+  raw JSON, logs/notes, LLM-judge), `docs/runs/` (audit, golden run, deployed
+  check, live smoke), `docs/archive/` (old eng-lead to-do), plus
+  `docs/README.md` index. Script default paths and links updated.
+- **Docs aligned with the final build:** spec, build-plan, interface-contract,
+  plain-language, red-team-spec, test-cases, demo-script; backlog updated with
+  the final run findings. Benchmark report generator caveats and report-only
+  metadata fixed.
+- **Final S1–S17 benchmark** (`main` @ `24b8249`, arm c rerun, arms a/b reused
+  from 2026-12-19): right design **14/17 (82%)** (was 12/17), main risk 8/14,
+  wrong decisions 8/17 (47%); plain LLM 41%, power calculator 82%. Golden
+  S1–S5: 5/5 right design. Median 80 s, 41k tokens; 3 Recommend fallbacks
+  (S1, S4, S9 — card-rule failures). Report
+  `docs/benchmarks/benchmark-comparison-2026-12-20-final.md`, notes
+  `docs/benchmarks/benchmark-run-notes-2026-12-20-final.md`, log
+  `docs/benchmarks/benchmark-run-log-2026-12-20-final.txt`.
+- Tests: full suite green; ruff clean.
+
+**Open** (details in `docs/backlog.md` and the final run notes)
+- Recommend fallback card can lose the main risk (S1 missed spillover);
+  S12 card argues against its own design; P5 spurious interference persists
+  (S6, S7, S11, S14); missed main risks (S5, S8, S16, S17); S8 per-day count
+  kept as `n_users=300`.
+- Deployed app not yet rebooted with the final build; demo video and
+  submission still pending.
+
+**Start here next**
+- Reboot the Cloud app from Manage app, load the URL logged-out, run golden
+  S1–S5, record the demo (script numbers are final), submit on HackerSquad.
+
 ---
 
 ## 2026-12-19 · Eng lead (evening, Claude unattended) · branch `overnight-fixes`

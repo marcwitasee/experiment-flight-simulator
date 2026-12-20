@@ -58,8 +58,9 @@ by cutting the "Show the math" chart tour and one red-team line if needed.
 5. **Record in clips**, one per beat, so a slow model call or a typo only
    costs one clip. Speed up the simulation wait in editing (see "Editing
    notes").
-6. **Fill the benchmark placeholders** from `docs/benchmarks/benchmark-comparison-*.md`
-   (being produced separately) before narration. **Do not invent numbers.**
+6. **Benchmark numbers are filled** from the final run
+   (`docs/benchmarks/benchmark-comparison-2026-12-20-final.md`); re-check them
+   only if the benchmark is rerun. **Do not invent numbers.**
 
 ---
 
@@ -294,18 +295,20 @@ reviewer revised or kept the card; that detail is in the routing log's
    **Report language / Idioma del informe** (English / Español) and
    `⬇ Download plain-language report — share the results with your team`.
 5. **Benchmark numbers.** Cut to a simple slide or the README table
-   (source: `docs/benchmarks/benchmark-comparison-2026-12-19-main.md`, 17 hand-labelled
-   scenarios, `main` @ `8e99cdf`):
-   - Right design chosen: our system **71%** (12/17) vs default practice
-     (power calculator + standard A/B test) **53%** vs plain LLM **65%**.
+   (source: `docs/benchmarks/benchmark-comparison-2026-12-20-final.md`, 17 hand-labelled
+   scenarios, `main` @ `24b8249`):
+   - Right design chosen: our system **82%** (14/17) vs default practice
+     (power calculator + standard A/B test) **53%** (9/17) vs plain LLM
+     **65%** (11/17).
    - Wrong-decision rate (headline; wrong design OR main risk missed): our
-     system **47%** (8/17) vs default practice **82%** vs plain LLM **41%**.
+     system **47%** (8/17) vs default practice **82%** (14/17) vs plain LLM
+     **41%** (7/17).
    - Test duration: our app reports power and the smallest detectable lift,
      not a duration, so there is no duration-error number; its simulated
-     power differs from the textbook calculator by 16 points on average
+     power differs from the textbook calculator by 22 points on average
      (interference and clustering the calculator ignores).
-   - Cost/speed from the routing log: median **83 s** per question end to end
-     (about **23 s** of that is model time), median **41k tokens**.
+   - Cost/speed from the routing log: median **80 s** per question end to end
+     (about **26 s** of that is model time), median **41k tokens**.
    - Golden set (S1–S5): **5/5** right design.
    - Say it straight if asked: the plain LLM still names the main risk more
      often; our gap is risks the plan invents or misses, not designs.
@@ -319,7 +322,7 @@ reviewer revised or kept the card; that detail is in the routing log's
 > the results are scored. It even shows the attack-writing time by served
 > model. Before the card ships, a second model checks it against the same
 > rules. And on the benchmark of hand-labelled scenarios, our system chose the
-> right design 71% of the time, against 53% for a
+> right design 82% of the time, against 53% for a
 > power calculator plus a standard A/B test. Download the pre-registration and
 > the plain-language report to hand the plan to your team."
 
@@ -384,7 +387,7 @@ same crash-test logic drives it.
 - [ ] Red-team fix suggestions visible in the attack table.
 - [ ] Warm-up S1 run done; confirmed the live S1 numbers for Beat 4
       (70% / ~27% low / 10% leak) and the card wording.
-- [ ] Benchmark placeholders filled from `docs/benchmarks/benchmark-comparison-*.md`.
+- [x] Benchmark numbers filled from `docs/benchmarks/benchmark-comparison-2026-12-20-final.md`.
 - [ ] Clips recorded (one file each, 1080p, cursor visible, no browser chrome):
   - [ ] `01_landing` — 10 s hero, How it works cards, Start button.
   - [ ] `02_problem` — 15 s title card or landing page held still.
@@ -442,5 +445,5 @@ same crash-test logic drives it.
   the S1 answer key and the Dec 17 deployed run; the live 200-run cells can
   differ by a point or two. Read the live cell text while recording and adjust
   the voice-over. Never read a number the screen does not show, and never
-  invent a benchmark number — use the placeholders until
-  `docs/benchmarks/benchmark-comparison-*.md` is filled in.
+  invent a benchmark number — the numbers above come from
+  `docs/benchmarks/benchmark-comparison-2026-12-20-final.md`.

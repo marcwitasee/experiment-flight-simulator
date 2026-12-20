@@ -59,10 +59,11 @@ Given a plain-English experiment question, the app:
    summary and the block-length sweep, and follows the step rules in
    [docs/benchmark-scenarios.md](docs/benchmark-scenarios.md). A
    **second-opinion reviewer** then checks the card against the same rules
-   (R0–R13) in one more Nexus call and can revise it (the revised card must
-   pass the same validation and jargon check); a grey line under the card
-   reads "Checked by a second model." (with a note when the reviewer revised
-   the card or disagrees).
+   (R0–R13) in one more Nexus call and may revise its wording only (the
+   revised card must pass the same validation and jargon check; if it
+   proposes a different design, the original card stays and a disagreement
+   note shows). A grey line under the card reads "🔎 Checked by a second
+   model."; the revised/kept detail stays in the routing log's `Review` row.
 
 The results page runs top to bottom as **Our recommendation** → **Crash
 test** → **Show the math** → **Red team: we tried to break this
@@ -72,7 +73,8 @@ content-width buttons. **Crash test** shows a collapsed expander ("Show the
 grid (one row per design, one column per problem — nothing goes wrong / people
 influence each other / the effect lingers) with ✅ / ⚠️ / ❌ cells in plain
 words ("Works", "Never breaks", "Breaks past 20%", "Breaks at the smallest
-amount", "Doesn't apply") and a fix in breaking cells. Column subtitles carry
+amount", "Doesn't apply", "Likely low risk for you") and a fix in breaking
+cells. Column subtitles carry
 the intake's per-risk likelihood for this user, guardrail cards cover peeking
 ("stopping early when it looks good") and sample ratio mismatch (wording
 follows the intake risk rating), and a three-card legend explains the colours.
@@ -107,22 +109,30 @@ always recommends a user-level A/B test, (b) a plain LLM call with the
 question only, and (c) this app's full pipeline (intake → plan → simulation
 + sweeps → recommendation + second-model check). A decision is wrong when the
 design is not in the answer key's accepted set or the key's main risk is
-missed. Latest run (`main` @ `8e99cdf`, 2026-12-19,
-[report](docs/benchmarks/benchmark-comparison-2026-12-19-main.md),
-[run notes](docs/benchmarks/benchmark-run-notes-2026-12-19-main.md)):
+missed. Latest run (`main` @ `24b8249`, 2026-12-20,
+[report](docs/benchmarks/benchmark-comparison-2026-12-20-final.md),
+[run notes](docs/benchmarks/benchmark-run-notes-2026-12-20-final.md)):
 
 | Arm | Right design | Main risk flagged | Wrong-decision rate |
 | --- | --- | --- | --- |
 | (a) Power calculator + user-level | 9/17 (53%) | 2/14 | 14/17 (82%) |
 | (b) Plain LLM (question only) | 11/17 (65%) | 12/14 | 7/17 (41%) |
-| (c) This app | **12/17 (71%)** | 8/14 | 8/17 (47%) |
+| (c) This app | **14/17 (82%)** | 8/14 | 8/17 (47%) |
 
-Golden set S1–S5: 5/5 right design. Median 83 s and 41k tokens per question;
-no model fallbacks. The app picks the right design most often; the plain LLM
-still names the main risk more often — the gap is risks the plan adds without
-a reason (spurious "shared resource" leaks) and risks it misses (wrong metric,
-unit mismatch). Risk detection is keyword-based; see the run notes for the
-per-scenario audit.
+Golden set S1–S5: 5/5 right design. Median 80 s (26 s of model time) and 41k
+tokens per question; 3 Recommend fallbacks (S1, S4, S9 — card-rule checks
+after retry), no errors. The app picks the right design most often; the plain
+LLM still names the main risk more often — the gap is risks the plan adds
+without a reason (spurious "shared resource" leaks), risks it misses (wrong
+metric, unit mismatch), and S1's fallback card losing its spillover flag.
+Risk detection is keyword-based; see the run notes for the per-scenario audit.
+
+A separate, locked held-out set of five real published experiments (H1–H5,
+[docs/held-out-scenarios.md](docs/held-out-scenarios.md)) was run once on
+2026-12-20 ([report](docs/benchmarks/held-out-comparison-2026-12-20.md)):
+both the app and the plain LLM got 5/5 right design and 1/5 wrong decisions
+(the wrong one, H4, is a key–scenario mismatch; see the report's grading
+notes). Held-out results are reported separately and were not used for tuning.
 
 ## Stack
 
