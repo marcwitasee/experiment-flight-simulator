@@ -329,6 +329,7 @@ def run_scenario(key: str, nexus: Any) -> dict[str, Any]:
             risk_ratings=risk_ratings,
             spec=spec,
             context=recommend_context,
+            sweeps=sweeps,
         )
 
         recommendation = recommend(

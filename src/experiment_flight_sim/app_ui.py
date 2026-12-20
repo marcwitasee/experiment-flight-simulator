@@ -944,6 +944,7 @@ def main() -> None:
             risk_ratings=risk_ratings,
             spec=spec,
             context=recommend_context,
+            sweeps=sweeps,
         )
         with st.spinner("Writing recommendation…"):
             recommendation = recommend(

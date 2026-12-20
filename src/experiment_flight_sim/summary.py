@@ -500,6 +500,34 @@ def guardrails(
     return [peeking, srm]
 
 
+def peeking_odds_by_design(
+    sweeps: pd.DataFrame, looks: int
+) -> dict[str, int | None]:
+    """Per-design "fake win 1 in N" odds at the user's check frequency.
+
+    The same number :func:`guardrails` puts on the peeking card, per design
+    (falling back to user_level for designs with no peeking rows), so the
+    recommendation card can quote it and be checked against it (#3/#13).
+    """
+    if sweeps is None or sweeps.empty or "failure" not in sweeps:
+        return {}
+    peek = sweeps[sweeps["failure"] == "peeking"]
+    if peek.empty:
+        return {}
+    designs = (
+        [str(d) for d in peek["design"].drop_duplicates()]
+        if "design" in peek.columns
+        else ["user_level"]
+    )
+    odds: dict[str, int | None] = {}
+    for design in designs:
+        fpr = _peeking_fpr(sweeps, looks, design)
+        odds[design] = (
+            int(round(1.0 / fpr)) if fpr and fpr > 0 and np.isfinite(fpr) else None
+        )
+    return odds
+
+
 def all_underpowered(crash: pd.DataFrame) -> bool:
     """True when no design catches the effect even if everything goes to plan.
 

@@ -19,6 +19,7 @@ from experiment_flight_sim.recommend import (
     build_guidance,
     build_messages,
     build_review_messages,
+    card_rule_violations,
     cuped_power_eligible,
     fallback_recommendation,
     parse_recommendation,
@@ -121,7 +122,11 @@ VALID = {
     "recommended_design": "switchback",
     "title": "Take turns by city, switching every 7 days",
     "why": "Taking turns keeps the answer close to the real effect.",
-    "do": ["fix the end date in advance", "skip the first day after each switch"],
+    "do": [
+        "alternate whole cities, switching every 7 days",
+        "fix the end date in advance",
+        "skip the first day after each switch",
+    ],
     "check": "the split of cities is close to 50/50",
     "remaining_risks": ["carryover"],
 }
@@ -133,7 +138,11 @@ def test_parse_recommendation_accepts_valid_payload():
     assert parsed["recommended_design"] == "switchback"
     assert parsed["title"] == "Take turns by city, switching every 7 days"
     assert parsed["why"] == "Taking turns keeps the answer close to the real effect."
-    assert parsed["do"] == ["fix the end date in advance", "skip the first day after each switch"]
+    assert parsed["do"] == [
+        "alternate whole cities, switching every 7 days",
+        "fix the end date in advance",
+        "skip the first day after each switch",
+    ]
     assert parsed["check"] == "the split of cities is close to 50/50"
     assert parsed["remaining_risks"] == ["carryover"]
 
@@ -873,7 +882,7 @@ def test_all_underpowered_skips_the_broken_cluster_design():
     # (no pre-period data stated -> "if you have past data"), duration line.
     lift = smallest_detectable_effect(SMALL_SPEC)
     assert lift is not None and f"{lift:.0%}" in text
-    assert "8 times out of 10" in text
+    assert "reliably detect" in text
     assert "add more people" in text
     assert "if you have past data" in text
     assert "running twice as long" in text
@@ -987,8 +996,14 @@ def test_model_card_picking_a_broken_design_is_rejected():
     assert rec.design == "user_level"
     assert "breaks at the smallest amount" in (rec.fallback_reason or "")
 
-    # The same card for the safe design passes through untouched.
-    safe_card = {**broken_card, "recommended_design": "user_level", "title": "Split people"}
+    # The same card for the safe design passes through untouched (its Do
+    # bullet names the unit the design randomizes).
+    safe_card = {
+        **broken_card,
+        "recommended_design": "user_level",
+        "title": "Split people",
+        "do": ["split people 50/50 between the two versions", "fix the end date in advance"],
+    }
     rec = recommend(
         SMALL_SPEC,
         ["user_level", "geo"],
@@ -1042,3 +1057,549 @@ def test_recommend_prompt_states_the_small_volume_rules():
     # The rules stay general: no scenario, industry or group-count specifics.
     for word in ("restaurant", "SaaS", "company", "1,200", "15,000"):
         assert word not in prompt
+
+
+# ------------------------------------------- card wording rules (prompt 2)
+# One test per deterministic check: a card that breaks the rule is retried
+# once with the reason, then falls back; a compliant card goes through.
+
+P2_SPEC = {**SIMULATION_DEFAULTS, "n_users": 50_000, "n_regions": 20, "days": 28}
+P2_CONTEXT = {"group_label": "city", "pre_period_data": None}
+
+P2_USER_CARD = {
+    "recommended_design": "user_level",
+    "title": "Split people 50/50 for the full 28 days",
+    "why": "Splitting people keeps the answer close: it catches a 3% lift "
+    "**92 times out of 100**.",
+    "do": ["split people 50/50 between the two versions", "fix the end date in advance"],
+    "check": "both groups are the same size before reading results",
+    "remaining_risks": [],
+}
+
+
+def _scripted_nexus(*contents):
+    """Fake client that replies with the given contents in order (repeating
+    the last one) and records every call's messages."""
+    replies = list(contents)
+    calls: list[list[dict[str, str]]] = []
+
+    def _create(**kwargs):
+        calls.append(kwargs["messages"])
+        return _FakeResponse(replies.pop(0) if len(replies) > 1 else replies[0])
+
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=_create))
+    )
+    return NexusClient("fw-test", client=client), calls
+
+
+def _p2_guidance(
+    results,
+    *,
+    risk_ratings=None,
+    sweeps=None,
+    spec=P2_SPEC,
+    context=P2_CONTEXT,
+    crash=None,
+):
+    return build_guidance(
+        results,
+        crash=crash,
+        risk_ratings=risk_ratings,
+        spec=spec,
+        context=context,
+        sweeps=sweeps,
+    )
+
+
+def _peeking_sweeps():
+    return pd.DataFrame(
+        [
+            {
+                "design": "user_level", "failure": "peeking", "param": "peek_daily",
+                "intensity": 7.0, "false_positive_rate": 0.145,
+            },
+            {
+                "design": "geo", "failure": "peeking", "param": "peek_daily",
+                "intensity": 7.0, "false_positive_rate": 0.19,
+            },
+        ]
+    )
+
+
+def _as_parsed(rec: Recommendation) -> dict[str, object]:
+    return {
+        "recommended_design": rec.design,
+        "title": rec.title,
+        "why": rec.why,
+        "do": list(rec.do),
+        "check": rec.check,
+        "remaining_risks": list(rec.remaining_risks),
+    }
+
+
+def test_card_format_retries_a_fourth_do_bullet_then_falls_back():
+    """Rule 1: at most 3 Do bullets. A 4-bullet card is retried once with the
+    reason (the retry message carries it) and then falls back."""
+    results = _small_results({"user_level": 0.92, "geo": 0.85})
+    guidance = _p2_guidance(results)
+    bad = {
+        **P2_USER_CARD,
+        "do": [
+            "split people 50/50 between the two versions",
+            "fix the end date in advance",
+            "don't stop early",
+            "check the split before reading results",
+        ],
+    }
+    nexus, calls = _scripted_nexus(json.dumps(bad), json.dumps(bad))
+    rec = recommend(
+        P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 2  # one retry with the reason
+    assert "more than 3 Do bullets" in calls[1][-1]["content"]
+    assert rec.source == "fallback"
+    assert "more than 3 Do bullets" in (rec.fallback_reason or "")
+    assert 1 <= len(rec.do) <= 3
+
+    # A compliant 3-bullet card goes through in one call.
+    nexus, calls = _scripted_nexus(json.dumps(P2_USER_CARD))
+    rec = recommend(
+        P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 1 and rec.source == "model"
+
+
+def test_too_small_card_keeps_the_duration_line_in_why_not_do():
+    """Rule 1 on the too-small branch: the running-longer line belongs in
+    why. The first card puts it in do and is retried; the corrected card is
+    adopted as the model card."""
+    results = _small_results({"user_level": 0.31})
+    crash = _small_crash(
+        {"user_level": "underpowered"}, {"user_level": "breaks_past"}
+    )
+    guidance = _p2_guidance(results, crash=crash, spec=SMALL_SPEC)
+    bad = {
+        "recommended_design": "user_level",
+        "title": "Too small to detect the lift",
+        "why": "Every tested way of running this is too small to detect an "
+        "effect of your size: the best would spot it about 31 times out of 100.",
+        "do": [
+            "split people 50/50 between the two versions",
+            "add more people, or more groups, before running the test",
+            "running twice as long would raise the chance of spotting your "
+            "lift from 61% to 89% (power)",
+        ],
+        "check": "both groups are the same size before reading results",
+        "remaining_risks": [],
+    }
+    fixed = {
+        **bad,
+        "do": [
+            "split people 50/50 between the two versions",
+            "add more people, or more groups, before running the test",
+            "if you have past data on the same people, use it to cut noise (CUPED)",
+        ],
+        "why": bad["why"] + " Running twice as long would raise the chance of "
+        "spotting your lift from 61% to 89% (power).",
+    }
+    nexus, calls = _scripted_nexus(json.dumps(bad), json.dumps(fixed))
+    rec = recommend(
+        SMALL_SPEC, ["user_level"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 2
+    assert "belongs in why" in calls[1][-1]["content"]
+    assert rec.source == "model"
+    assert "running twice as long" in rec.why.lower()
+    assert not any("twice as long" in item.lower() for item in rec.do)
+
+
+def test_do_bullets_must_name_the_randomization_unit():
+    """Rule 2 (#10): the Do bullets name the unit. A geo card that never
+    names the groups is retried then falls back (and the fallback card names
+    them); a card that does is kept. 'eligible' without a recorded rollout
+    is also rejected, and allowed when one was recorded."""
+    results = _small_results(
+        {"user_level": 0.92, "geo": 0.85},
+        spillover_bias={"user_level": 30.0, "geo": 1.0},
+    )
+    guidance = _p2_guidance(results)
+
+    no_unit = {
+        "recommended_design": "geo",
+        "title": "Split whole cities",
+        "why": "Splitting whole cities keeps the answer close to the real "
+        "effect even when people interact.",
+        "do": ["fix the end date in advance"],
+        "check": "the split of cities is close to 50/50",
+        "remaining_risks": [],
+    }
+    nexus, calls = _scripted_nexus(json.dumps(no_unit), json.dumps(no_unit))
+    rec = recommend(
+        P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 2
+    assert rec.source == "fallback"
+    assert "must name what the design randomizes" in (rec.fallback_reason or "")
+    # The fallback geo card names the unit, using the intake's group word.
+    assert rec.design == "geo"
+    assert "split whole cities 50/50" in rec.do[0]
+
+    with_unit = {**no_unit, "do": [
+        "split whole cities 50/50 between the two versions",
+        "fix the end date in advance",
+    ]}
+    nexus, calls = _scripted_nexus(json.dumps(with_unit))
+    rec = recommend(
+        P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 1 and rec.source == "model" and rec.design == "geo"
+
+    # The user's own word for individuals ("subscribers") counts as people.
+    subscribers = {**P2_USER_CARD, "do": [
+        "split subscribers 50/50 between the two versions",
+        "fix the end date in advance",
+    ]}
+    nexus, calls = _scripted_nexus(json.dumps(subscribers))
+    rec = recommend(
+        P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 1 and rec.source == "model"
+
+    # "eligible" with no recorded rollout limit is a violation.
+    eligible = {**P2_USER_CARD, "do": [
+        "split people 50/50 between the two versions",
+        "randomize only eligible customers",
+    ]}
+    nexus, calls = _scripted_nexus(json.dumps(eligible), json.dumps(eligible))
+    rec = recommend(
+        P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 2 and rec.source == "fallback"
+    assert 'say "eligible" only when' in (rec.fallback_reason or "")
+
+    # With a recorded rollout limit (the srm rating's why names one), the
+    # same card passes.
+    rollout_guidance = _p2_guidance(
+        results,
+        risk_ratings={
+            "srm": {
+                "level": "high",
+                "why": "the change only reaches users on the new app version",
+            }
+        },
+    )
+    assert rollout_guidance["may_say_eligible"] is True
+    nexus, calls = _scripted_nexus(json.dumps(eligible))
+    rec = recommend(
+        P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=rollout_guidance,
+    )
+    assert len(calls) == 1 and rec.source == "model"
+
+
+def test_switchback_card_must_say_the_washout_when_lingering_is_plausible():
+    """Rule 3 (#2): with taking turns and carryover rated above none, the
+    card must mention the washout; with carryover rated none it need not."""
+    results = _small_results(
+        {"user_level": 0.80, "switchback": 0.85},
+        spillover_bias={"user_level": 30.0, "switchback": 1.0},
+    )
+    carryover_medium = {"carryover": {"level": "medium", "why": "the offer lingers"}}
+    guidance = _p2_guidance(results, risk_ratings=carryover_medium)
+    assert guidance["carryover_rating"] == "medium"
+
+    switchback_card = {
+        "recommended_design": "switchback",
+        "title": "Take turns by city, switching every 7 days",
+        "why": "Taking turns by city keeps the answer close to the real effect.",
+        "do": [
+            "alternate whole cities, switching every 7 days",
+            "fix the end date in advance",
+        ],
+        "check": "the split of cities is close to 50/50",
+        "remaining_risks": ["carryover"],
+    }
+    nexus, calls = _scripted_nexus(
+        json.dumps(switchback_card), json.dumps(switchback_card)
+    )
+    rec = recommend(
+        P2_SPEC, ["user_level", "switchback"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 2
+    assert rec.source == "fallback"
+    assert "washout" in (rec.fallback_reason or "")
+    # The fallback card says the washout.
+    assert rec.design == "switchback"
+    assert any("washout" in item for item in rec.do)
+
+    with_washout = {
+        **switchback_card,
+        "do": [
+            "alternate whole cities, switching every 7 days",
+            "ignore the first day after each switch (washout)",
+        ],
+    }
+    nexus, calls = _scripted_nexus(json.dumps(with_washout))
+    rec = recommend(
+        P2_SPEC, ["user_level", "switchback"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 1 and rec.source == "model"
+
+    # Carryover rated none: the washout is not required.
+    none_guidance = _p2_guidance(
+        results, risk_ratings={"carryover": {"level": "none", "why": "stops dead"}}
+    )
+    nexus, calls = _scripted_nexus(json.dumps(switchback_card))
+    rec = recommend(
+        P2_SPEC, ["user_level", "switchback"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=none_guidance,
+    )
+    assert len(calls) == 1 and rec.source == "model"
+
+
+def test_card_numbers_must_match_the_recorded_data():
+    """Rule 4 (#3/#13): the look count, the daily wording, the fake-win odds
+    and the once-only catch rate all come from the data."""
+    results = _small_results({"user_level": 0.92, "geo": 0.85})
+    guidance = _p2_guidance(results, sweeps=_peeking_sweeps())
+    assert guidance["peeking"]["looks"] == 7
+    assert guidance["peeking"]["fake_win_1_in"] == {"user_level": 7, "geo": 5}
+
+    bad_cards = {
+        "wrong look count": {
+            **P2_USER_CARD,
+            "do": [
+                "split people 50/50 between the two versions",
+                "check the results 28 times during the test",
+            ],
+        },
+        "daily when not recorded": {
+            **P2_USER_CARD,
+            "do": [
+                "split people 50/50 between the two versions",
+                "check the dashboard daily for early wins",
+            ],
+        },
+        "wrong fake-win odds": {
+            **P2_USER_CARD,
+            "why": "Splitting people keeps the answer close: you'd see a fake "
+            "win 1 in 5.",
+        },
+        "catch rate stated twice": {
+            **P2_USER_CARD,
+            "check": "it spots the lift 92 times out of 100 — both groups same size",
+        },
+    }
+    expected_reason = {
+        "wrong look count": "checking sentence must use the recorded number",
+        "daily when not recorded": "do not say daily or every day",
+        "wrong fake-win odds": "the fake-win odds are 1 in 7",
+        "catch rate stated twice": "once on the card, not twice",
+    }
+    for name, card in bad_cards.items():
+        nexus, calls = _scripted_nexus(json.dumps(card), json.dumps(card))
+        rec = recommend(
+            P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+            nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+        )
+        assert len(calls) == 2, name
+        assert rec.source == "fallback", name
+        assert expected_reason[name] in (rec.fallback_reason or ""), name
+
+    # A compliant card quotes the recorded numbers and states power once.
+    good = {
+        **P2_USER_CARD,
+        "do": [
+            "split people 50/50 between the two versions",
+            "fix the end date in advance — checking 7 times means a fake win "
+            "about 1 in 7",
+        ],
+    }
+    nexus, calls = _scripted_nexus(json.dumps(good))
+    rec = recommend(
+        P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 1 and rec.source == "model"
+
+    # Advice against daily checking is not a claim of daily checking.
+    warned = {
+        **P2_USER_CARD,
+        "do": [
+            "split people 50/50 between the two versions",
+            "don't check daily — check the results 7 times and fix the end date",
+        ],
+    }
+    nexus, calls = _scripted_nexus(json.dumps(warned))
+    rec = recommend(
+        P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 1 and rec.source == "model"
+
+
+def test_catch_rate_phrasings_are_not_read_as_look_counts():
+    """Rule 4, wording: '65 times in 100' and '9 times out of 10' are catch
+    rates, not check counts — they must not trip the look-count rule."""
+    results = _small_results({"user_level": 0.92, "geo": 0.85})
+    guidance = _p2_guidance(results, sweeps=_peeking_sweeps())
+    for why in (
+        "Splitting people spots the lift 65 times in 100.",
+        "Splitting people spots a 3% lift 9 times out of 10.",
+    ):
+        card = {**P2_USER_CARD, "why": why}
+        nexus, calls = _scripted_nexus(json.dumps(card))
+        rec = recommend(
+            P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+            nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+        )
+        assert len(calls) == 1, why
+        assert rec.source == "model", why
+
+
+def test_no_assumed_default_intensities_as_facts():
+    """Rule 5 (#17/#31): 'assumes 30%' is out; the break-even phrasing is in."""
+    results = _small_results({"user_level": 0.92, "geo": 0.85})
+    guidance = _p2_guidance(results)
+    bad = {
+        **P2_USER_CARD,
+        "why": "Splitting people assumes 30% of the lift leaks to control "
+        "customers, so the answer stays close.",
+    }
+    nexus, calls = _scripted_nexus(json.dumps(bad), json.dumps(bad))
+    rec = recommend(
+        P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 2
+    assert rec.source == "fallback"
+    assert "assumed default intensity" in (rec.fallback_reason or "")
+
+    good = {
+        **P2_USER_CARD,
+        "why": "Splitting people catches a 3% lift **92 times out of 100**; "
+        "splitting whole cities instead would be misleading if more than 10% "
+        "of the effect leaks (spillover).",
+    }
+    nexus, calls = _scripted_nexus(json.dumps(good))
+    rec = recommend(
+        P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 1 and rec.source == "model"
+
+
+def test_fallback_cards_pass_every_card_rule():
+    """The rule-based card must pass every deterministic check it enforces."""
+    sweeps = _peeking_sweeps()
+    carryover_medium = {"carryover": {"level": "medium", "why": "lingers"}}
+
+    # (a) Too-small card (user_level).
+    results = _small_results({"user_level": 0.31, "geo": 0.44})
+    crash = _small_crash(
+        {"user_level": "underpowered", "geo": "underpowered"},
+        {"user_level": "breaks_past", "geo": "breaks_at_smallest"},
+    )
+    guidance = _p2_guidance(
+        results, crash=crash, risk_ratings=HIGH_SPILLOVER, spec=SMALL_SPEC,
+        sweeps=sweeps,
+    )
+    rec = fallback_recommendation(
+        SMALL_SPEC, results, context=P2_CONTEXT, guidance=guidance
+    )
+    assert card_rule_violations(
+        _as_parsed(rec), designs=["user_level", "geo"], spec=SMALL_SPEC,
+        context=P2_CONTEXT, guidance=guidance, results=results,
+    ) == []
+
+    # (b) Too-small cluster design: no duration number, groups sentence.
+    crash_b = _small_crash(
+        {"geo": "underpowered"}, {"geo": "never_breaks"}
+    )
+    results_b = _small_results({"geo": 0.44})
+    guidance_b = _p2_guidance(
+        results_b, crash=crash_b, spec=SMALL_SPEC, sweeps=sweeps
+    )
+    rec_b = fallback_recommendation(
+        SMALL_SPEC, results_b, context=P2_CONTEXT, guidance=guidance_b
+    )
+    assert rec_b.design == "geo"
+    assert card_rule_violations(
+        _as_parsed(rec_b), designs=["geo"], spec=SMALL_SPEC,
+        context=P2_CONTEXT, guidance=guidance_b, results=results_b,
+    ) == []
+
+    # (c) Normal switchback card with carryover medium and a peeking risk:
+    # washout bullet, real peeking numbers.
+    results_c = pd.concat(
+        [
+            _small_results(
+                {"user_level": 0.80, "switchback": 0.85},
+                spillover_bias={"user_level": 30.0, "switchback": 1.0},
+            ),
+            pd.DataFrame(
+                [
+                    {
+                        "design": "switchback", "failure": "peeking",
+                        "bias_pct": 0.0, "false_positive_rate": 0.145,
+                        "power": 0.85, "ci_coverage": 0.95,
+                    }
+                ]
+            ),
+        ],
+        ignore_index=True,
+    )
+    guidance_c = _p2_guidance(
+        results_c, risk_ratings=carryover_medium, sweeps=sweeps
+    )
+    rec_c = fallback_recommendation(
+        P2_SPEC, results_c, context=P2_CONTEXT, guidance=guidance_c
+    )
+    assert rec_c.design == "switchback"
+    assert any("washout" in item for item in rec_c.do)
+    assert any("fake win about 1 in 7" in item for item in rec_c.do)
+    assert card_rule_violations(
+        _as_parsed(rec_c), designs=["user_level", "switchback"], spec=P2_SPEC,
+        context=P2_CONTEXT, guidance=guidance_c, results=results_c,
+    ) == []
+
+    # (d) Every design broken (not underpowered).
+    results_d = _small_results({"user_level": 0.92, "geo": 0.85})
+    crash_d = _small_crash(
+        {"user_level": "works", "geo": "works"},
+        {"user_level": "breaks_at_smallest", "geo": "breaks_at_smallest"},
+    )
+    guidance_d = _p2_guidance(results_d, crash=crash_d, risk_ratings=HIGH_SPILLOVER)
+    rec_d = fallback_recommendation(
+        P2_SPEC, results_d, context=P2_CONTEXT, guidance=guidance_d
+    )
+    assert card_rule_violations(
+        _as_parsed(rec_d), designs=["user_level", "geo"], spec=P2_SPEC,
+        context=P2_CONTEXT, guidance=guidance_d, results=results_d,
+    ) == []
+
+
+def test_recommend_prompt_states_the_card_rules():
+    prompt = " ".join(
+        build_messages(P2_SPEC, ["user_level"], ["spillover"], _results())[
+            0
+        ]["content"].split()
+    )
+    assert 'At most 3 "do" bullets' in prompt
+    assert "the running-longer line goes in" in prompt
+    assert "must name what the recommended design randomizes" in prompt
+    assert 'Say "eligible" only when the setup actually limits' in prompt
+    assert "ignore the first day after each switch (washout)" in prompt
+    assert "never says \"daily\" unless daily checking was" in prompt
+    assert "how often the test catches the effect once" in prompt
+    assert "Never state an assumed default intensity as a fact" in prompt

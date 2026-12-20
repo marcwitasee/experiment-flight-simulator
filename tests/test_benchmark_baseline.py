@@ -450,7 +450,11 @@ def test_ours_arm_runs_scripted_intake_and_recommend():
         "title": "Take turns by city, switching every 7 days",
         "why": "Customers share drivers (spillover), so splitting people 50/50 "
         "would underestimate the lift.",
-        "do": ["fix the end date in advance and don't stop early"],
+        "do": [
+            "alternate whole cities, switching every 7 days",
+            "ignore the first day after each switch (washout)",
+            "fix the end date in advance and don't stop early",
+        ],
         "check": "the split of cities is close to 50/50",
         "remaining_risks": [],
     }
@@ -742,7 +746,10 @@ def test_review_proposing_a_different_design_keeps_the_original_card():
         "recommended_design": "user_level",
         "title": "Split customers 50/50 for 28 days",
         "why": "A plain 50/50 split is easy to run.",
-        "do": ["run the test for 28 days"],
+        "do": [
+            "split customers 50/50 between the two versions",
+            "run the test for 28 days",
+        ],
         "check": "the split is even",
         "remaining_risks": [],
     }
@@ -795,7 +802,11 @@ def test_review_wording_only_revision_is_adopted_and_scored():
         "recommended_design": "switchback",
         "title": "Take turns by city",
         "why": "A plain 50/50 split is easy to run.",
-        "do": ["run the test for 28 days"],
+        "do": [
+            "alternate whole cities, switching every 7 days",
+            "ignore the first day after each switch (washout)",
+            "run the test for 28 days",
+        ],
         "check": "the split of cities is close to 50/50",
         "remaining_risks": [],
     }
@@ -807,7 +818,11 @@ def test_review_wording_only_revision_is_adopted_and_scored():
             "title": "Take turns by city, switching every 7 days",
             "why": "Customers share drivers (spillover), so splitting people 50/50 would "
             "show only about 70% of the real effect; taking turns keeps it close.",
-            "do": ["fix the end date in advance and don't stop early"],
+            "do": [
+                "alternate whole cities, switching every 7 days",
+                "ignore the first day after each switch (washout)",
+                "fix the end date in advance and don't stop early",
+            ],
             "check": "the split of cities is close to 50/50",
             "remaining_risks": [],
         },
@@ -832,7 +847,10 @@ def test_review_kept_when_revised_card_missing():
         "recommended_design": "user_level",
         "title": "Split customers 50/50",
         "why": "Plain split.",
-        "do": ["run the test"],
+        "do": [
+            "split customers 50/50 between the two versions",
+            "run the test",
+        ],
         "check": "the split is even",
         "remaining_risks": [],
     }

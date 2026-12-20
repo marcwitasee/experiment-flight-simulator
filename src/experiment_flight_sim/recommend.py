@@ -27,8 +27,13 @@ from experiment_flight_sim.intake import (
     SIMULATION_DEFAULTS,
     extract_json,
 )
-from experiment_flight_sim.labels import PROBLEM_TITLES, design_title
-from experiment_flight_sim.summary import POWER_FLOOR, all_underpowered, high_risk_breaks
+from experiment_flight_sim.labels import PROBLEM_TITLES, design_title, groups_word
+from experiment_flight_sim.summary import (
+    POWER_FLOOR,
+    all_underpowered,
+    high_risk_breaks,
+    peeking_odds_by_design,
+)
 from experiment_flight_sim.validation import FPR_RANGE, MAX_ABS_BIAS_PCT
 
 DESIGN_LABELS: dict[str, str] = {
@@ -127,6 +132,30 @@ from the illustrative default intensities of the failure rows:
   splits whole groups) or absent, do not quote a duration number: say plainly
   that with "groups" groups running longer barely helps and adding more groups
   is the main lever.
+
+Card rules (checked after your reply; a card that breaks them is sent back
+once and then replaced):
+- At most 3 "do" bullets. On a too-small card the running-longer line goes in
+  "why", never in "do".
+- The "do" bullets must name what the recommended design randomizes:
+  splitting people (people, customers, users) for a plain split or CUPED;
+  whole groups — using the user's own word for them — for a cluster split;
+  whole groups switched over time blocks for taking turns. Say "eligible"
+  only when the setup actually limits who gets the change (a rollout or
+  eligibility rule was recorded); otherwise do not use that word.
+- When recommending taking turns and any lingering effect is plausible
+  (carryover rated above none in "guidance"), one bullet must say to ignore
+  the first day after each switch (washout).
+- Numbers come from the data, never from memory: the checking sentence uses
+  the recorded number of checks ("checking N times", from
+  guidance.peeking.looks) and never says "daily" unless daily checking was
+  recorded; a fake-win odds figure, if you quote one, must be the
+  "fake_win_1_in" number for the recommended design in guidance.peeking.
+  Say how often the test catches the effect once on the card, not twice.
+- Never state an assumed default intensity as a fact (e.g. "assumes 30% of
+  the lift leaks"). When you explain why another design loses, use its
+  break-even from "sweep_summary": "splitting X would be misleading if more
+  than Y% of the effect leaks (spillover)".
 
 Rules (use these for what the simulation numbers cannot show):
 - R0. Numbers first, rules for what numbers can't see. Base the design choice
@@ -259,6 +288,16 @@ Rules:
   short line on what to check before trusting results (no prefix);
   "remaining_risks" failure-mode names exactly as given in
   failures_evaluated; body (title + why + do + check) under ~80 words.
+- Card rules (a rewrite that breaks them is not adopted): at most 3 "do"
+  bullets and the too-small running-longer line in "why", never in "do"; the
+  "do" bullets name what the design randomizes (people / whole groups in the
+  user's own word / whole groups over time blocks), with "eligible" only when
+  a rollout or eligibility limit was recorded; a taking-turns card says to
+  ignore the first day after each switch (washout) when lingering is plausible;
+  the checking sentence uses the recorded number of checks and never "daily"
+  unless daily checking was recorded; a quoted fake-win odds figure matches
+  guidance.peeking; the catch rate is stated once; no assumed default
+  intensity stated as a fact — use the break-even instead.
 - Style: write for a smart non-statistician. Never use the words "bias",
   "coverage", "false-positive", "FPR", "p-value", "confidence interval",
   "power" or internal design IDs such as "user_level", "geo", "cuped" outside
@@ -289,6 +328,70 @@ _JARGON = re.compile(
 # Text inside parentheses is allowed: a formal term may follow the plain words
 # the first time it appears, e.g. "underestimates the lift (bias)".
 _PARENTHESIS = re.compile(r"\([^)]*\)")
+
+# ------------------------------------------------- deterministic card rules
+# Catch-rate phrasings ("92 times out of 100", "9 times in 10") are not look
+# counts; strip them before reading "N times" as a check frequency (#3/#13).
+_CATCH_RATE = re.compile(
+    r"\b\d+\s+times\s+(?:out\s+of|in)\s+(?:100|10)\b", re.IGNORECASE
+)
+# "checking 7 times" / "7 times over the test": a number of checks, only when
+# it sits near a checking word so a baseline frequency ("orders 3 times a
+# week") is never misread as one.
+_LOOK_COUNT = re.compile(
+    r"(?:check\w*|look\w*|peek\w*|dashboard|stop\w*)[^.!?\n]{0,60}?\b(\d+)\s+times\b"
+    r"|\b(\d+)\s+times\b[^.!?\n]{0,60}?(?:check\w*|look\w*|peek\w*|dashboard|stop\w*)",
+    re.IGNORECASE,
+)
+# "a fake win 1 time in 7" / "1 in 7".
+_FAKE_WIN = re.compile(r"\b1(?:\s+time)?\s+in\s+(\d+)\b", re.IGNORECASE)
+# "checks the dashboard daily" — only when a checking word is in the sentence.
+_DAILY_CHECKING = re.compile(
+    r"(?:check\w*|look\w*|peek\w*|dashboard|stop\w*)[^.!?\n]{0,40}\b(?:daily|every day)\b"
+    r"|\b(?:daily|every day)\b[^.!?\n]{0,40}(?:check\w*|look\w*|peek\w*|dashboard|stop\w*)",
+    re.IGNORECASE,
+)
+# Negations that turn "check daily" into advice against it, not a daily plan.
+_DAILY_NEGATIONS = ("don't", "don’t", "do not", "never", "avoid", " not ")
+
+
+def _claims_daily_checking(card_text: str) -> bool:
+    """True when the card states daily checking as the plan.
+
+    "Don't check daily" is a warning, not a claim of daily checking, so a
+    negated mention in the same sentence does not count.
+    """
+    for match in _DAILY_CHECKING.finditer(card_text):
+        sentence_before = card_text[: match.start()].rsplit(".", 1)[-1].lower()
+        if any(neg in sentence_before for neg in _DAILY_NEGATIONS):
+            continue
+        return True
+    return False
+# Illustrative default intensities stated as assumptions: "assumes 30% leak".
+_ASSUMED_DEFAULT = re.compile(
+    r"\bassum(?:e|es|ed|ing)\b[^.!?\n]{0,60}?\d+\s*%", re.IGNORECASE
+)
+# The duration line of a too-small card ("running twice as long ...").
+_DURATION_LINE = re.compile(
+    r"twice as long|double (?:the|your) (?:length|duration|test)", re.IGNORECASE
+)
+# Unit words for the randomization-unit rule (#10): generic nouns for people
+# (the user's own word for individuals may be any of these).
+_PEOPLE_WORDS = re.compile(
+    r"\b(?:people|person|customers?|users?|individuals?|subscribers?|members?|"
+    r"buyers?|shoppers?|riders?|drivers?|employees?|workers?|patients?|"
+    r"students?|visitors?|guests?|diners?|sellers?|clients?|contacts?|households?)\b",
+    re.IGNORECASE,
+)
+_ELIGIBILITY_MARKERS = (
+    "eligib", "rollout", "only reaches", "app version", "old app", "staggered",
+)
+# A card that fails a rule is retried once with the reasons, then falls back
+# to the rule-based card (see recommend()).
+CARD_RETRY_NOTE = (
+    "Your recommendation card broke the rules below. Fix every one of them and "
+    "return ONLY the corrected JSON card, same keys, no prose:"
+)
 
 
 def _outside_parentheses(text: str) -> str:
@@ -541,6 +644,22 @@ def _results_all_underpowered(results: pd.DataFrame) -> bool:
     return all(power < POWER_FLOOR for power in powers.values())
 
 
+def _may_say_eligible(
+    risk_ratings: Mapping[str, Mapping[str, object]] | None,
+    context: Mapping[str, Any] | None,
+) -> bool:
+    """True only when the intake recorded a rollout or eligibility limit (#10).
+
+    The only record of that is the srm rating's plain why and the intake's
+    interference note; without one of those the card must not say "eligible".
+    """
+    texts = [str((context or {}).get("interference_note") or "")]
+    srm = (risk_ratings or {}).get("srm") or {}
+    texts.append(str(srm.get("why") or ""))
+    blob = " ".join(texts).lower()
+    return any(marker in blob for marker in _ELIGIBILITY_MARKERS)
+
+
 def build_guidance(
     results: pd.DataFrame,
     *,
@@ -548,6 +667,7 @@ def build_guidance(
     risk_ratings: Mapping[str, Mapping[str, object]] | None = None,
     spec: Mapping[str, Any] | None = None,
     context: Mapping[str, Any] | None = None,
+    sweeps: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """The facts that constrain the design choice (issues #22 and #23).
 
@@ -555,7 +675,9 @@ def build_guidance(
     crash-test results — never from the illustrative default intensities of
     the failure rows. Passed to the Recommend and Review payloads and used by
     the deterministic picker (:func:`choose_design`) so the card text and the
-    design choice follow the same rules.
+    design choice follow the same rules. With ``sweeps`` it also carries the
+    peeking numbers the card must quote (#3/#13), and the ratings feed the
+    washout (#2) and eligibility (#10) rules.
     """
     breaks = high_risk_breaks(crash, risk_ratings)
     powers = _powers_by_design(results)
@@ -563,12 +685,24 @@ def build_guidance(
         all_underpowered(crash) if crash is not None
         else _results_all_underpowered(results)
     )
+    ratings = risk_ratings or {}
+    carryover = ratings.get("carryover") or {}
     guidance: dict[str, Any] = {
         "all_underpowered": underpowered,
         "high_risk_breaks": breaks,
         "every_design_broken": bool(breaks) and set(breaks) >= set(powers),
         "power_by_design": {d: round(p, 3) for d, p in powers.items()},
+        "carryover_rating": str(carryover.get("level") or "").strip().lower() or None,
+        "may_say_eligible": _may_say_eligible(ratings, context),
     }
+    if spec and sweeps is not None:
+        full_spec = {**SIMULATION_DEFAULTS, **dict(spec)}
+        looks = int(full_spec["peek_daily"])
+        guidance["peeking"] = {
+            "looks": looks,
+            "days": int(full_spec.get("days", 0) or 0),
+            "fake_win_1_in": peeking_odds_by_design(sweeps, looks),
+        }
     if spec:
         full_spec = {**SIMULATION_DEFAULTS, **dict(spec)}
         designs = [d for d in powers if d in DESIGN_LABELS]
@@ -682,6 +816,180 @@ def choose_design(
     )
 
 
+def card_rule_violations(
+    parsed: Mapping[str, Any],
+    *,
+    designs: Sequence[str],
+    spec: Mapping[str, Any] | None,
+    context: Mapping[str, Any] | None,
+    guidance: Mapping[str, Any] | None,
+    raw_do: Any = None,
+    results: pd.DataFrame | None = None,
+) -> list[str]:
+    """Deterministic checks a recommendation card must pass (issues #2, #3,
+    #10, #13, #17, #22, #31 and the card format).
+
+    Returns plain-language reasons; an empty list means the card is fine.
+    ``parsed`` is a :func:`parse_recommendation` result; ``raw_do`` is the
+    model's original "do" value (so more than 3 bullets can be caught before
+    parsing truncates them). Checks that need data the caller did not pass
+    (no guidance, no ratings, no peeking sweep) are skipped, never guessed.
+    """
+    g = dict(guidance or {})
+    design = str(parsed["recommended_design"])
+    full_spec = {**SIMULATION_DEFAULTS, **dict(spec or {})}
+    title = str(parsed.get("title") or "")
+    why = str(parsed.get("why") or "")
+    check = str(parsed.get("check") or "")
+    bullets = [str(item) for item in parsed.get("do") or []]
+    card_text = " ".join([title, why, check, *bullets])
+    do_text = " ".join(bullets)
+    low_text = card_text.lower()
+    violations: list[str] = []
+
+    # Design-choice gates from the small-volume rules (#22 and CUPED/SRM).
+    if results is not None and design == "cuped" and not cuped_power_eligible(
+        results, pre_period_data=(context or {}).get("pre_period_data")
+    ):
+        violations.append(
+            "cuped was recommended without power grounds: no pre-period data "
+            "on the same users, or it does not catch the effect more often "
+            "than the other designs (its srm row never justifies it)"
+        )
+    breaks = g.get("high_risk_breaks") or {}
+    if (
+        design in breaks
+        and not g.get("every_design_broken")
+        and [d for d in designs if d not in breaks]
+    ):
+        violations.append(
+            f"{design} was recommended but it breaks at the smallest amount of "
+            "a problem rated likely (high) for this setup, while another design "
+            "holds up"
+        )
+
+    # 1. Card format: at most 3 "do" bullets; duration line in "why".
+    raw_bullets = (
+        [d for d in raw_do if isinstance(d, str) and d.strip()]
+        if isinstance(raw_do, list) else None
+    )
+    if raw_bullets is not None and len(raw_bullets) > 3:
+        violations.append(
+            "the card has more than 3 Do bullets; keep at most 3 and move the "
+            "rest into why"
+        )
+    if g.get("all_underpowered"):
+        if _DURATION_LINE.search(do_text):
+            violations.append(
+                "on a too-small card the running-longer line belongs in why, "
+                "never in do"
+            )
+        pair = (g.get("double_duration_power") or {}).get(design)
+        if pair is not None and not _DURATION_LINE.search(why):
+            violations.append(
+                "the too-small card must say in why how running twice as long "
+                "changes the chance of spotting the lift"
+            )
+
+    # 2. The Do bullets name the design's randomization unit (#10).
+    label = str((context or {}).get("group_label") or "").strip().lower()
+    groups = groups_word(label).lower()
+    do_low = do_text.lower()
+    if groups:
+        # The user's word (plural or singular, e.g. "cities" / "each city's"),
+        # or a generic group word.
+        group_named = (
+            groups in do_low
+            or (bool(label) and label in do_low)
+            or "group" in do_low
+            or "region" in do_low
+        )
+    else:
+        # The user's word for groups is unknown here (no context passed, or
+        # the generic default "region"/"group"): any "whole <noun>" or a
+        # generic group word counts — the card carries the user's own word.
+        group_named = bool(re.search(r"\bwhole\s+[a-z]+", do_low)) or (
+            "group" in do_low or "region" in do_low
+        )
+    if design in ("user_level", "cuped"):
+        unit_named = bool(_PEOPLE_WORDS.search(do_text))
+    elif design == "geo":
+        unit_named = "whole" in do_low and group_named
+    elif design == "switchback":
+        # Groups x time blocks: the group word plus switching / turns / blocks.
+        unit_named = group_named and any(
+            word in do_low for word in ("switch", "turn", "alternat", "block")
+        )
+    else:
+        unit_named = True
+    if not unit_named:
+        expected = {
+            "user_level": "people",
+            "cuped": "people",
+            "geo": f"whole {groups or 'groups'}",
+            "switchback": f"whole {groups or 'groups'} switched over time",
+        }.get(design, "the unit the design randomizes")
+        violations.append(
+            f"the Do bullets must name what the design randomizes ({expected})"
+        )
+    if "eligible" in low_text and not g.get("may_say_eligible"):
+        violations.append(
+            'say "eligible" only when the intake recorded a rollout or '
+            "eligibility limit; this setup has none"
+        )
+
+    # 3. Washout bullet for taking turns when lingering is plausible (#2).
+    carryover = str(g.get("carryover_rating") or "").lower()
+    if design == "switchback" and carryover in ("low", "medium", "high"):
+        if "washout" not in low_text and "ignore the first day" not in low_text:
+            violations.append(
+                "the effect may linger, so the card must say to ignore the "
+                "first day after each switch (washout)"
+            )
+
+    # 4. Numbers come from the data (#3/#13).
+    looks = int(full_spec.get("peek_daily", 7))
+    days = int(full_spec.get("days", 0) or 0)
+    stripped = _CATCH_RATE.sub(" ", card_text)
+    for match in _LOOK_COUNT.finditer(stripped):
+        count = int(match.group(1) or match.group(2))
+        if count != looks:
+            violations.append(
+                f'the checking sentence must use the recorded number of checks: '
+                f'"checking {looks} times"'
+            )
+            break
+    if looks != days and _claims_daily_checking(card_text):
+        violations.append(
+            f"the recorded plan is {looks} checks over {days} days; do not say "
+            "daily or every day"
+        )
+    odds = (g.get("peeking") or {}).get("fake_win_1_in") or {}
+    expected_odds = odds.get(design) or odds.get("user_level")
+    if expected_odds is not None:
+        for match in _FAKE_WIN.finditer(card_text):
+            if int(match.group(1)) != int(expected_odds):
+                violations.append(
+                    f"the fake-win odds are 1 in {expected_odds} for this design; "
+                    "quote that number or none"
+                )
+                break
+    if len(_CATCH_RATE.findall(card_text)) > 1:
+        violations.append(
+            "state how often the test catches the effect once on the card, "
+            "not twice"
+        )
+
+    # 5. No illustrative default intensities presented as facts (#17/#31).
+    if _ASSUMED_DEFAULT.search(card_text):
+        violations.append(
+            'do not state an assumed default intensity as a fact (e.g. "assumes '
+            '30%"); explain a losing design with its break-even instead '
+            '("misleading if more than Y% of the effect leaks")'
+        )
+    return violations
+
+
 def _remaining_risks(results: pd.DataFrame, design: str) -> list[str]:
     rows = results[results["design"] == design]
     risky = rows[
@@ -711,57 +1019,132 @@ def _plain_problem(problem: str) -> str:
     return _PROBLEM_PLAIN.get(problem, PROBLEM_TITLES.get(problem, problem).lower())
 
 
-def _underpowered_fixes(
-    spec: Mapping[str, Any],
-    context: Mapping[str, Any],
-    design: str,
-) -> list[str]:
-    """Concrete fixes when every design is too small to detect (#23).
+def _unit_bullet(
+    design: str, context: Mapping[str, Any], block_days: int | None
+) -> str:
+    """The Do bullet that names what the design randomizes (#10)."""
+    groups = groups_word(str((context or {}).get("group_label") or "")) or "regions"
+    if design == "user_level":
+        return "split people 50/50 between the two versions"
+    if design == "cuped":
+        return "split people 50/50 and adjust for each person's past behavior"
+    if design == "geo":
+        return f"split whole {groups} 50/50 between the two versions"
+    turns = f"every {int(block_days)} days" if block_days else "every few days"
+    return f"alternate whole {groups}, switching {turns}"
 
-    The lift and duration numbers come from ``analytic.py``: the power formula
-    for the user-level / CUPED test, and (for geo) the same formula with the
-    variance inflated by the cluster design effect. Geo and switchback get no
-    duration number — with a fixed number of groups running longer barely
-    helps, so the card says that in plain words instead.
-    """
+
+def _block_days_from_context(context: Mapping[str, Any]) -> int | None:
+    sweep = (context or {}).get("block_sweep") or {}
+    days = sweep.get("recommended_block_days") if hasattr(sweep, "get") else None
+    return int(days) if days else None
+
+
+def _risk_fix(risk: str, *, guidance: Mapping[str, Any], design: str) -> str:
+    """A Do bullet for a remaining risk, quoting real numbers when we have them."""
+    if risk == "peeking":
+        peek = (guidance or {}).get("peeking") or {}
+        looks = peek.get("looks")
+        odds = peek.get("fake_win_1_in") or {}
+        expected = odds.get(design) or odds.get("user_level")
+        if looks and expected:
+            return (
+                "fix the end date in advance — checking "
+                f"{int(looks)} times means a fake win about 1 in {int(expected)}"
+            )
+        return _RISK_FIXES["peeking"]
+    return _RISK_FIXES[risk]
+
+
+def _fallback_do(
+    design: str,
+    risks: list[str],
+    unit_bullet: str,
+    needs_washout: bool,
+    *,
+    guidance: Mapping[str, Any],
+    days: Any,
+) -> list[str]:
+    """At most 3 Do bullets: the unit, the washout if needed, then risk fixes."""
+    do = [unit_bullet]
+    if needs_washout:
+        do.append("ignore the first day after each switch (washout)")
+    for risk in risks:
+        if len(do) >= 3:
+            break
+        if risk not in _RISK_FIXES:
+            continue
+        if risk == "carryover" and needs_washout:
+            continue  # the washout bullet already covers it
+        do.append(_risk_fix(risk, guidance=guidance, design=design))
+    if len(do) == 1:
+        do.append(f"run the test for the full {int(days)} days and don't stop early")
+    return do[:3]
+
+
+def _too_small_why(
+    spec: Mapping[str, Any],
+    design: str,
+    design_name: str,
+    runtime: str,
+    power_phrase: str,
+) -> str:
+    """The why text of a too-small card: power, smallest lift and the
+    duration line (never a Do bullet)."""
     full_spec = {**SIMULATION_DEFAULTS, **dict(spec)}
-    fixes: list[str] = []
+    parts = [
+        "Every tested way of running this is too small to detect an effect "
+        f"of your size: the best, {design_name}{runtime}, would spot it "
+        f"{power_phrase}."
+    ]
     lift = smallest_detectable_effect(full_spec, design=design)
     if lift is not None:
-        fixes.append(
-            f"only count on lifts of about {lift:.0%} or bigger — the smallest "
-            "this test catches 8 times out of 10"
+        # Not "N times out of 10": that reads as a second catch-rate statement
+        # next to the power sentence above (and the card states power once).
+        parts.append(
+            f"the smallest lift it can reliably detect is about {lift:.0%}."
         )
     if design in ("geo", "switchback"):
         groups = int(full_spec.get("n_regions", 0) or 0)
-        where = f"with {groups} groups, " if groups else "with this many groups, "
-        fixes.append(
-            f"{where}running longer barely helps — adding more groups is the "
-            "main lever"
+        where = f"with {groups} groups," if groups else "with this many groups,"
+        parts.append(
+            f"{where} running longer barely helps — adding more groups is the "
+            "main lever."
         )
     else:
-        fixes.append("add more people, or more groups, before running the test")
-    if (context or {}).get("pre_period_data") is True:
-        fixes.append("use each person's past behavior to cut noise (CUPED)")
-    else:
-        fixes.append(
-            "if you have past data on the same people, use it to cut noise (CUPED)"
-        )
-    if design not in ("geo", "switchback"):
         pair = doubled_duration_power(full_spec, design=design)
         if pair is not None:
             now, twice = pair
             if twice - now < 0.05:
-                fixes.append(
+                parts.append(
                     "running twice as long would barely help: the chance of "
-                    f"spotting your lift goes from {now:.0%} to {twice:.0%} (power)"
+                    f"spotting your lift goes from {now:.0%} to {twice:.0%} (power)."
                 )
             else:
-                fixes.append(
+                parts.append(
                     "running twice as long would raise the chance of spotting "
-                    f"your lift from {now:.0%} to {twice:.0%} (power)"
+                    f"your lift from {now:.0%} to {twice:.0%} (power)."
                 )
-    return fixes
+    return " ".join(parts)
+
+
+def _too_small_do(
+    spec: Mapping[str, Any], context: Mapping[str, Any], design: str
+) -> list[str]:
+    """At most 3 Do bullets for a too-small card: the unit, more people or
+    groups, and past behavior (CUPED)."""
+    do = [_unit_bullet(design, context, _block_days_from_context(context))]
+    if design in ("geo", "switchback"):
+        do.append("add more groups before running the test")
+    else:
+        do.append("add more people, or more groups, before running the test")
+    if (context or {}).get("pre_period_data") is True:
+        do.append("use each person's past behavior to cut noise (CUPED)")
+    else:
+        do.append(
+            "if you have past data on the same people, use it to cut noise (CUPED)"
+        )
+    return do[:3]
 
 
 def fallback_recommendation(
@@ -779,7 +1162,10 @@ def fallback_recommendation(
     every design is too small to detect, the most-powered safe design is
     named and the card leads with that, with concrete fixes (#23); when every
     design has such a break, the card says so plainly and names the
-    most-powered one as least-bad.
+    most-powered one as least-bad. The card itself passes every deterministic
+    card rule (see :func:`card_rule_violations`): at most 3 Do bullets, the
+    first naming what the design randomizes, a washout bullet when taking
+    turns and lingering is plausible, and the duration line in why.
     """
     context = dict(context or {})
     guidance = dict(guidance or {})
@@ -805,31 +1191,39 @@ def fallback_recommendation(
         if choice.power is not None
         else "rarely"
     )
+    block_days = _block_days_from_context(context)
+    carryover = str(guidance.get("carryover_rating") or "").lower()
+    needs_washout = design == "switchback" and (
+        carryover in ("low", "medium", "high") or "carryover" in risks
+    )
+    unit_bullet = _unit_bullet(design, context, block_days)
 
     if choice.every_design_broken:
         problems = list(breaks.get(design) or sorted({p for ps in breaks.values() for p in ps}))
         names = " and ".join(_plain_problem(p) for p in problems)
         title = "No tested design holds up"
-        why = (
-            f"Every design gives a misleading answer even at the smallest "
-            f"amount of {names} we tested. The least-bad option is "
-            f"{design_name}{runtime} — it catches the effect {power_phrase}."
-        )
         if choice.all_underpowered:
-            why += " It is also too small to detect an effect of your size."
-            do = _underpowered_fixes(spec, context, design)
+            # Power is stated once (in the too-small sentence), not twice.
+            why = (
+                f"Every design gives a misleading answer even at the smallest "
+                f"amount of {names} we tested. The least-bad option is "
+                f"{design_name}{runtime}. "
+                + _too_small_why(spec, design, design_name, runtime, power_phrase)
+            )
+            do = _too_small_do(spec, context, design)
         else:
-            do = [_RISK_FIXES[r] for r in risks if r in _RISK_FIXES][:2]
-            if not do:
-                do = [f"run the test for the full {int(days)} days and don't stop early"]
+            why = (
+                f"Every design gives a misleading answer even at the smallest "
+                f"amount of {names} we tested. The least-bad option is "
+                f"{design_name}{runtime} — it catches the effect {power_phrase}."
+            )
+            do = _fallback_do(
+                design, risks, unit_bullet, needs_washout, guidance=guidance, days=days
+            )
     elif choice.all_underpowered:
         title = "Too small to detect the lift"
-        why = (
-            "Every tested way of running this is too small to detect an effect "
-            f"of your size: the best, {design_name}{runtime}, would spot it "
-            f"{power_phrase}."
-        )
-        do = _underpowered_fixes(spec, context, design)
+        why = _too_small_why(spec, design, design_name, runtime, power_phrase)
+        do = _too_small_do(spec, context, design)
     else:
         title = design_name
         why = (
@@ -837,9 +1231,9 @@ def fallback_recommendation(
             f"problems we tested: on average it lands within about "
             f"{choice.mean_abs_bias:.0f}% of the true effect."
         )
-        do = [_RISK_FIXES[r] for r in risks if r in _RISK_FIXES][:2]
-        if not do:
-            do = [f"run the test for the full {int(days)} days and don't stop early"]
+        do = _fallback_do(
+            design, risks, unit_bullet, needs_washout, guidance=guidance, days=days
+        )
     return Recommendation(
         design=design,
         title=title,
@@ -916,50 +1310,63 @@ def recommend(
         guidance = build_guidance(results, spec=spec, context=context)
     if nexus is not None:
         try:
-            response = _complete_json(
-                nexus,
-                build_messages(
-                    spec,
-                    designs,
-                    failures,
-                    results,
-                    preferred_design,
-                    context,
-                    sweep_summary,
-                    guidance,
-                ),
-                log=log,
-                step="Recommend",
+            messages = build_messages(
+                spec,
+                designs,
+                failures,
+                results,
+                preferred_design,
+                context,
+                sweep_summary,
+                guidance,
             )
-            parsed = parse_recommendation(extract_json(response.text), designs)
-            if parsed["recommended_design"] == "cuped" and not cuped_power_eligible(
-                results, pre_period_data=(context or {}).get("pre_period_data")
-            ):
-                # CUPED is a power booster, not an SRM fix: in the simulator its
-                # pre-period covariate partly corrects for dropped treated
-                # users, which makes its srm row look better without fixing
-                # anything. Reject the choice; the fallback picks on the
-                # non-srm rows only.
-                raise ValueError(
-                    "cuped was recommended without power grounds: no pre-period "
-                    "data on the same users, or it does not catch the effect "
-                    "more often than the other designs (its srm row never "
-                    "justifies it)"
+            response = _complete_json(
+                nexus, messages, log=log, step="Recommend"
+            )
+            payload = extract_json(response.text)
+            parsed = parse_recommendation(payload, designs)
+            violations = card_rule_violations(
+                parsed,
+                designs=designs,
+                spec=spec,
+                context=context,
+                guidance=guidance,
+                raw_do=payload.get("do"),
+                results=results,
+            )
+            if violations:
+                # A card that breaks a deterministic rule is retried once with
+                # the reasons; a card that still breaks them falls back to the
+                # rule-based card (which passes every check by construction).
+                retry_messages = [
+                    *messages,
+                    {"role": "assistant", "content": response.text},
+                    {
+                        "role": "user",
+                        "content": CARD_RETRY_NOTE
+                        + "\n- "
+                        + "\n- ".join(violations),
+                    },
+                ]
+                response = _complete_json(
+                    nexus, retry_messages, log=log, step="Recommend"
                 )
-            breaks = (guidance or {}).get("high_risk_breaks") or {}
-            if (
-                parsed["recommended_design"] in breaks
-                and not (guidance or {}).get("every_design_broken")
-                and [d for d in designs if d not in breaks]
-            ):
-                # Never recommend a broken design while another holds up (#22):
-                # its survival at the illustrative default intensities is not
-                # evidence. Reject the choice; the fallback picks a safe design.
-                raise ValueError(
-                    f"{parsed['recommended_design']} was recommended but it breaks "
-                    "at the smallest amount of a problem rated likely (high) for "
-                    "this setup, while another design holds up"
+                payload = extract_json(response.text)
+                parsed = parse_recommendation(payload, designs)
+                violations = card_rule_violations(
+                    parsed,
+                    designs=designs,
+                    spec=spec,
+                    context=context,
+                    guidance=guidance,
+                    raw_do=payload.get("do"),
+                    results=results,
                 )
+                if violations:
+                    raise ValueError(
+                        "the recommendation card broke the card rules: "
+                        + "; ".join(violations)
+                    )
             return Recommendation(
                 design=parsed["recommended_design"],
                 title=parsed["title"],
@@ -1152,6 +1559,24 @@ def review_recommendation(
             reason="reviewer proposed a different design; "
             "only wording changes are allowed",
             disagreement=f"Second opinion disagrees: {reason}",
+        )
+    violations = card_rule_violations(
+        revised,
+        designs=designs,
+        spec=spec,
+        context=context,
+        guidance=guidance,
+        results=results,
+    )
+    if violations:
+        # A rewrite that breaks a card rule is not adopted: the original card
+        # stays (it passed the same checks as the Recommend step).
+        return ReviewResult(
+            verdict="revise",
+            issues=parsed["issues"],
+            recommendation=recommendation,
+            source="kept",
+            reason="the rewrite broke the card rules: " + "; ".join(violations),
         )
     risks = revised["remaining_risks"]
     if not risks and revised["recommended_design"] == recommendation.design:

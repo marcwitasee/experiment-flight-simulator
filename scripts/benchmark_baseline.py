@@ -1890,6 +1890,7 @@ def run_ours_arm(
         risk_ratings=risk_ratings,
         spec=spec,
         context=recommend_context,
+        sweeps=sweeps,
     )
     sweep_rows = sweep_summary(sweeps) if not sweeps.empty else None
     recommendation = recommend(

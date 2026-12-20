@@ -258,7 +258,10 @@ Return ONLY a single JSON object with these keys:
   phrase for the user, a few words}:
   - "spillover": treated users' effect leaks to control users who share a
     resource — couriers, drivers, inventory, capacity, a location (e.g., why:
-    "couriers are shared within a city").
+    "couriers are shared within a city"). Rate it high ONLY when the user's
+    own words name a shared, limited resource or close collaboration between
+    users; when they have not, rate it low or medium and say why in a few
+    plain words. Never invent a shared resource the user did not mention.
   - "srm": sample ratio mismatch — some treated users never get the change
     (old app versions, eligibility rules, broken logging) (e.g., why: "the
     change only reaches users on the new app version").
@@ -622,6 +625,64 @@ def parse_risk_ratings(value: Any) -> dict[str, dict[str, str]]:
     return out
 
 
+# Generic markers of a shared, limited resource or close collaboration in the
+# user's own words (issue #24: the model may not invent one). Substring match,
+# so "share", "shared", "sharing", "shares" all hit the first marker.
+_SHARING_MARKERS: tuple[str, ...] = (
+    "shar",
+    "pool",
+    "compete",
+    "collaborat",
+    "capacity",
+    "inventory",
+    "stock",
+    "staff",
+    "vehicle",
+    "fleet",
+    "account",
+    "work together",
+)
+
+SPILLOVER_DOWNGRADED_WHY = "no shared or limited resource was mentioned"
+
+
+def _mentions_sharing(user_text: str) -> bool:
+    """True when the user's own words name sharing or close collaboration."""
+    low = user_text.lower()
+    return any(marker in low for marker in _SHARING_MARKERS)
+
+
+def clamp_spillover_rating(
+    ratings: Mapping[str, Mapping[str, object]] | None,
+    *,
+    user_text: str,
+) -> Mapping[str, Mapping[str, object]] | None:
+    """#24: a HIGH spillover rating needs sharing evidence in the user's words.
+
+    The rating model may not invent a shared resource: a HIGH spillover
+    rating is kept only when some user message names one (or close
+    collaboration). Otherwise it is downgraded to medium with a plain why.
+    Model-written notes (interference, interference_note, shared_resource) are
+    deliberately NOT evidence — counting them would let the model bypass the
+    clamp with its own prose.
+    """
+    if not ratings:
+        return ratings
+    spillover = ratings.get("spillover")
+    if not isinstance(spillover, Mapping):
+        return ratings
+    if str(spillover.get("level") or "").strip().lower() != "high":
+        return ratings
+    if _mentions_sharing(user_text):
+        return ratings
+    out = dict(ratings)  # type: ignore[arg-type]
+    out["spillover"] = {
+        "level": "medium",
+        "why": SPILLOVER_DOWNGRADED_WHY,
+    }
+    return out
+
+
 def _clean_declined(value: Any, extracted: Mapping[str, Any]) -> list[str]:
     if isinstance(value, str):
         value = [value]
@@ -790,8 +851,13 @@ def intake_turn(
         response_format=JSON_RESPONSE_FORMAT,
         max_tokens=INTAKE_MAX_TOKENS,
     )
+    # #24: only the user's own words (all of them, not just the latest turn)
+    # can justify a HIGH spillover rating — never the model's own notes.
+    user_text = " ".join(
+        str(m.get("content") or "") for m in chat if m.get("role") == "user"
+    )
     try:
-        return parse_intake_response(extract_json(response.text))
+        result = parse_intake_response(extract_json(response.text))
     except ValueError:
         if getattr(response, "finish_reason", None) == "length":
             retry, budget = messages, INTAKE_MAX_TOKENS * 2
@@ -805,7 +871,11 @@ def intake_turn(
             response_format=JSON_RESPONSE_FORMAT,
             max_tokens=budget,
         )
-        return parse_intake_response(extract_json(response.text))
+        result = parse_intake_response(extract_json(response.text))
+    result["risk_ratings"] = clamp_spillover_rating(
+        result.get("risk_ratings"), user_text=user_text
+    )
+    return result
 
 
 def fallback_question(field_name: str) -> str:
