@@ -452,15 +452,33 @@ def run_scenario(key: str, nexus: Any) -> dict[str, Any]:
                             "verdict": verdict["verdict"],
                             "reason": verdict["reason"],
                             "fix": suggest_fix_for_attack(
-                                report, attack, confirmed.get("group_label", "")
+                                report,
+                                attack,
+                                confirmed.get("group_label", ""),
+                                crash_table=crash,
+                                risk_ratings=risk_ratings,
                             ),
                         }
                     )
-            table_html = redteam_table_html(report, confirmed.get("group_label", ""))
+            table_html = redteam_table_html(
+                report,
+                confirmed.get("group_label", ""),
+                crash_table=crash,
+                risk_ratings=risk_ratings,
+            )
             out["red_team"] = {
                 "status": report.status,
                 "reason": report.reason,
-                "headline": redteam_headline(report) if report.status == "ok" else None,
+                "headline": (
+                    redteam_headline(
+                        report,
+                        group_label=confirmed.get("group_label", ""),
+                        crash_table=crash,
+                        risk_ratings=risk_ratings,
+                    )
+                    if report.status == "ok"
+                    else None
+                ),
                 "attacks": [
                     {
                         "title": a.idea.title,

@@ -375,7 +375,13 @@ def _attack_row(design, bias_pct, fpr=0.05, cov=0.95, power=0.9):
 
 def _report():
     good = AttackIdea(
-        "backlog", "Driver backlog lasts longer than a turn", "m", "backlog_days", 0.3, "b"
+        "backlog",
+        "Driver backlog lasts longer than a turn",
+        "Couriers get slower as the backlog grows.",
+        "backlog_days",
+        0.3,
+        "b",
+        how_to_detect="Check whether treated orders fall as the backlog grows.",
     )
     bad = AttackIdea("outage", "Regional outage", "m", "outage", 0.2, "b")
     rows_break = [
@@ -401,7 +407,21 @@ def _report():
 
 def test_redteam_headline_counts_invented_passed_and_broke():
     assert redteam_headline(_report()) == (
-        "2 attacks invented · 1 passed our validity check · 1 broke the recommended design"
+        "2 attacks invented · 1 passed our validity check · 1 blind spot found: "
+        "things to monitor during your test (1 of them has a better design)"
+    )
+
+
+def test_redteam_headline_drops_the_better_design_clause_when_none_exists():
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", -20.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    assert redteam_headline(report) == (
+        "1 attacks invented · 1 passed our validity check · 1 blind spot found: "
+        "things to monitor during your test"
     )
 
 
@@ -437,7 +457,9 @@ def test_redteam_table_marks_a_holding_attack():
     html = redteam_table_html(report)
     assert "Held up" in html  # switchback, -2% bias
     assert "✅ —" in html
-    assert "0 broke the recommended design" in redteam_headline(report)
+    assert "0 blind spots found: things to monitor during your test" in redteam_headline(
+        report
+    )
 
 
 def test_redteam_table_says_when_no_design_held():
@@ -448,10 +470,12 @@ def test_redteam_table_says_when_no_design_held():
         _attack_row("switchback", -12.0, cov=0.9),
     ]
     html = redteam_table_html(report)
+    # No valid replacement design: amber watch-for note, not a red X (#16/#21).
     assert (
-        "❌ No design both holds up and has enough power to detect your effect"
-        in html
+        "⚠️ No design avoids this. Watch for it: Check whether treated orders "
+        "fall as the backlog grows." in html
     )
+    assert "❌" not in html
     assert "no fix suggested yet" not in html
 
 
@@ -466,10 +490,105 @@ def test_redteam_table_skips_an_underpowered_fix():
     ]
     html = redteam_table_html(report)
     assert (
-        "❌ No design both holds up and has enough power to detect your effect"
-        in html
+        "⚠️ No design avoids this. Watch for it: Check whether treated orders "
+        "fall as the backlog grows." in html
     )
     assert "Use Split people" not in html
+    assert "❌" not in html
+
+
+def test_redteam_table_high_rated_crash_break_blocks_the_fix():
+    """#30: an alternative that survives the attack but has a HIGH-rated
+    crash-test break is not suggested — the row shows the amber note."""
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 1.0),
+        _attack_row("switchback", -12.0, cov=0.9),
+    ]
+    crash = _crash_table({
+        "switchback": "works",
+        "user_level": "breaks_at_smallest",
+    })
+    high = {"spillover": {"level": "high", "why": "people share a pool"}}
+    html = redteam_table_html(report, crash_table=crash, risk_ratings=high)
+    assert "Use Split people" not in html
+    assert (
+        "⚠️ No design avoids this. Watch for it: Check whether treated "
+        "orders fall as the backlog grows." in html
+    )
+    assert "❌" not in html
+    # A medium rating is not a HIGH break: the fix is suggested again.
+    medium = {"spillover": {"level": "medium", "why": "maybe"}}
+    html = redteam_table_html(report, crash_table=crash, risk_ratings=medium)
+    assert (
+        "❌ Use Split people — it held against this attack, but it breaks "
+        "elsewhere (see the crash test)" in html
+    )
+
+
+def test_redteam_table_shows_procedure_fix_with_the_watch_note():
+    report = _report()
+    idea = AttackIdea(
+        "backlog",
+        "Driver backlog lasts longer than a turn",
+        "Couriers get slower as the backlog grows.",
+        "backlog_days",
+        0.3,
+        "b",
+        how_to_detect="Check whether treated orders fall as the backlog grows.",
+        procedure_fix="Balance the switch schedule across days.",
+    )
+    report.attacks = [
+        AttackResult(
+            idea,
+            "valid",
+            attempts=1,
+            rows=[
+                _attack_row("user_level", -20.0),
+                _attack_row("switchback", -12.0, cov=0.9),
+            ],
+        )
+    ]
+    html = redteam_table_html(report)
+    assert (
+        "⚠️ No design avoids this. Watch for it: Check whether treated orders "
+        "fall as the backlog grows. Procedure fix: Balance the switch schedule "
+        "across days." in html
+    )
+
+
+def test_redteam_table_has_the_strength_caveat_under_it():
+    html = redteam_table_html(_report())
+    assert html.rstrip().endswith("</div>")
+    assert (
+        "Attacks choose their own strength, so they show what kind of thing can "
+        "go wrong, not how likely it is." in html
+    )
+    assert html.index("</table>") < html.index("Attacks choose their own strength")
+
+
+def test_redteam_table_marks_held_as_too_noisy_when_the_design_is_underpowered():
+    """#26: passing means little when the design can't detect the effect."""
+    report = _report()
+    report.attacks = [report.attacks[0]]
+    report.attacks[0].rows = [
+        _attack_row("user_level", 0.5),
+        _attack_row("switchback", -2.0),
+    ]
+    report.baseline_rows = [
+        {
+            "design": "switchback", "bias_pct": 0.0,
+            "false_positive_rate": 0.05, "ci_coverage": 0.95, "power": 0.3,
+        }
+    ]
+    html = redteam_table_html(report)
+    assert (
+        "Too noisy to tell: this design can't detect your effect, so passing "
+        "means little" in html
+    )
+    assert "⚠️ —" in html
+    assert "Held up" not in html
 
 
 def test_redteam_table_uses_group_label_in_the_fix():

@@ -158,7 +158,7 @@ def _fake_redteam_report():
             "false_positive_rate": 0.05,
             "power": 0.4,
             "ci_coverage": 0.7,
-            "sd_estimate": 0.0,
+            "sd_estimate": 0.02,
             "runtime_s": 1.0,
             "note": "",
         }
@@ -174,7 +174,7 @@ def _fake_redteam_report():
             "false_positive_rate": 0.05,
             "power": 0.8,
             "ci_coverage": 0.95,
-            "sd_estimate": 0.0,
+            "sd_estimate": 0.02,
             "note": "",
         }
         for design in ("user_level", "switchback")
@@ -1075,9 +1075,15 @@ def test_redteam_table_receives_the_crash_table(monkeypatch, fake_nexus):
     seen = {}
     real = app_ui.redteam_table_html
 
-    def spy(report, group_label="", crash_table=None):
+    def spy(report, group_label="", crash_table=None, risk_ratings=None):
         seen["crash_table"] = crash_table
-        return real(report, group_label=group_label, crash_table=crash_table)
+        seen["risk_ratings"] = risk_ratings
+        return real(
+            report,
+            group_label=group_label,
+            crash_table=crash_table,
+            risk_ratings=risk_ratings,
+        )
 
     monkeypatch.setattr(app_ui, "redteam_table_html", spy)
     at = AppTest.from_file(APP, default_timeout=60)
@@ -1117,15 +1123,17 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
     # Headline and plain-language attack table.
     assert (
         "2 attacks invented · 1 passed our validity check · "
-        "1 broke the recommended design" in markdown_html
+        "1 blind spot found: things to monitor during your test" in markdown_html
     )
     assert 'class="redteam-table"' in markdown_html
     assert "Courier backlog" in markdown_html
     assert "Broke: underestimates the lift by about 30% (bias)" in markdown_html
+    # No valid replacement design: amber watch-for note from the mechanism.
     assert (
-        "No design both holds up and has enough power to detect your effect"
-        in markdown_html
+        "⚠️ No design avoids this. Watch for it: Backlogs slow couriers, so "
+        "treated orders fall." in markdown_html
     )
+    assert "Attacks choose their own strength" in markdown_html
     # Rejected attack is greyed out with a plain reason.
     assert 'class="attack-rejected"' in markdown_html
     assert "“Regional outage”" in markdown_html

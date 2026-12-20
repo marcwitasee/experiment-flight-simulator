@@ -1329,12 +1329,21 @@ def main() -> None:
         if redteam_report.status != "ok":
             st.info(f"Red team unavailable: {redteam_report.reason or 'no attacks'}")
         else:
-            st.markdown(f"**{redteam_headline(redteam_report)}**")
+            headline = redteam_headline(
+                redteam_report,
+                group_label=group_label,
+                crash_table=crash,
+                risk_ratings=risk_ratings,
+            )
+            st.markdown(f"**{headline}**")
             table_col, timing_col = st.columns([2.2, 1])
             with table_col:
                 st.markdown(
                     redteam_table_html(
-                        redteam_report, group_label=group_label, crash_table=crash
+                        redteam_report,
+                        group_label=group_label,
+                        crash_table=crash,
+                        risk_ratings=risk_ratings,
                     ),
                     unsafe_allow_html=True,
                 )
