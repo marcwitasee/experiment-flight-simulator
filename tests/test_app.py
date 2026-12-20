@@ -473,10 +473,22 @@ def test_confirm_moves_to_results_page(fake_nexus):
         "**People influence each other** — share of the lift leaking: "
         "5%, 10%, 20%, 30%, 50%" in math_markdown
     )
+    # #5: the carryover rows say which block length they used.
     assert (
         "**Effect lingers after switching** — share of the effect lingering: "
-        "25%, 50%, 75%" in math_markdown
+        "25%, 50%, 75% (with 1-day turns)" in math_markdown
     )
+    raw_spec = _chart_spec(_charts(math)[0])
+    assert "Carryover (with 1-day turns)" in raw_spec
+    # #15: defaults for failures the plan did not simulate say so.
+    settings = [
+        df.value for df in math.dataframe if "Setting" in getattr(df.value, "columns", [])
+    ][0]
+    values = dict(zip(settings["Setting"], settings["Value"], strict=True))
+    assert values["Spillover leak (default)"] == "0.3"
+    assert values["Carryover (default)"] == "0.5"
+    assert values["Peeking looks (default)"] == "not simulated"
+    assert values["SRM loss (default)"] == "not simulated"
     assert any("Carryover is approximated" in i.value for i in math.info)
     assert any("Designs: Shared supply" in c.value for c in math.caption)
 
@@ -1146,7 +1158,10 @@ def test_redteam_section_renders_cached_report_without_model_calls(fake_nexus):
         assert jargon not in plain_table
     # Nexus timing side box from the routing log.
     assert "How the AI did this (Fireworks Nexus routing)" in markdown_html
-    assert "Invent attacks · strong model" in markdown_html
+    # #14: the row names the model the routing log says actually ran.
+    assert "Invent attacks · strong-model" in markdown_html
+    assert "strong model" not in markdown_html
+    assert "one model, one at a time" not in markdown_html
     assert "3.0 s" in markdown_html
     assert "Write 2 simulations · fast models, in parallel" in markdown_html
     assert "4.2 s" in markdown_html
@@ -1293,6 +1308,17 @@ def test_routing_log_includes_red_team_steps_on_the_run_that_clicks_it(
     steps = list(log_tables[0]["Step"])
     assert "Red team: propose" in steps
     assert steps[-1].startswith("Red team")
+    # #11/#29: everything renders exactly once on the run that clicks the
+    # button — one Downloads section, one Routing log heading, one log table.
+    assert [h.value for h in at.header].count("Downloads") == 1
+    assert [s.value for s in at.subheader].count("Routing log") == 1
+    assert len(log_tables) == 1
+    # One Downloads section holds both download buttons and the language choice.
+    download_labels = [str(b.proto.label) for b in at.get("download_button")]
+    assert len(download_labels) == 2
+    assert any("pre-registration" in label for label in download_labels)
+    assert any("plain-language report" in label for label in download_labels)
+    assert [r.label for r in at.radio].count("Report language / Idioma del informe") == 1
 
 
 def test_simulation_timings_survive_cached_reruns(fake_nexus):

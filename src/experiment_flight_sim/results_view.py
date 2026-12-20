@@ -630,13 +630,29 @@ def _rejected_reason(error: str | None) -> str:
     return "failed the automatic checks"
 
 
-def redteam_timing_html(timings: Mapping[str, float], n_written: int) -> str:
-    """'How the AI did this (Fireworks Nexus routing)' side box, as HTML."""
+def redteam_timing_html(
+    timings: Mapping[str, float],
+    n_written: int,
+    proposal_model: str | None = None,
+) -> str:
+    """'How the AI did this (Fireworks Nexus routing)' side box, as HTML.
+
+    Per-step times and the plain total only — no "vs one model, one at a time"
+    comparison (#8). The first row names the model Nexus actually served for
+    the proposal call when the routing log recorded it (#14), else the neutral
+    "proposal model".
+    """
     def seconds(key: str) -> str:
         return f"{float(timings.get(key, 0.0)):.1f} s"
 
+    served = str(proposal_model or "").strip()
+    invent_label = (
+        f"Invent attacks · {served}"
+        if served and served.lower() != "auto"
+        else "Invent attacks · proposal model"
+    )
     rows = [
-        ("Invent attacks · strong model", seconds("invent")),
+        (invent_label, seconds("invent")),
         (
             f"Write {n_written} simulations · fast models, in parallel",
             seconds("write"),
@@ -652,7 +668,6 @@ def redteam_timing_html(timings: Mapping[str, float], n_written: int) -> str:
         for label, value in rows
     )
     total = seconds("total")
-    sequential = float(timings.get("sequential", timings.get("total", 0.0)))
     return (
         '<div class="redteam-timing" style="border:1px solid #c9b8ee;background:#f5f0ff;'
         'color:#3b1d6e;border-radius:8px;padding:10px 12px;font-size:0.85rem;">'
@@ -661,9 +676,8 @@ def redteam_timing_html(timings: Mapping[str, float], n_written: int) -> str:
         '<table style="width:100%;border-collapse:collapse;">'
         f"{body}"
         '<tr><td style="padding:5px 0;font-weight:700;">Total</td>'
-        f'<td style="padding:5px 0;text-align:right;font-weight:700;">{total}'
-        f'<span style="font-weight:400;"> (vs ~{sequential:.0f} s one model, one at a time)</span>'
-        "</td></tr></table></div>"
+        f'<td style="padding:5px 0;text-align:right;font-weight:700;">{total}</td></tr>'
+        "</table></div>"
     )
 
 

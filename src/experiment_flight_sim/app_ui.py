@@ -27,6 +27,7 @@ from experiment_flight_sim.charts import (
     raw_results_chart,
     sweep_chart,
 )
+from experiment_flight_sim.designs import switchback
 from experiment_flight_sim.intake import (
     INTERFERENCE_OPTIONS,
     PERIOD_LABELS,
@@ -51,6 +52,7 @@ from experiment_flight_sim.recommend import (
 )
 from experiment_flight_sim.redteam import (
     attack_writing_timing,
+    proposal_model,
     redteam_timings,
     run_red_team,
 )
@@ -119,6 +121,16 @@ FIELD_LABELS = {
     "group_label": "group name",
     "group_size": "people per group",
 }
+
+
+def _request_red_team() -> None:
+    """Button callback: flag the red team request for the rerun that follows.
+
+    The callback only sets the flag. The red team itself runs in the script
+    body before the page is rendered, so the whole page — routing log
+    included — is rendered once, top to bottom (#11/#29).
+    """
+    st.session_state["redteam_requested"] = True
 
 
 def _field_list(names) -> str:
@@ -228,6 +240,7 @@ def _reset_experiment() -> None:
         "confirm_open",
         "progress",
         "run_log",
+        "redteam_requested",
     ):
         st.session_state.pop(key, None)
     st.session_state["stage"] = "landing"
@@ -762,6 +775,7 @@ def main() -> None:
                         "redteam_log",
                         "progress",
                         "run_log",
+                        "redteam_requested",
                     ):
                         st.session_state.pop(key, None)
                     st.session_state["chat"].append(
@@ -984,6 +998,32 @@ def main() -> None:
         progress["recommend"] = True
     _show_steps()  # Recommend done; Red team stays to do until the button is used
 
+    # Red team (user-triggered). The button's callback only flags the request;
+    # the run happens here, before the page renders, so every section below —
+    # including the routing log inside Show the math — is rendered once with
+    # the complete log (#11/#29). Step 5 still lights up while it runs.
+    if st.session_state.pop("redteam_requested", False):
+        redteam_log = RoutingLog()
+        progress["redteam"] = "running"
+        _show_steps()
+        with st.spinner("Writing and testing attacks…"):
+            redteam_report = run_red_team(
+                spec,
+                recommendation.design,
+                list(designs),
+                results,
+                nexus=nexus,
+                log=redteam_log,
+                plan_context={
+                    "rationale": plan_result.rationale,
+                    "notes": plan_notes,
+                },
+            )
+        st.session_state["redteam_report"] = redteam_report
+        st.session_state["redteam_log"] = redteam_log
+        progress["redteam"] = True
+        _show_steps()
+
     # Crash test (break-even grid + guardrails) and the recommendation card.
     guards = guardrails(
         spec,
@@ -1105,22 +1145,43 @@ def main() -> None:
                     str(intake_context["metric_type"]),
                 )
             )
+        # A default strength only means something when the plan simulated that
+        # failure; otherwise say so instead of showing a number that was never
+        # used (#15).
+        simulated_failures = set(failures)
+
+        def _default_value(failure: str, key: str):
+            return spec.get(key) if failure in simulated_failures else "not simulated"
+
         settings_rows = [
             ("Days", spec.get("days")),
             ("People", spec.get("n_users")),
             ("Groups", spec.get("n_regions")),
             ("Split", spec.get("split")),
-            ("Spillover leak (default)", spec.get("spillover_leak")),
-            ("Peeking looks (default)", spec.get("peek_daily")),
-            ("Carryover (default)", spec.get("carryover")),
-            ("SRM loss (default)", spec.get("srm_loss")),
+            ("Spillover leak (default)", _default_value("spillover", "spillover_leak")),
+            ("Peeking looks (default)", _default_value("peeking", "peek_daily")),
+            ("Carryover (default)", _default_value("carryover", "carryover")),
+            ("SRM loss (default)", _default_value("srm", "srm_loss")),
             ("Seed", DEFAULT_SEED),
         ]
+        # Plain strings throughout: "not simulated" next to numbers would make
+        # Arrow coerce the Value column to text with a warning.
+        settings_table = pd.DataFrame(settings_rows, columns=["Setting", "Value"]).astype(str)
         st.dataframe(
-            pd.DataFrame(settings_rows, columns=["Setting", "Value"]),
+            settings_table,
             width="stretch",
             hide_index=True,
         )
+
+        # The carryover rows were simulated at the spec's block length (the
+        # switchback default unless the spec sets block_days). Label them with
+        # that length so the raw chart and sweep say which turns they used (#5).
+        carryover_block = int(spec.get("block_days", switchback.BLOCK_DAYS))
+        carryover_turns = f"with {carryover_block}-day turns"
+        raw_failure_labels = {
+            **FAILURE_LABELS,
+            "carryover": f"{FAILURE_LABELS['carryover']} ({carryover_turns})",
+        }
 
         if not results.empty:
             st.subheader("Raw results at the default strengths")
@@ -1140,7 +1201,7 @@ def main() -> None:
                 ]
             ].copy()
             raw_grid["design"] = raw_grid["design"].map(DESIGN_LABELS)
-            raw_grid["failure"] = raw_grid["failure"].map(FAILURE_LABELS)
+            raw_grid["failure"] = raw_grid["failure"].map(raw_failure_labels)
             raw_grid.columns = [
                 "Design",
                 "Failure mode",
@@ -1161,7 +1222,7 @@ def main() -> None:
                     results,
                     metric=metric,
                     design_labels=DESIGN_LABELS,
-                    failure_labels=FAILURE_LABELS,
+                    failure_labels=raw_failure_labels,
                     n_runs=DEFAULT_RUNS,
                 ),
                 width="stretch",
@@ -1210,7 +1271,10 @@ def main() -> None:
                     values_text = ", ".join(f"{v * 100:g}%" for v in swept_values)
                 param_label = SWEEP_PARAM_LABELS.get(param, param)
                 heading = PROBLEM_TITLES.get(failure, failure)
-                st.markdown(f"**{heading}** — {param_label}: {values_text}")
+                turns_note = f" ({carryover_turns})" if failure == "carryover" else ""
+                st.markdown(
+                    f"**{heading}** — {param_label}: {values_text}{turns_note}"
+                )
                 for design in designs:
                     part = group[group["design"] == design]
                     if part.empty:
@@ -1301,9 +1365,17 @@ def main() -> None:
                 st.caption(block_note)
 
         st.subheader("Routing log")
-        # Filled at the end of the page so this run's red team steps appear
-        # too (the red team section renders below Show the math).
-        routing_log_slot = st.container()
+        # Rendered inline, once: the red team (when requested) already ran
+        # above, so this log already holds its steps (#11/#29).
+        _render_routing_log(
+            [
+                st.session_state.get("intake_log"),
+                plan_log,
+                run_log,
+                st.session_state.get("recommend_log"),
+                st.session_state.get("redteam_log"),
+            ]
+        )
 
     # ---- 4. Red team
     st.divider()
@@ -1314,27 +1386,9 @@ def main() -> None:
         "small simulation module; only attacks that pass the automatic checks "
         "and change the results are scored against each design."
     )
-    if st.button("Run red team", width="content"):
-        redteam_log = RoutingLog()
-        progress["redteam"] = "running"
-        _show_steps()  # step 5 lights up while the attacks are written and run
-        with st.spinner("Writing and testing attacks…"):
-            redteam_report = run_red_team(
-                spec,
-                recommendation.design,
-                list(designs),
-                results,
-                nexus=nexus,
-                log=redteam_log,
-                plan_context={
-                    "rationale": plan_result.rationale,
-                    "notes": plan_notes,
-                },
-            )
-        st.session_state["redteam_report"] = redteam_report
-        st.session_state["redteam_log"] = redteam_log
-        progress["redteam"] = True
-        _show_steps()
+    # The callback only flags the request; the run happens before the page
+    # renders (see the results stage above).
+    st.button("Run red team", width="content", on_click=_request_red_team)
     if redteam_report is not None:
         if redteam_report.status != "ok":
             st.info(f"Red team unavailable: {redteam_report.reason or 'no attacks'}")
@@ -1377,7 +1431,9 @@ def main() -> None:
                 timings = redteam_timings(redteam_report, redteam_log)
                 st.markdown(
                     redteam_timing_html(
-                        timings, redteam_n_written(redteam_log, redteam_report)
+                        timings,
+                        redteam_n_written(redteam_log, redteam_report),
+                        proposal_model=proposal_model(redteam_log),
                     ),
                     unsafe_allow_html=True,
                 )
@@ -1547,19 +1603,6 @@ def main() -> None:
         width="content",
         key="download_plain_report",
     )
-
-    # Routing log (inside Show the math), filled last so it includes every
-    # step of this run, red team included.
-    with routing_log_slot:
-        _render_routing_log(
-            [
-                st.session_state.get("intake_log"),
-                plan_log,
-                run_log,
-                st.session_state.get("recommend_log"),
-                st.session_state.get("redteam_log"),
-            ]
-        )
 
 
 if __name__ == "__main__":

@@ -728,12 +728,38 @@ def test_redteam_timing_html_rows_and_total():
         6,
     )
     assert "How the AI did this (Fireworks Nexus routing)" in html
-    assert "Invent attacks · strong model" in html and "6.1 s" in html
+    # #14: no served model known -> the neutral label; #8: no speed comparison.
+    assert "Invent attacks · proposal model" in html and "6.1 s" in html
+    assert "strong model" not in html
     assert "Write 6 simulations · fast models, in parallel" in html and "3.4 s" in html
     assert "Validity check + retry" in html and "1.1 s" in html
     assert "Run attacks against all designs" in html and "9.8 s" in html
     assert "21.5 s" in html
-    assert "vs ~70 s one model, one at a time" in html
+    assert "one model, one at a time" not in html and "vs ~" not in html
+    assert "70 s" not in html and "70.2" not in html
+
+
+def test_redteam_timing_html_names_the_served_proposal_model():
+    """#14: the first row shows the model the routing log says actually ran."""
+    timings = {"invent": 6.1, "write": 3.4, "check": 1.1, "score": 9.8, "total": 21.5}
+    served = redteam_timing_html(timings, 6, proposal_model="deepseek-v4p1-flash")
+    assert "Invent attacks · deepseek-v4p1-flash" in served
+    assert "strong model" not in served and "proposal model" not in served
+    # "auto" is Nexus's placeholder, not a model name.
+    placeholder = redteam_timing_html(timings, 6, proposal_model="auto")
+    assert "Invent attacks · proposal model" in placeholder
+
+
+def test_proposal_model_reads_the_routing_log():
+    from experiment_flight_sim.redteam import proposal_model
+
+    log = RoutingLog()
+    log.record("Red team: propose", "auto", 1.0)
+    assert proposal_model(log) is None
+    log.record("Red team: propose", "served-strong", 3.0)
+    log.record("Red team: write backlog", "fast-a", 2.0)
+    assert proposal_model(log) == "served-strong"
+    assert proposal_model(None) is None
 
 
 def test_redteam_timings_fall_back_to_the_routing_log():
@@ -747,7 +773,7 @@ def test_redteam_timings_fall_back_to_the_routing_log():
     timings = redteam_timings(report, log)
     assert timings["invent"] == pytest.approx(3.0)
     assert timings["write"] == pytest.approx(4.2)
-    assert timings["sequential"] == pytest.approx(7.2)
+    assert "sequential" not in timings
     assert timings["total"] == pytest.approx(7.2)
     assert redteam_n_written(log, report) == 2  # one per attack
 

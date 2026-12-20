@@ -278,9 +278,10 @@ reviewer revised or kept the card; that detail is in the routing log's
      broke the design, the suggested surviving design (or "No simulated design
      held — treat as a remaining risk");
    - the purple side box **How the AI did this (Fireworks Nexus routing)**:
-     "Invent attacks · strong model", "Write N simulations · fast models, in
-     parallel", "Validity check + retry", "Run attacks against all designs",
-     and a Total line with "(vs ~X s one model, one at a time)";
+     "Invent attacks · <served model>" (the model the routing log shows ran
+     the proposal call, or "proposal model" when it wasn't reported), "Write N
+     simulations · fast models, in parallel", "Validity check + retry", "Run
+     attacks against all designs", and a plain Total line;
    - open **Technical details** for a second and point at the **Attack-writing
      time by served model** table and its caption "Observational only: Nexus
      Auto chooses the model per call, so this is what actually ran, not a

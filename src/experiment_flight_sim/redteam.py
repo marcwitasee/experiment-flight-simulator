@@ -1022,10 +1022,9 @@ def redteam_timings(report: RedTeamReport, log: Any = None) -> dict[str, float]:
 
     ``invent``, ``write`` (wall time of the parallel writer rounds), ``check``
     (validity gate, including retries) and ``score`` (run against every
-    design) come from the report. ``total`` is the whole run; ``sequential`` is
-    the same work one model call at a time (sum of model-call seconds from the
-    routing log plus check + score). Falls back to the routing log when a
-    cached report has no recorded timings.
+    design) come from the report. ``total`` is the whole run — the plain
+    wall-clock total, with no one-model-at-a-time comparison (#8). Falls back
+    to the routing log when a cached report has no recorded timings.
     """
     timings = dict(report.timings or {})
     if log is not None:
@@ -1042,17 +1041,30 @@ def redteam_timings(report: RedTeamReport, log: Any = None) -> dict[str, float]:
             )
     timings.setdefault("check", 0.0)
     timings.setdefault("score", 0.0)
-    model_seconds = timings["invent"] + timings["write"]
-    if log is not None:
-        model_seconds = sum(
-            r.seconds
-            for r in log.records
-            if r.step.startswith(("Red team: propose", "Red team: write ", "Red team: retry "))
-        ) or model_seconds
-    timings["sequential"] = model_seconds + timings["check"] + timings["score"]
     if "total" not in timings:
-        timings["total"] = timings["sequential"]
+        timings["total"] = (
+            timings["invent"] + timings["write"] + timings["check"] + timings["score"]
+        )
     return {key: round(float(value), 2) for key, value in timings.items()}
+
+
+def proposal_model(log: Any) -> str | None:
+    """Model Nexus actually served for the attack-proposal call (#14).
+
+    The last "Red team: propose" routing-log record's served model, or None
+    when the log has no such record or only the placeholder "auto" (Nexus did
+    not report which model ran).
+    """
+    if log is None:
+        return None
+    served: str | None = None
+    for record in log.records:
+        if not record.step.startswith("Red team: propose"):
+            continue
+        model = str(record.model or "").strip()
+        if model and model.lower() != "auto":
+            served = model
+    return served
 
 
 def plain_failure_status(error: str | None) -> str:
