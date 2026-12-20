@@ -5,6 +5,8 @@ import pytest
 from experiment_flight_sim.redteam import EXAMPLE_ATTACK
 from experiment_flight_sim.redteam_sandbox import (
     SandboxViolation,
+    _address_space_limit,
+    _current_vms_bytes,
     _scrub_environ,
     check_source,
     load_module,
@@ -117,6 +119,17 @@ def test_scrub_environ_removes_credentials():
     }
     cleaned = _scrub_environ(env)
     assert cleaned == {"PATH": "/usr/bin", "HOME": "/home/x"}
+
+
+def test_address_space_limit_adds_room_on_top_of_loaded_libraries():
+    extra = 512 * 1024 * 1024
+    assert _address_space_limit(512, None) == extra
+    assert _address_space_limit(512, 1_200 * 1024 * 1024) == 1_200 * 1024 * 1024 + extra
+
+
+def test_current_vms_bytes_is_none_or_positive():
+    vms = _current_vms_bytes()
+    assert vms is None or vms > 0
 
 
 def test_run_isolated_accepts_valid_attack_and_scores_designs():

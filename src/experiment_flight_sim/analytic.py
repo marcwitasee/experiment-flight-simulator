@@ -13,17 +13,23 @@ Phi(|effect| / se - z_{1-alpha/2}) (ignoring the tiny opposite tail).
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 from scipy import stats
 
 from experiment_flight_sim.data import CLUSTER_SD, UNIT_SHAPE
 
 
-def user_level_power(spec: dict, alpha: float = 0.05) -> float:
-    """Analytic power of the user-level test for the spec's true effect."""
-    se = _relative_se(spec)
+def _power_for_se(spec: dict, design_effect: float, alpha: float) -> float:
+    se = _relative_se(spec, design_effect=design_effect)
     z = stats.norm.ppf(1.0 - alpha / 2.0)
     return float(stats.norm.cdf(abs(float(spec["true_effect"])) / se - z))
+
+
+def user_level_power(spec: dict, alpha: float = 0.05) -> float:
+    """Analytic power of the user-level test for the spec's true effect."""
+    return _power_for_se(spec, 1.0, alpha)
 
 
 def _relative_se(spec: dict, *, design_effect: float = 1.0) -> float:
@@ -89,6 +95,85 @@ def doubled_duration_power(
         user_level_power(spec),
         user_level_power({**spec, "days": 2 * days}),
     )
+
+
+def needed_duration_days(
+    spec: dict,
+    *,
+    design: str = "user_level",
+    target_power: float = 0.8,
+    alpha: float = 0.05,
+) -> float | None:
+    """Days the test needs to reach ``target_power`` for the spec's lift.
+
+    User-level / CUPED use the closed-form inverse of the analytic formula;
+    geo uses the same formula with the standard error inflated by
+    ``sqrt(geo_design_effect)`` and solves for days by bisection. Returns None
+    when the design has no formula (switchback, or geo with fewer than two
+    groups) and ``float("inf")`` when even an arbitrarily long test cannot
+    reach the target (between-user noise puts a ceiling on power).
+    """
+    if design == "switchback":
+        return None
+    if design == "geo" and int(spec.get("n_regions", 0) or 0) < 2:
+        return None
+    effect = abs(float(spec["true_effect"]))
+    if effect <= 0:
+        return float("inf")
+    z = stats.norm.ppf(1.0 - alpha / 2.0)
+    k = z + stats.norm.ppf(target_power)
+    if design in ("user_level", "cuped"):
+        n = int(spec["n_users"])
+        split = float(spec.get("split", 0.5))
+        baseline = float(spec["baseline"])
+        if not 0 < split < 1 or baseline <= 0 or n <= 0:
+            return None
+        factor = 1.0 / (split * (1.0 - split))
+        floor = 1.0 / UNIT_SHAPE + (math.exp(CLUSTER_SD**2) - 1.0)
+        need = (effect / k) ** 2
+        denom = (n / factor) * need - floor
+        if denom <= 0:
+            return float("inf")
+        # Whole days: the power formula truncates days to an integer.
+        return float(math.ceil((1.0 / denom) / baseline))
+
+    def power_at(days: float) -> float:
+        candidate = {**spec, "days": days}
+        return _power_for_se(candidate, geo_design_effect(candidate), alpha)
+
+    current = float(spec["days"])
+    if power_at(current) >= target_power:
+        return current
+    if power_at(1e6) < target_power:
+        return float("inf")
+    lo, hi = current, max(current * 2.0, 1.0)
+    while power_at(hi) < target_power and hi < 1e7:
+        lo, hi = hi, hi * 2.0
+    if hi >= 1e7 and power_at(hi) < target_power:
+        return float("inf")
+    for _ in range(100):
+        mid = (lo + hi) / 2.0
+        if power_at(mid) >= target_power:
+            hi = mid
+        else:
+            lo = mid
+    return float(math.ceil(hi))
+
+
+def needed_duration_weeks(
+    spec: dict,
+    *,
+    design: str = "user_level",
+    target_power: float = 0.8,
+    alpha: float = 0.05,
+) -> float | None:
+    """Days needed to reach ``target_power``, in weeks (inf stays inf)."""
+    days = needed_duration_days(
+        spec, design=design, target_power=target_power, alpha=alpha
+    )
+    if days is None:
+        return None
+    return days / 7.0
 
 
 def geo_design_effect(spec: dict) -> float:

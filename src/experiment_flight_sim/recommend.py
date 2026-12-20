@@ -19,13 +19,14 @@ from typing import Any
 import pandas as pd
 
 from experiment_flight_sim.analytic import (
-    doubled_duration_power,
+    needed_duration_weeks,
     smallest_detectable_effect,
 )
 from experiment_flight_sim.intake import (
     JSON_RESPONSE_FORMAT,
     SIMULATION_DEFAULTS,
     extract_json,
+    sharing_evidence,
 )
 from experiment_flight_sim.labels import PROBLEM_TITLES, design_title, groups_word
 from experiment_flight_sim.summary import (
@@ -118,31 +119,54 @@ from the illustrative default intensities of the failure rows:
   least-bad option.
 - When "all_underpowered" is true, every design is too small to detect an
   effect of the user's size: lead the title and why with that in plain words
-  ("Too small to detect…"), recommend the design with the most
-  "power_by_design" among those not in "high_risk_breaks", and give concrete
-  fixes: the smallest lift this test can catch with 80% power
-  ("smallest_detectable_lift" per design; null means no formula exists, so do
-  not quote a lift), more people or more groups, and past behavior (CUPED) —
-  only when experiment_context.pre_period_data is true, otherwise phrase it
-  as "if you have past data". Also include the duration line from
-  "double_duration_power" ([chance now, chance at twice the test length]):
-  "running twice as long would raise the chance of spotting your lift from X%
-  to Y% (power)" — say plainly when it barely helps. When
-  "double_duration_power" is null for the recommended design (a design that
-  splits whole groups) or absent, do not quote a duration number: say plainly
-  that with "groups" groups running longer barely helps and adding more groups
-  is the main lever.
+  ("Too small to detect…"). If "has_sharing_evidence" is false (the user's
+  own words name no shared resource), recommend the simplest design: cuped
+  when experiment_context.pre_period_data is true and cuped is evaluated,
+  else user_level; if another allowed design has higher "power_by_design",
+  say in why why not it, with its number (e.g. "Take turns by city would
+  have about a 18% chance to spot it (power), but with no shared resource the
+  simpler Split people is the right test"). If "has_sharing_evidence" is
+  true, recommend the design with the most "power_by_design" among those not
+  in "high_risk_breaks". In both cases give two
+  numbers in "why": (1) "needed_duration_weeks" — how long the test would need
+  to reach 80% power for the user's lift, in weeks (the string "over a year"
+  when it is more than 52 weeks or never reachable; null means no formula
+  exists for that design, so say running longer barely helps and adding more
+  groups is the main lever); (2) "smallest_detectable_lift" — the smallest
+  lift this test length can reliably detect (null means no formula exists, so
+  do not quote a lift). Say "an 80% chance ... (power)" for the duration
+  number. The FIRST "do" bullet is: run longer with the number of weeks when
+  the needed length is at most 3x the current test length; otherwise test a
+  bigger change (quoting the smallest lift). Then name what the design
+  randomizes, and add past behavior (CUPED) — only when
+  experiment_context.pre_period_data is true, otherwise phrase it as "if you
+  have past data" — or more groups for a cluster design.
+- Whenever the recommended design's "power_by_design" is below 0.8 (even when
+  "all_underpowered" is false, i.e. power is 0.5 or more), "why" must still
+  include the same two numbers: "needed_duration_weeks" (how long 80% power
+  would take, "over a year" when > 52 weeks or unreachable) and
+  "smallest_detectable_lift" (the smallest lift this test length can reliably
+  detect). Keep the "too small to detect" lead only when "all_underpowered"
+  is true (power below 0.5).
 
 Card rules (checked after your reply; a card that breaks them is sent back
 once and then replaced):
-- At most 3 "do" bullets. On a too-small card the running-longer line goes in
-  "why", never in "do".
+- At most 3 "do" bullets. On a too-small card the FIRST "do" bullet is
+  running longer with the number of weeks when the needed length is at most
+  3x the current test, otherwise testing a bigger change.
 - The "do" bullets must name what the recommended design randomizes:
   splitting people (people, customers, users) for a plain split or CUPED;
   whole groups — using the user's own word for them — for a cluster split;
   whole groups switched over time blocks for taking turns. Say "eligible"
-  only when the setup actually limits who gets the change (a rollout or
-  eligibility rule was recorded); otherwise do not use that word.
+  or describe any eligibility filter only when the user's own messages say
+  so (an eligibility rule, only some people can get the change, a rollout);
+  model-written notes do not count, so otherwise do not use it.
+- The "check" line must name the chosen design's own randomization unit and
+  never another design's: people/users/customers for a plain split, the
+  whole groups (user's word) for a cluster split, and group-days or blocks
+  for taking turns (e.g. "the split of city-days is close to 50/50"). It
+  may only mention conditions the user's own messages mention (app versions,
+  devices, eligibility); never invent one.
 - When recommending taking turns and any lingering effect is plausible
   (carryover rated above none in "guidance"), one bullet must say to ignore
   the first day after each switch (washout).
@@ -214,10 +238,12 @@ Return ONLY a JSON object with these keys:
 - "do": list of 2 to 3 short instructions (imperatives of at most 15 words,
   without the word "Do:"), e.g. "fix the end date (day 28) in advance and
   don't stop early".
-- "check": one short line (no "Check before trusting results:" prefix) tailored
-  to the case: an app change -> "old app versions can't get the change"; an
-  email change -> "spam filters don't block the emails"; a split of regions ->
-  "the split of cities is close to 50/50".
+- "check": one short line (no "Check before trusting results:" prefix) naming
+  the chosen design's own randomization unit (people for a split, the whole
+  groups for a cluster split, group-days or blocks for taking turns) and
+  never another design's unit; tailor the rest to the case, e.g. "the split
+  of cities is close to 50/50", "the split of city-days is close to 50/50",
+  "customers on old app versions can't get the change".
 - "remaining_risks": list of failure mode names exactly as given in
   "failures_evaluated" (e.g., ["spillover", "peeking"]), one per failure mode
   that still threatens the recommended design
@@ -245,8 +271,10 @@ constrains the card the same way as in the Recommend step: a design in
 "high_risk_breaks" must not be the recommended design while another evaluated
 design is absent from it; when "all_underpowered" is true the card must lead
 with "too small to detect" in plain words and give the concrete fixes
-(smallest detectable lift, more people or groups, past behavior only if the
-user has it, and the duration line or the groups sentence).
+(the two numbers: needed weeks for 80% power and smallest detectable lift,
+the first Do bullet, more people or groups, past behavior only if the user
+has it). When the recommended design's power is below 0.8 but not below 0.5,
+the two numbers still belong in why (without the "too small" lead).
 
 You may change WORDING only. The design choice comes from the simulation
 numbers, not from you: keep "recommended_design" exactly as the card has it.
@@ -285,14 +313,24 @@ Rules:
   the user's own words and the concrete plan; "why" ONE sentence with the key
   number in plain words wrapped in **double asterisks**; "do" at most 3 short
   imperative bullets (at most 15 words each, no "Do:" prefix); "check" one
-  short line on what to check before trusting results (no prefix);
+  short line on what to check before trusting results (no prefix), naming
+  the chosen design's own randomization unit only (people / whole groups /
+  group-days or blocks) and only conditions the user's own messages mention;
   "remaining_risks" failure-mode names exactly as given in
   failures_evaluated; body (title + why + do + check) under ~80 words.
 - Card rules (a rewrite that breaks them is not adopted): at most 3 "do"
-  bullets and the too-small running-longer line in "why", never in "do"; the
+  bullets; when all designs are too small to detect and the user's words
+  name no shared resource, the simplest design (cuped with pre-period data,
+  else user_level) is recommended, with a why-not line giving the
+  higher-power design's number; on a too-small card the first "do" bullet is running longer
+  (within 3x the current length) or a bigger change; whenever the design's
+  power is below 0.8, "why" gives the weeks needed for 80% power (or "over a
+  year") and the smallest lift this test length can reliably detect; the
   "do" bullets name what the design randomizes (people / whole groups in the
-  user's own word / whole groups over time blocks), with "eligible" only when
-  a rollout or eligibility limit was recorded; a taking-turns card says to
+  user's own word / whole groups over time blocks), and the "check" line
+  names that same unit only (never another design's); "eligible" or any
+  eligibility filter only when the user's own messages mention one (model
+  notes do not count); a taking-turns card says to
   ignore the first day after each switch (washout) when lingering is plausible;
   the checking sentence uses the recorded number of checks and never "daily"
   unless daily checking was recorded; a quoted fake-win odds figure matches
@@ -371,10 +409,6 @@ def _claims_daily_checking(card_text: str) -> bool:
 _ASSUMED_DEFAULT = re.compile(
     r"\bassum(?:e|es|ed|ing)\b[^.!?\n]{0,60}?\d+\s*%", re.IGNORECASE
 )
-# The duration line of a too-small card ("running twice as long ...").
-_DURATION_LINE = re.compile(
-    r"twice as long|double (?:the|your) (?:length|duration|test)", re.IGNORECASE
-)
 # Unit words for the randomization-unit rule (#10): generic nouns for people
 # (the user's own word for individuals may be any of these).
 _PEOPLE_WORDS = re.compile(
@@ -384,7 +418,16 @@ _PEOPLE_WORDS = re.compile(
     re.IGNORECASE,
 )
 _ELIGIBILITY_MARKERS = (
-    "eligib", "rollout", "only reaches", "app version", "old app", "staggered",
+    "eligib", "qualif", "only some", "subset of", "rollout", "only reaches",
+    "staggered", "not everyone", "only part of",
+)
+_ONLY_SOME_PEOPLE = re.compile(
+    r"\bonly\s+(?:a\s+)?(?:\w+\s+){0,2}"
+    r"(?:people|persons?|customers?|users?|individuals?|subscribers?|members?|"
+    r"buyers?|shoppers?|riders?|drivers?|employees?|workers?|patients?|"
+    r"students?|visitors?|guests?|diners?|sellers?|clients?|contacts?|"
+    r"households?)\b",
+    re.IGNORECASE,
 )
 # A card that fails a rule is retried once with the reasons, then falls back
 # to the rule-based card (see recommend()).
@@ -644,20 +687,34 @@ def _results_all_underpowered(results: pd.DataFrame) -> bool:
     return all(power < POWER_FLOOR for power in powers.values())
 
 
-def _may_say_eligible(
-    risk_ratings: Mapping[str, Mapping[str, object]] | None,
-    context: Mapping[str, Any] | None,
-) -> bool:
-    """True only when the intake recorded a rollout or eligibility limit (#10).
+def _user_text(context: Mapping[str, Any] | None) -> str:
+    """The user's own words (all their chat messages), never model notes."""
+    context = context or {}
+    text = context.get("user_text")
+    if isinstance(text, str) and text.strip():
+        return text
+    messages = context.get("user_messages")
+    if isinstance(messages, (list, tuple)):
+        return " ".join(str(item) for item in messages if isinstance(item, str))
+    return ""
 
-    The only record of that is the srm rating's plain why and the intake's
-    interference note; without one of those the card must not say "eligible".
+
+def _mentions_eligibility(text: object) -> bool:
+    """True when the text mentions eligibility or only some people qualifying."""
+    low = str(text or "").lower()
+    return any(marker in low for marker in _ELIGIBILITY_MARKERS) or bool(
+        _ONLY_SOME_PEOPLE.search(low)
+    )
+
+
+def _may_say_eligible(context: Mapping[str, Any] | None) -> bool:
+    """True only when the user's own messages mention an eligibility limit (#10).
+
+    Model-written notes (interference_note, risk-rating reasons) are
+    deliberately NOT evidence: counting them would let the model invent an
+    eligibility filter with its own prose.
     """
-    texts = [str((context or {}).get("interference_note") or "")]
-    srm = (risk_ratings or {}).get("srm") or {}
-    texts.append(str(srm.get("why") or ""))
-    blob = " ".join(texts).lower()
-    return any(marker in blob for marker in _ELIGIBILITY_MARKERS)
+    return _mentions_eligibility(_user_text(context))
 
 
 def build_guidance(
@@ -687,13 +744,16 @@ def build_guidance(
     )
     ratings = risk_ratings or {}
     carryover = ratings.get("carryover") or {}
+    evidence = sharing_evidence(_user_text(context))
     guidance: dict[str, Any] = {
         "all_underpowered": underpowered,
         "high_risk_breaks": breaks,
         "every_design_broken": bool(breaks) and set(breaks) >= set(powers),
         "power_by_design": {d: round(p, 3) for d, p in powers.items()},
+        "sharing_evidence": evidence,
+        "has_sharing_evidence": bool(evidence),
         "carryover_rating": str(carryover.get("level") or "").strip().lower() or None,
-        "may_say_eligible": _may_say_eligible(ratings, context),
+        "may_say_eligible": _may_say_eligible(context),
     }
     if spec and sweeps is not None:
         full_spec = {**SIMULATION_DEFAULTS, **dict(spec)}
@@ -707,16 +767,19 @@ def build_guidance(
         full_spec = {**SIMULATION_DEFAULTS, **dict(spec)}
         designs = [d for d in powers if d in DESIGN_LABELS]
         guidance["smallest_detectable_lift"] = {}
-        guidance["double_duration_power"] = {}
+        guidance["needed_duration_weeks"] = {}
         for design in designs:
             lift = smallest_detectable_effect(full_spec, design=design)
             guidance["smallest_detectable_lift"][design] = (
                 round(lift, 4) if lift is not None else None
             )
-            pair = doubled_duration_power(full_spec, design=design)
-            guidance["double_duration_power"][design] = (
-                [round(pair[0], 3), round(pair[1], 3)] if pair else None
-            )
+            weeks = needed_duration_weeks(full_spec, design=design)
+            if weeks is None:
+                guidance["needed_duration_weeks"][design] = None
+            elif not math.isfinite(weeks) or weeks > 52:
+                guidance["needed_duration_weeks"][design] = "over a year"
+            else:
+                guidance["needed_duration_weeks"][design] = round(weeks, 2)
         guidance["groups"] = int(full_spec.get("n_regions", 0) or 0)
     return guidance
 
@@ -739,6 +802,20 @@ class DesignChoice:
     every_design_broken: bool
 
 
+def _simplest_design(
+    designs: Sequence[str],
+    breaks: Mapping[str, Any],
+    pre_period_data: Any,
+) -> str | None:
+    """Simplest allowed design: CUPED with pre-period data, else user_level."""
+    allowed = [d for d in designs if d not in breaks] or list(designs)
+    if pre_period_data is True and "cuped" in allowed:
+        return "cuped"
+    if "user_level" in allowed:
+        return "user_level"
+    return None
+
+
 def choose_design(
     results: pd.DataFrame,
     *,
@@ -755,9 +832,16 @@ def choose_design(
       high is never picked while another design does not have such a break
       (#22) — its survival at the illustrative default intensities is not
       evidence;
-    - when every design is too small to detect the effect, the pick is the
-      most-powered design without such a break (#23) — the failure rows sit
-      at illustrative default intensities and must not decide the design;
+    - when every design is too small to detect the effect, and the user's own
+      words name no shared resource (``has_sharing_evidence`` false), the
+      simplest design wins: CUPED when pre-period data exists, else
+      user_level — power does not pick a complicated design for a problem the
+      user never mentioned (#23);
+    - when every design is too small to detect and the user's words do name
+      sharing, the pick is the most-powered design on the no-failure row
+      without a HIGH-rated ❌ "breaks at the smallest amount" break (#23) — a
+      ⚠️ "breaks past X%" does not exclude, and the failure rows sit at
+      illustrative default intensities and must not decide the design;
     - when every design has such a break, the most-powered one is still
       named (least-bad) and ``every_design_broken`` says so.
     """
@@ -792,6 +876,17 @@ def choose_design(
         )
     )
     powers = _powers_by_design(ranked)
+    if underpowered and not guidance.get("has_sharing_evidence", False):
+        simplest = _simplest_design(designs, breaks, pre_period_data)
+        if simplest is not None and simplest in set(summary["design"]):
+            row = summary[summary["design"] == simplest].iloc[0]
+            return DesignChoice(
+                design=simplest,
+                mean_abs_bias=float(row["mean_abs_bias"]),
+                power=powers.get(simplest),
+                all_underpowered=True,
+                every_design_broken=every_broken,
+            )
     if (underpowered or every_broken) and powers:
         # Power decides; the illustrative default intensities never do (#23).
         # When every design breaks, the most-powered one is the least-bad
@@ -813,6 +908,92 @@ def choose_design(
         power=powers.get(design),
         all_underpowered=underpowered,
         every_design_broken=every_broken,
+    )
+
+
+_TIME_UNIT_WORDS = re.compile(
+    r"\b(?:days?|blocks?|turns?|switch(?:es|ing)?|alternat\w*|periods?|weeks?)\b",
+    re.IGNORECASE,
+)
+# Case conditions a Check line may only name when the user's own messages do.
+_CHECK_CONDITIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "app versions",
+        re.compile(
+            r"\b(?:app\s+versions?|old\s+app|latest\s+app|new\s+app\s+version|"
+            r"app\s+update|ios|android)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "devices",
+        re.compile(
+            r"\b(?:devices?|phones?|tablets?|browsers?|desktop|mobile|platforms?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "email filters",
+        re.compile(r"\b(?:spam|filters?|inbox)\b", re.IGNORECASE),
+    ),
+    (
+        "eligibility",
+        re.compile(r"\b(?:eligib\w*|qualif\w*|subset|only\s+some)\b", re.IGNORECASE),
+    ),
+)
+
+
+def _group_word_named(text: str, label: str) -> bool:
+    """True when the text names the groups (user's word, 'whole X', 'X-days')."""
+    low = text.lower()
+    groups = groups_word(label).lower()
+    return (
+        (bool(groups) and groups in low)
+        or (bool(label) and label in low)
+        or "region" in low
+        or bool(re.search(r"\bwhole\s+[a-z]+", low))
+        or bool(re.search(r"\b[a-z]+-days?\b", low))
+    )
+
+
+def _why_length_violations(
+    why: str, weeks: Any, lift: Any, where: str
+) -> list[str]:
+    """Deterministic checks for the two power-length numbers in a card's why."""
+    out: list[str] = []
+    low = why.lower()
+    if weeks == "over a year":
+        if "over a year" not in low:
+            out.append(
+                f"{where} must say in why that reaching 80% power for this lift "
+                "would take over a year"
+            )
+    elif isinstance(weeks, (int, float)) and math.isfinite(float(weeks)):
+        if "week" not in low or "80%" not in why:
+            out.append(
+                f"{where} must say in why how many weeks the test needs for an "
+                "80% chance to catch the lift (about "
+                f"{max(1, math.ceil(float(weeks)))} weeks)"
+            )
+    if lift is not None and f"{float(lift):.0%}" not in why:
+        out.append(
+            f"{where} must say in why the smallest lift this test length can "
+            f"reliably detect (about {float(lift):.0%})"
+        )
+    return out
+
+
+def _unit_words(text: str, label: str) -> tuple[bool, bool, bool]:
+    """(people, groups, time) named in a piece of card text.
+
+    Uses the same unit vocabulary as the Do-bullet rule: people words for a
+    plain split, the user's group word (or a generic group word / "whole X" /
+    "X-days") for whole-group designs, and a time/block word for taking turns.
+    """
+    return (
+        bool(_PEOPLE_WORDS.search(text)),
+        _group_word_named(text, label) or "group" in text.lower(),
+        bool(_TIME_UNIT_WORDS.search(text)),
     )
 
 
@@ -867,6 +1048,62 @@ def card_rule_violations(
             "a problem rated likely (high) for this setup, while another design "
             "holds up"
         )
+    # When every design is too small to detect (#23):
+    # - without sharing evidence in the user's own words, the simplest design
+    #   (CUPED with pre-period data, else user_level) wins; if another allowed
+    #   design has higher no-failure power, the why must say why not it with
+    #   that design's number;
+    # - with sharing evidence, the pick follows no-failure power among designs
+    #   without a HIGH-rated ❌ break (a ⚠️ "breaks past X%" does not exclude).
+    if g.get("all_underpowered"):
+        powers = g.get("power_by_design")
+        if not powers and results is not None:
+            powers = _powers_by_design(results)
+        allowed: dict[str, float] = {}
+        for name, value in (powers or {}).items():
+            if name in breaks:
+                continue
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(number):
+                allowed[name] = number
+        has_sharing = bool(g.get("has_sharing_evidence"))
+        simplest = _simplest_design(
+            list(designs), breaks, (context or {}).get("pre_period_data")
+        )
+        chosen_power = allowed.get(design)
+        if not has_sharing and simplest is not None:
+            if design != simplest:
+                violations.append(
+                    "every design is too small to detect and the user's words "
+                    "name no shared resource, so the card must pick the "
+                    f"simplest design ({simplest}) instead of {design}"
+                )
+            if chosen_power is not None:
+                higher = [
+                    name for name in allowed if allowed[name] > chosen_power + 1e-9
+                ]
+                if higher:
+                    best_design = max(higher, key=lambda name: allowed[name])
+                    number = f"{allowed[best_design]:.0%}"
+                    if number not in why:
+                        violations.append(
+                            f"the why must say why not {best_design}, the "
+                            "higher-power design, with its number "
+                            f"({number} power)"
+                        )
+        elif chosen_power is not None and allowed:
+            best_design = max(
+                allowed, key=lambda name: (allowed[name], -list(allowed).index(name))
+            )
+            if allowed[best_design] > chosen_power + 1e-9:
+                violations.append(
+                    f"{design} was picked but every design is too small to "
+                    f"detect and {best_design} has higher power with no failure "
+                    f"({allowed[best_design]:.2f} vs {chosen_power:.2f})"
+                )
 
     # 1. Card format: at most 3 "do" bullets; duration line in "why".
     raw_bullets = (
@@ -879,17 +1116,54 @@ def card_rule_violations(
             "rest into why"
         )
     if g.get("all_underpowered"):
-        if _DURATION_LINE.search(do_text):
+        weeks = (g.get("needed_duration_weeks") or {}).get(design)
+        days = int(full_spec.get("days", 0) or 0)
+        lift = (g.get("smallest_detectable_lift") or {}).get(design)
+        violations.extend(
+            _why_length_violations(why, weeks, lift, "the too-small card")
+        )
+        first = str(bullets[0]).lower() if bullets else ""
+        within_three = (
+            isinstance(weeks, (int, float))
+            and math.isfinite(float(weeks))
+            and days > 0
+            and float(weeks) * 7 <= 3 * days
+        )
+        if within_three:
+            if not (("run" in first or "longer" in first) and "week" in first):
+                violations.append(
+                    "the needed length is within 3x the current test, so the "
+                    "first Do bullet must recommend running longer with the "
+                    "number of weeks"
+                )
+        elif weeks is not None and not any(
+            word in first for word in ("bigger", "larger")
+        ):
             violations.append(
-                "on a too-small card the running-longer line belongs in why, "
-                "never in do"
+                "the needed length is more than 3x the current test, so the "
+                "first Do bullet must recommend testing a bigger change"
             )
-        pair = (g.get("double_duration_power") or {}).get(design)
-        if pair is not None and not _DURATION_LINE.search(why):
-            violations.append(
-                "the too-small card must say in why how running twice as long "
-                "changes the chance of spotting the lift"
+    else:
+        design_power = (g.get("power_by_design") or {}).get(design)
+        try:
+            power_value = (
+                float(design_power) if design_power is not None else None
             )
+        except (TypeError, ValueError):
+            power_value = None
+        if (
+            power_value is not None
+            and math.isfinite(power_value)
+            and power_value < 0.8
+        ):
+            weeks = (g.get("needed_duration_weeks") or {}).get(design)
+            lift = (g.get("smallest_detectable_lift") or {}).get(design)
+            if weeks is not None or lift is not None:
+                violations.extend(
+                    _why_length_violations(
+                        why, weeks, lift, "a card whose design is below 80% power"
+                    )
+                )
 
     # 2. The Do bullets name the design's randomization unit (#10).
     label = str((context or {}).get("group_label") or "").strip().lower()
@@ -932,11 +1206,54 @@ def card_rule_violations(
         violations.append(
             f"the Do bullets must name what the design randomizes ({expected})"
         )
-    if "eligible" in low_text and not g.get("may_say_eligible"):
+    # 2b. The Check line names the chosen design's unit, never another one (#10).
+    check_people, check_groups, check_time = _unit_words(check, label)
+    if design in ("user_level", "cuped"):
+        if not check_people:
+            violations.append(
+                "the Check line must name what the design randomizes (people)"
+            )
+        elif check_time or _group_word_named(check, label):
+            violations.append(
+                "the Check line names another design's unit; name people only"
+            )
+    elif design == "geo":
+        if not check_groups:
+            violations.append(
+                "the Check line must name what the design randomizes "
+                f"(whole {groups or 'groups'})"
+            )
+        elif check_people or check_time:
+            violations.append(
+                "the Check line names another design's unit; name the groups only"
+            )
+    elif design == "switchback":
+        if not (check_groups and check_time):
+            violations.append(
+                "the Check line must name what the design randomizes "
+                f"(whole {groups or 'groups'} over time: {groups or 'group'}-days "
+                "or blocks)"
+            )
+        elif check_people:
+            violations.append(
+                "the Check line names another design's unit; name group-days or blocks"
+            )
+    # "eligible" or any eligibility filter only from the user's own words.
+    if _mentions_eligibility(card_text) and not g.get("may_say_eligible"):
         violations.append(
-            'say "eligible" only when the intake recorded a rollout or '
-            "eligibility limit; this setup has none"
+            'say "eligible" or describe an eligibility filter only when the '
+            "user's own messages mention one; this setup has none"
         )
+    # The Check line may not name a case condition the user never mentioned
+    # (app versions, devices, filters, eligibility); model-written notes do
+    # not count as the user's own words.
+    user_words = _user_text(context)
+    for label, pattern in _CHECK_CONDITIONS:
+        if pattern.search(check) and not pattern.search(user_words):
+            violations.append(
+                f"the Check line mentions {label}, which the user's own "
+                "messages do not mention"
+            )
 
     # 3. Washout bullet for taking turns when lingering is plausible (#2).
     carryover = str(g.get("carryover_rating") or "").lower()
@@ -1082,6 +1399,90 @@ def _fallback_do(
     return do[:3]
 
 
+def _length_line(spec: Mapping[str, Any], design: str) -> str | None:
+    """The two analytic numbers: weeks to 80% power and the smallest lift this
+    test length can reliably detect. None when the design has no formula."""
+    full_spec = {**SIMULATION_DEFAULTS, **dict(spec)}
+    lift = smallest_detectable_effect(full_spec, design=design)
+    weeks = needed_duration_weeks(full_spec, design=design)
+    if lift is None and weeks is None:
+        return None
+    parts: list[str] = []
+    if lift is not None:
+        parts.append(f"the smallest lift it can reliably detect is about {lift:.0%}")
+    if weeks is not None:
+        if not math.isfinite(weeks) or weeks > 52:
+            phrase = "over a year"
+        else:
+            phrase = f"about {max(1, math.ceil(weeks))} weeks"
+        parts.append(
+            "to have an 80% chance of catching a lift this size, the test "
+            f"would need {phrase} (power)"
+        )
+    return "; ".join(parts) + "."
+
+
+def _groups_sentence(spec: Mapping[str, Any]) -> str:
+    full_spec = {**SIMULATION_DEFAULTS, **dict(spec)}
+    groups = int(full_spec.get("n_regions", 0) or 0)
+    where = f"with {groups} groups," if groups else "with this many groups,"
+    return (
+        f"{where} running longer barely helps — adding more groups is the "
+        "main lever."
+    )
+
+
+def _low_power_note(
+    spec: Mapping[str, Any], design: str, power: float | None
+) -> str:
+    """Extra why sentence when the chosen design's power is below 0.8."""
+    if power is None or power >= 0.8:
+        return ""
+    line = _length_line(spec, design)
+    if line is not None:
+        return " " + line
+    if design == "switchback":
+        return " " + _groups_sentence(spec)
+    return ""
+
+
+def _why_not_higher_power(
+    spec: Mapping[str, Any],
+    design: str,
+    guidance: Mapping[str, Any] | None,
+    group_label: str = "",
+) -> str:
+    """Why-not sentence when the simplest design was kept without sharing
+    evidence while another allowed design has higher no-failure power."""
+    g = dict(guidance or {})
+    if g.get("has_sharing_evidence"):
+        return ""
+    breaks = g.get("high_risk_breaks") or {}
+    allowed: dict[str, float] = {}
+    for name, value in (g.get("power_by_design") or {}).items():
+        if name in breaks:
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(number):
+            allowed[name] = number
+    chosen = allowed.get(design)
+    if chosen is None:
+        return ""
+    higher = [name for name in allowed if allowed[name] > chosen + 1e-9]
+    if not higher:
+        return ""
+    best = max(higher, key=lambda name: allowed[name])
+    return (
+        f" {design_title(best, group_label)} would have about a "
+        f"{allowed[best]:.0%} chance to spot it (power), but with no shared "
+        f"resource the simpler {design_title(design, group_label)} is the "
+        "right test."
+    )
+
+
 def _too_small_why(
     spec: Mapping[str, Any],
     design: str,
@@ -1089,56 +1490,55 @@ def _too_small_why(
     runtime: str,
     power_phrase: str,
 ) -> str:
-    """The why text of a too-small card: power, smallest lift and the
-    duration line (never a Do bullet)."""
-    full_spec = {**SIMULATION_DEFAULTS, **dict(spec)}
+    """The why text of a too-small card: power, the smallest lift this test
+    length can reliably detect, and how long 80% power would take (from the
+    analytic formula; "over a year" when > 52 weeks or unreachable)."""
     parts = [
         "Every tested way of running this is too small to detect an effect "
         f"of your size: the best, {design_name}{runtime}, would spot it "
         f"{power_phrase}."
     ]
-    lift = smallest_detectable_effect(full_spec, design=design)
-    if lift is not None:
-        # Not "N times out of 10": that reads as a second catch-rate statement
-        # next to the power sentence above (and the card states power once).
-        parts.append(
-            f"the smallest lift it can reliably detect is about {lift:.0%}."
-        )
-    if design in ("geo", "switchback"):
-        groups = int(full_spec.get("n_regions", 0) or 0)
-        where = f"with {groups} groups," if groups else "with this many groups,"
-        parts.append(
-            f"{where} running longer barely helps — adding more groups is the "
-            "main lever."
-        )
-    else:
-        pair = doubled_duration_power(full_spec, design=design)
-        if pair is not None:
-            now, twice = pair
-            if twice - now < 0.05:
-                parts.append(
-                    "running twice as long would barely help: the chance of "
-                    f"spotting your lift goes from {now:.0%} to {twice:.0%} (power)."
-                )
-            else:
-                parts.append(
-                    "running twice as long would raise the chance of spotting "
-                    f"your lift from {now:.0%} to {twice:.0%} (power)."
-                )
+    line = _length_line(spec, design)
+    if line is not None:
+        parts.append(line)
+    elif design in ("geo", "switchback"):
+        parts.append(_groups_sentence(spec))
     return " ".join(parts)
 
 
 def _too_small_do(
     spec: Mapping[str, Any], context: Mapping[str, Any], design: str
 ) -> list[str]:
-    """At most 3 Do bullets for a too-small card: the unit, more people or
-    groups, and past behavior (CUPED)."""
-    do = [_unit_bullet(design, context, _block_days_from_context(context))]
+    """At most 3 Do bullets for a too-small card: running longer when the
+    needed length is within 3x the current test (else a bigger change), the
+    unit, and CUPED / more groups."""
+    full_spec = {**SIMULATION_DEFAULTS, **dict(spec)}
+    days = int(full_spec.get("days", 0) or 0)
+    weeks = needed_duration_weeks(full_spec, design=design)
+    if (
+        weeks is not None
+        and math.isfinite(weeks)
+        and days > 0
+        and weeks * 7 <= 3 * days
+    ):
+        first = (
+            f"run the test for about {max(1, math.ceil(weeks))} weeks instead "
+            f"of {days} days"
+        )
+    else:
+        lift = smallest_detectable_effect(full_spec, design=design)
+        first = (
+            f"test a bigger change — at least about {lift:.0%}"
+            if lift is not None
+            else "test a bigger change"
+        )
+    do = [
+        first,
+        _unit_bullet(design, context, _block_days_from_context(context)),
+    ]
     if design in ("geo", "switchback"):
         do.append("add more groups before running the test")
-    else:
-        do.append("add more people, or more groups, before running the test")
-    if (context or {}).get("pre_period_data") is True:
+    elif (context or {}).get("pre_period_data") is True:
         do.append("use each person's past behavior to cut noise (CUPED)")
     else:
         do.append(
@@ -1169,6 +1569,10 @@ def fallback_recommendation(
     """
     context = dict(context or {})
     guidance = dict(guidance or {})
+    if "has_sharing_evidence" not in guidance:
+        guidance["has_sharing_evidence"] = bool(
+            sharing_evidence(_user_text(context))
+        )
     breaks = guidance.get("high_risk_breaks") or {}
     choice = choose_design(
         results,
@@ -1181,11 +1585,20 @@ def fallback_recommendation(
     days = spec.get("days")
     runtime = f" for the full {int(days)} days" if days else ""
     risks = _remaining_risks(results, design)
-    check = (
-        "the split of groups is close to 50/50 before reading results"
-        if design != "user_level"
-        else "both groups are the same size before reading results"
-    )
+    groups = groups_word(group_label) or "groups"
+    if design in ("user_level", "cuped"):
+        check = "the split of people is close to 50/50 before reading results"
+    elif design == "geo":
+        check = (
+            f"the split of {groups} is close to 50/50 before reading results"
+        )
+    else:  # switchback: groups over time blocks
+        singular = (
+            groups[:-3] + "y" if groups.endswith("ies") else groups.removesuffix("s")
+        )
+        check = (
+            f"the split of {singular}-days is close to 50/50 before reading results"
+        )
     power_phrase = (
         f"about {round(100 * choice.power)} times out of 100"
         if choice.power is not None
@@ -1217,6 +1630,7 @@ def fallback_recommendation(
                 f"amount of {names} we tested. The least-bad option is "
                 f"{design_name}{runtime} — it catches the effect {power_phrase}."
             )
+            why += _low_power_note(spec, design, choice.power)
             do = _fallback_do(
                 design, risks, unit_bullet, needs_washout, guidance=guidance, days=days
             )
@@ -1231,9 +1645,12 @@ def fallback_recommendation(
             f"problems we tested: on average it lands within about "
             f"{choice.mean_abs_bias:.0f}% of the true effect."
         )
+        why += _low_power_note(spec, design, choice.power)
         do = _fallback_do(
             design, risks, unit_bullet, needs_washout, guidance=guidance, days=days
         )
+    if choice.all_underpowered:
+        why += _why_not_higher_power(spec, design, guidance, group_label)
     return Recommendation(
         design=design,
         title=title,

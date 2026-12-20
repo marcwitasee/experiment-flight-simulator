@@ -372,3 +372,58 @@ def test_spanish_fix_for_a_group_randomized_underpowered_design():
     assert _fix_es(
         "spillover", "breaks_at_smallest", "split whole cities (geo)", None, "city"
     ) == "dividir ciudades enteras"
+
+
+# --------------------------------------------------------- settings formatting
+def test_format_setting_whole_numbers_and_decimals():
+    from experiment_flight_sim.labels import format_setting
+
+    for value, expected in [
+        (28, "28"),
+        (28.0, "28"),
+        ("28.0", "28"),
+        (50000.0, "50000"),
+        ("50000", "50000"),
+        (0.3, "0.3"),
+        ("0.30", "0.3"),
+        (0.05, "0.05"),
+        (0.5, "0.5"),
+        (3.25, "3.25"),
+        ("not simulated", "not simulated"),
+        (None, ""),
+    ]:
+        assert format_setting(value) == expected, value
+
+
+def test_report_settings_lines_show_whole_numbers_as_integers():
+    context = {
+        "business_type": "food delivery",
+        "change": "raise delivery fee",
+        "metric": "orders",
+        "metric_unit": "orders per week",
+        "baseline": 0.8,
+        "baseline_period": "week",
+        "minimum_effect_pct": 3.0,
+        "duration_days": 28.0,
+        "n_users": 50000.0,
+        "n_groups": 20.0,
+        "group_label": "city",
+        "interference": ["shared_supply"],
+    }
+    rec = {
+        "design": "switchback",
+        "title": "Take turns by city, switching every 7 days",
+        "why": "Riders share drivers.",
+        "do": ["fix the end date in advance"],
+        "check": "the split of city-days is close to 50/50",
+    }
+    _, _, table, guards, designs = _inputs()
+    for lang in ("en", "es"):
+        text = plain_report_markdown(
+            context, rec, table, guards, designs,
+            best_block_days=7, lang=lang,
+        )
+        assert "28.0" not in text
+        assert "50000.0" not in text
+        assert "20.0" not in text
+        assert "3.0%" not in text

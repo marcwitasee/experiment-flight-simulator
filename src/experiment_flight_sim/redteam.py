@@ -48,7 +48,9 @@ from experiment_flight_sim.redteam_score import (
     BROKE,
     COULDN_T_SCORE,
     HELD,
+    MEMORY_ERROR_MESSAGE,
     TOO_NOISY,
+    is_memory_error,
     score_row,
 )
 from experiment_flight_sim.summary import high_risk_breaks
@@ -257,6 +259,7 @@ class AttackIdea:
     brief: str
     how_to_detect: str = ""
     procedure_fix: str = ""
+    target_design: str = ""
 
 
 @dataclass
@@ -299,7 +302,25 @@ class RedTeamReport:
         return self.status == "ok"
 
     def valid_attacks(self) -> list[AttackResult]:
-        return [attack for attack in self.attacks if attack.status == "valid"]
+        return [attack for attack in self.unique_attacks() if attack.status == "valid"]
+
+    def unique_attacks(self) -> list[AttackResult]:
+        """Attacks with duplicate rows collapsed (same slug or normalized title).
+
+        Proposals are deduplicated before writing/scoring; this keeps the
+        display from ever rendering a row twice for the same attack, even for
+        a report built by hand or from an older run. The first row wins.
+        """
+        seen: set[str] = set()
+        out: list[AttackResult] = []
+        for attack in self.attacks:
+            keys = {attack.idea.slug, normalize_attack_title(attack.idea.title)}
+            keys.discard("")
+            if keys & seen:
+                continue
+            seen |= keys
+            out.append(attack)
+        return out
 
     def baseline_for(self, design: str | None) -> dict[str, Any] | None:
         """The no-failure row for ``design``, or None when it was not kept."""
@@ -311,7 +332,7 @@ class RedTeamReport:
     def metrics(self) -> pd.DataFrame:
         """Raw metrics: one row per (valid attack, real design)."""
         rows: list[dict[str, Any]] = []
-        for attack in self.attacks:
+        for attack in self.unique_attacks():
             if attack.status != "valid":
                 continue
             for row in attack.rows:
@@ -590,6 +611,25 @@ def _normalize_slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.strip().lower()).strip("_")
 
 
+def normalize_attack_title(text: object) -> str:
+    """Lowercase, punctuation and whitespace stripped: the duplicate title key."""
+    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+
+
+def normalize_attack_mechanism(text: object) -> str:
+    """Lowercase, punctuation and whitespace stripped: the duplicate mechanism key."""
+    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+
+
+def _duplicate_attack_key(
+    title: str, mechanism: str, target_design: str
+) -> tuple[str, tuple[str, str]]:
+    return (
+        normalize_attack_title(title),
+        (normalize_attack_mechanism(mechanism), target_design.strip().lower()),
+    )
+
+
 def _library_duplicate(slug: str, title: str, mechanism: str) -> str | None:
     """Name of the library failure this proposal duplicates, or None."""
     if slug in _LIBRARY_SLUGS or slug in _normalize_slugs(FAILURE_LABELS.values()):
@@ -656,13 +696,14 @@ def build_propose_messages(
 
 
 def parse_attacks(
-    payload: Any, limit: int = MAX_IDEAS
+    payload: Any, limit: int = MAX_IDEAS, target_design: str | None = None
 ) -> tuple[list[AttackIdea], list[dict[str, str]]]:
-    """Keep only well-formed, non-library attack proposals.
+    """Keep only well-formed, non-library, non-duplicate attack proposals.
 
     Returns ``(ideas, rejected)`` where ``rejected`` lists ``{"slug"/"title",
-    "reason"}`` for proposals dropped for duplicating a library failure or
-    failing schema checks.
+    "reason"}`` for proposals dropped for duplicating a library failure, a
+    duplicate proposal (same normalized title, or same failure mechanism for
+    the same target design — the first one is kept), or failing schema checks.
     """
     if isinstance(payload, Mapping):
         raw_attacks = payload.get("attacks")
@@ -674,6 +715,8 @@ def parse_attacks(
     ideas: list[AttackIdea] = []
     rejected: list[dict[str, str]] = []
     seen: set[str] = set()
+    seen_titles: set[str] = set()
+    seen_mechanisms: set[tuple[str, str]] = set()
 
     def reject(raw: Any, reason: str) -> None:
         label = ""
@@ -710,6 +753,15 @@ def parse_attacks(
         if duplicate is not None:
             reject(raw, f"duplicates library failure {duplicate!r}")
             continue
+        target = str(
+            raw.get("target_design") or raw.get("design") or target_design or ""
+        ).strip()
+        title_key, mechanism_key = _duplicate_attack_key(title, mechanism, target)
+        if title_key in seen_titles or mechanism_key in seen_mechanisms:
+            reject(raw, "duplicate attack")
+            continue
+        seen_titles.add(title_key)
+        seen_mechanisms.add(mechanism_key)
         if not re.fullmatch(r"[a-z][a-z0-9_]*", intensity_key.strip()):
             reject(raw, "intensity_key must be snake_case")
             continue
@@ -752,6 +804,7 @@ def parse_attacks(
                     " ".join(procedure_fix.split())
                     if isinstance(procedure_fix, str) else ""
                 ),
+                target_design=target,
             )
         )
     return ideas, rejected
@@ -841,7 +894,9 @@ def propose_attacks(
     ideas, rejected = _complete_parsed(
         nexus,
         messages,
-        parse=lambda text: parse_attacks(extract_json(text), limit=limit),
+        parse=lambda text: parse_attacks(
+            extract_json(text), limit=limit, target_design=recommended_design
+        ),
         log=log,
         step="Red team: propose",
         max_tokens=PROPOSE_MAX_TOKENS,
@@ -868,7 +923,9 @@ def propose_attacks(
                         ),
                     },
                 ],
-                parse=lambda text: parse_attacks(extract_json(text), limit=limit),
+                parse=lambda text: parse_attacks(
+            extract_json(text), limit=limit, target_design=recommended_design
+        ),
                 log=log,
                 step="Red team: propose (retry)",
                 max_tokens=PROPOSE_MAX_TOKENS,
@@ -895,7 +952,9 @@ def propose_attacks(
     retry_ideas, retry_rejected = _complete_parsed(
         nexus,
         [*messages, {"role": "user", "content": PROPOSE_EMPTY_RETRY_NOTE}],
-        parse=lambda text: parse_attacks(extract_json(text), limit=limit),
+        parse=lambda text: parse_attacks(
+            extract_json(text), limit=limit, target_design=recommended_design
+        ),
         log=log,
         step="Red team: propose (retry)",
         max_tokens=PROPOSE_MAX_TOKENS,
@@ -1069,6 +1128,8 @@ def proposal_model(log: Any) -> str | None:
 
 def plain_failure_status(error: str | None) -> str:
     """Plain-language status for an attack that was not scored (no jargon)."""
+    if is_memory_error(error):
+        return MEMORY_ERROR_MESSAGE
     text = (error or "").lower()
     if "moves_results" in text:
         return "Attack didn't change anything"
@@ -1126,9 +1187,10 @@ def plain_summary(report: RedTeamReport, design_label: str | None = None) -> str
     the recommended design are "blind spots — things to monitor during your
     test", not verdicts on the design.
     """
-    total = len(report.attacks)
+    unique = report.unique_attacks() if hasattr(report, "unique_attacks") else report.attacks
+    total = len(unique)
     label = design_label or report.recommended_design or "the recommended design"
-    scored = [attack for attack in report.attacks if attack.status == "valid"]
+    scored = [attack for attack in unique if attack.status == "valid"]
     baseline_for = getattr(report, "baseline_for", None)
     baseline = baseline_for(report.recommended_design) if callable(baseline_for) else None
     broke = 0

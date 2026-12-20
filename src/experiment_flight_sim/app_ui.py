@@ -40,7 +40,11 @@ from experiment_flight_sim.intake import (
     n_users_note,
     to_simulation_spec,
 )
-from experiment_flight_sim.labels import PROBLEM_TITLES, design_title
+from experiment_flight_sim.labels import (
+    PROBLEM_TITLES,
+    design_title,
+    format_setting,
+)
 from experiment_flight_sim.nexus import NexusClient
 from experiment_flight_sim.plan import plan as run_plan
 from experiment_flight_sim.recommend import (
@@ -56,6 +60,7 @@ from experiment_flight_sim.redteam import (
     redteam_timings,
     run_red_team,
 )
+from experiment_flight_sim.redteam_score import friendly_note
 from experiment_flight_sim.report import plain_report_markdown
 from experiment_flight_sim.results_view import (
     catch_rate_sentence,
@@ -950,6 +955,9 @@ def main() -> None:
         recommend_log = RoutingLog()
         recommend_context = {
             **intake_context,
+            # The user's own messages (all of them): the only evidence allowed
+            # for an "eligible" / eligibility-filter claim in the card (#10).
+            "user_text": " ".join(user_messages),
             "plan_notes": plan_notes,
             "plan_rationale": plan_result.rationale,
             "block_sweep": block_sweep_context,
@@ -1154,15 +1162,27 @@ def main() -> None:
             return spec.get(key) if failure in simulated_failures else "not simulated"
 
         settings_rows = [
-            ("Days", spec.get("days")),
-            ("People", spec.get("n_users")),
-            ("Groups", spec.get("n_regions")),
-            ("Split", spec.get("split")),
-            ("Spillover leak (default)", _default_value("spillover", "spillover_leak")),
-            ("Peeking looks (default)", _default_value("peeking", "peek_daily")),
-            ("Carryover (default)", _default_value("carryover", "carryover")),
-            ("SRM loss (default)", _default_value("srm", "srm_loss")),
-            ("Seed", DEFAULT_SEED),
+            ("Days", format_setting(spec.get("days"))),
+            ("People", format_setting(spec.get("n_users"))),
+            ("Groups", format_setting(spec.get("n_regions"))),
+            ("Split", format_setting(spec.get("split"))),
+            (
+                "Spillover leak (default)",
+                format_setting(_default_value("spillover", "spillover_leak")),
+            ),
+            (
+                "Peeking looks (default)",
+                format_setting(_default_value("peeking", "peek_daily")),
+            ),
+            (
+                "Carryover (default)",
+                format_setting(_default_value("carryover", "carryover")),
+            ),
+            (
+                "SRM loss (default)",
+                format_setting(_default_value("srm", "srm_loss")),
+            ),
+            ("Seed", format_setting(DEFAULT_SEED)),
         ]
         # Plain strings throughout: "not simulated" next to numbers would make
         # Arrow coerce the Value column to text with a warning.
@@ -1391,7 +1411,10 @@ def main() -> None:
     st.button("Run red team", width="content", on_click=_request_red_team)
     if redteam_report is not None:
         if redteam_report.status != "ok":
-            st.info(f"Red team unavailable: {redteam_report.reason or 'no attacks'}")
+            st.info(
+                "Red team unavailable: "
+                f"{friendly_note(redteam_report.reason) or 'no attacks'}"
+            )
         else:
             headline = redteam_headline(
                 redteam_report,
@@ -1489,6 +1512,8 @@ def main() -> None:
                         ]
                     ].copy()
                     raw["design"] = raw["design"].map(DESIGN_LABELS)
+                    # #7: never show a raw "MemoryError: ..." note to users.
+                    raw["note"] = raw["note"].map(friendly_note)
                     raw.columns = [
                         "Attack",
                         "Design",
@@ -1501,7 +1526,9 @@ def main() -> None:
                     st.markdown("**Raw results per attack and design**")
                     st.dataframe(raw, width="stretch", hide_index=True)
                 rejected = [
-                    a for a in redteam_report.attacks if a.status == "rejected"
+                    a
+                    for a in redteam_report.unique_attacks()
+                    if a.status == "rejected"
                 ]
                 if rejected:
                     st.markdown("**Rejected attacks (error detail)**")
@@ -1511,7 +1538,8 @@ def main() -> None:
                                 {
                                     "Attack": attack.idea.title,
                                     "Attempts": attack.attempts,
-                                    "Reason": attack.error or "validation failed",
+                                    "Reason": friendly_note(attack.error)
+                                    or "validation failed",
                                 }
                                 for attack in rejected
                             ]

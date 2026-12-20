@@ -455,7 +455,7 @@ def test_ours_arm_runs_scripted_intake_and_recommend():
             "ignore the first day after each switch (washout)",
             "fix the end date in advance and don't stop early",
         ],
-        "check": "the split of cities is close to 50/50",
+        "check": "the split of city-days is close to 50/50",
         "remaining_risks": [],
     }
     fake = bb.RecordingNexus(bb.FakeNexus(turns=turns, plan=plan, recommendation=recommendation))
@@ -750,7 +750,7 @@ def test_review_proposing_a_different_design_keeps_the_original_card():
             "split customers 50/50 between the two versions",
             "run the test for 28 days",
         ],
-        "check": "the split is even",
+        "check": "the split of customers is close to 50/50",
         "remaining_risks": [],
     }
     review = {
@@ -762,7 +762,7 @@ def test_review_proposing_a_different_design_keeps_the_original_card():
             "why": "Customers share drivers (spillover), so splitting people 50/50 would "
             "underestimate the lift; alternating whole cities keeps it close.",
             "do": ["fix the end date in advance and don't stop early"],
-            "check": "the split of cities is close to 50/50",
+            "check": "the split of city-days is close to 50/50",
             "remaining_risks": [],
         },
     }
@@ -807,7 +807,7 @@ def test_review_wording_only_revision_is_adopted_and_scored():
             "ignore the first day after each switch (washout)",
             "run the test for 28 days",
         ],
-        "check": "the split of cities is close to 50/50",
+        "check": "the split of city-days is close to 50/50",
         "remaining_risks": [],
     }
     review = {
@@ -823,7 +823,7 @@ def test_review_wording_only_revision_is_adopted_and_scored():
                 "ignore the first day after each switch (washout)",
                 "fix the end date in advance and don't stop early",
             ],
-            "check": "the split of cities is close to 50/50",
+            "check": "the split of city-days is close to 50/50",
             "remaining_risks": [],
         },
     }
@@ -851,7 +851,7 @@ def test_review_kept_when_revised_card_missing():
             "split customers 50/50 between the two versions",
             "run the test",
         ],
-        "check": "the split is even",
+        "check": "the split of customers is close to 50/50",
         "remaining_risks": [],
     }
     review = {"verdict": "revise", "issues": ["something"], "revised": None}

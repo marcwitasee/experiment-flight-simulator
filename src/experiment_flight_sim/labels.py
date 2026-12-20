@@ -6,6 +6,39 @@ page never shows internal design IDs.
 
 from __future__ import annotations
 
+import math
+
+
+def format_setting(value: object) -> str:
+    """Display a setting value: whole numbers as integers, others with decimals.
+
+    ``28.0`` shows as ``28``; ``0.30`` shows as ``0.3``; non-numeric text
+    (e.g. ``"not simulated"``) is kept as given.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return str(value)
+        if value.is_integer():
+            return str(int(value))
+        return f"{value:.10g}"
+    text = str(value).strip()
+    try:
+        number = float(text)
+    except ValueError:
+        return text
+    if not math.isfinite(number):
+        return text
+    if number.is_integer():
+        return str(int(number))
+    return f"{number:.10g}"
+
+
 DESIGN_TITLES: dict[str, str] = {
     "user_level": "Split people",
     "switchback": "Take turns by region",

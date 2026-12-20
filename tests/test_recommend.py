@@ -1,13 +1,18 @@
 """Offline tests for the Recommend step (no network, fake OpenAI-style client)."""
 
 import json
+import math
 from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 
 from experiment_flight_sim import RoutingLog
-from experiment_flight_sim.analytic import smallest_detectable_effect
+from experiment_flight_sim.analytic import (
+    needed_duration_weeks,
+    smallest_detectable_effect,
+    user_level_power,
+)
 from experiment_flight_sim.intake import SIMULATION_DEFAULTS
 from experiment_flight_sim.nexus import NexusClient
 from experiment_flight_sim.recommend import (
@@ -20,6 +25,7 @@ from experiment_flight_sim.recommend import (
     build_messages,
     build_review_messages,
     card_rule_violations,
+    choose_design,
     cuped_power_eligible,
     fallback_recommendation,
     parse_recommendation,
@@ -127,7 +133,7 @@ VALID = {
         "fix the end date in advance",
         "skip the first day after each switch",
     ],
-    "check": "the split of cities is close to 50/50",
+    "check": "the split of city-days is close to 50/50",
     "remaining_risks": ["carryover"],
 }
 
@@ -143,7 +149,7 @@ def test_parse_recommendation_accepts_valid_payload():
         "fix the end date in advance",
         "skip the first day after each switch",
     ]
-    assert parsed["check"] == "the split of cities is close to 50/50"
+    assert parsed["check"] == "the split of city-days is close to 50/50"
     assert parsed["remaining_risks"] == ["carryover"]
 
 
@@ -657,7 +663,7 @@ CUPED_CARD = {
         "randomize only customers on the latest app version",
         "check the customer split is near 50/50",
     ],
-    "check": "old app versions cannot load the new checkout",
+    "check": "customers on old app versions cannot load the new checkout",
     "remaining_risks": ["srm"],
 }
 
@@ -702,7 +708,10 @@ def test_s11_cuped_is_allowed_on_power_grounds_with_pre_period_data():
         _s11_results(),
         nexus=_fake_nexus(json.dumps(CUPED_CARD)),
         preferred_design="user_level",
-        context={"pre_period_data": True},
+        context={
+            "pre_period_data": True,
+            "user_text": "only customers on the latest app version can get the new checkout",
+        },
     )
     assert rec.source == "model"
     assert rec.design == "cuped"
@@ -738,7 +747,10 @@ def test_cuped_is_not_chosen_when_only_the_srm_row_favours_it():
     results.loc[
         (results["design"] == "user_level") & (results["failure"] == "srm"), "bias_pct"
     ] = 160.0
-    context = {"pre_period_data": True}
+    context = {
+        "pre_period_data": True,
+        "user_text": "only customers on the latest app version can get the new checkout",
+    }
 
     rec = recommend(
         SPEC,
@@ -880,14 +892,16 @@ def test_all_underpowered_skips_the_broken_cluster_design():
     text = _card_text(rec)
     assert "too small to detect" in rec.title.lower()
     assert "too small to detect" in rec.why.lower()
-    # Concrete fixes: smallest lift at 80% power, more people/groups, CUPED
-    # (no pre-period data stated -> "if you have past data"), duration line.
+    # Concrete fixes: the two analytic numbers (weeks to 80% power and the
+    # smallest reliable lift), a bigger-change first Do bullet, and CUPED
+    # (no pre-period data stated -> "if you have past data").
     lift = smallest_detectable_effect(SMALL_SPEC)
     assert lift is not None and f"{lift:.0%}" in text
     assert "reliably detect" in text
-    assert "add more people" in text
+    assert "over a year" in text
+    assert "80%" in text
+    assert rec.do[0].lower().startswith("test a bigger change")
     assert "if you have past data" in text
-    assert "running twice as long" in text
     assert "(power)" in text
     _assert_plain_language(rec)
 
@@ -905,17 +919,24 @@ def test_all_underpowered_with_no_high_risk_break_picks_most_powered():
         {"user_level": "underpowered", "switchback": "underpowered"},
         {"user_level": "never_breaks", "switchback": "breaks_past"},
     )
+    sharing = {"user_text": "Customers share drivers across the city."}
     guidance = build_guidance(
         results, crash=crash, risk_ratings=HIGH_SPILLOVER, spec=SMALL_SPEC,
+        context=sharing,
     )
     assert guidance["every_design_broken"] is False
-    rec = fallback_recommendation(SMALL_SPEC, results, guidance=guidance)
+    assert guidance["has_sharing_evidence"] is True
+    rec = fallback_recommendation(
+        SMALL_SPEC, results, context=sharing, guidance=guidance
+    )
     assert rec.design == "switchback"
     assert rec.too_small is True
     assert "too small to detect" in rec.title.lower()
 
     # Same pick from the results alone when no crash table is available.
-    assert fallback_recommendation(SMALL_SPEC, results).design == "switchback"
+    assert fallback_recommendation(
+        SMALL_SPEC, results, context=sharing
+    ).design == "switchback"
 
 
 def test_one_powered_design_that_holds_wins_and_no_too_small_branch():
@@ -1005,6 +1026,7 @@ def test_model_card_picking_a_broken_design_is_rejected():
         "recommended_design": "user_level",
         "title": "Split people",
         "do": ["split people 50/50 between the two versions", "fix the end date in advance"],
+        "check": "the split of people is close to 50/50",
     }
     rec = recommend(
         SMALL_SPEC,
@@ -1037,10 +1059,8 @@ def test_build_messages_includes_the_guidance():
     assert payload["guidance"]["smallest_detectable_lift"]["geo"] > (
         payload["guidance"]["smallest_detectable_lift"]["user_level"]
     )
-    assert payload["guidance"]["double_duration_power"]["geo"] is None
-    assert payload["guidance"]["double_duration_power"]["user_level"][1] > (
-        payload["guidance"]["double_duration_power"]["user_level"][0]
-    )
+    assert payload["guidance"]["needed_duration_weeks"]["geo"] == "over a year"
+    assert payload["guidance"]["needed_duration_weeks"]["user_level"] == "over a year"
     assert payload["guidance"]["groups"] == 20
 
 
@@ -1053,8 +1073,9 @@ def test_recommend_prompt_states_the_small_volume_rules():
     assert "Never recommend a design that appears in that map" in prompt
     assert "No tested design holds up" in prompt
     assert "lead the title and why with that in plain words" in prompt
-    assert "smallest lift this test can catch" in prompt
-    assert "running twice as long would raise the chance" in prompt
+    assert '"smallest_detectable_lift"' in prompt
+    assert '"needed_duration_weeks"' in prompt
+    assert "over a year" in prompt
     assert "adding more groups is the main lever" in prompt
     # The rules stay general: no scenario, industry or group-count specifics.
     for word in ("restaurant", "SaaS", "company", "1,200", "15,000"):
@@ -1074,7 +1095,7 @@ P2_USER_CARD = {
     "why": "Splitting people keeps the answer close: it catches a 3% lift "
     "**92 times out of 100**.",
     "do": ["split people 50/50 between the two versions", "fix the end date in advance"],
-    "check": "both groups are the same size before reading results",
+    "check": "the split of customers is close to 50/50 before reading results",
     "remaining_risks": [],
 }
 
@@ -1174,15 +1195,22 @@ def test_card_format_retries_a_fourth_do_bullet_then_falls_back():
     assert len(calls) == 1 and rec.source == "model"
 
 
-def test_too_small_card_keeps_the_duration_line_in_why_not_do():
-    """Rule 1 on the too-small branch: the running-longer line belongs in
-    why. The first card puts it in do and is retried; the corrected card is
-    adopted as the model card."""
+def test_too_small_card_requires_length_line_and_bigger_change_first_bullet():
+    """5d: when the needed length is more than 3x the current test, the why
+    gives the two analytic numbers and the first Do bullet recommends a
+    bigger change. A card missing them is retried once; a compliant card is
+    adopted."""
+    from experiment_flight_sim.analytic import needed_duration_weeks
+
     results = _small_results({"user_level": 0.31})
     crash = _small_crash(
         {"user_level": "underpowered"}, {"user_level": "breaks_past"}
     )
     guidance = _p2_guidance(results, crash=crash, spec=SMALL_SPEC)
+    weeks = needed_duration_weeks(SMALL_SPEC)
+    assert weeks is not None and (not math.isfinite(weeks) or weeks > 12)
+    lift = smallest_detectable_effect(SMALL_SPEC)
+    assert lift is not None
     bad = {
         "recommended_design": "user_level",
         "title": "Too small to detect the lift",
@@ -1191,21 +1219,22 @@ def test_too_small_card_keeps_the_duration_line_in_why_not_do():
         "do": [
             "split people 50/50 between the two versions",
             "add more people, or more groups, before running the test",
-            "running twice as long would raise the chance of spotting your "
-            "lift from 61% to 89% (power)",
+            "if you have past data on the same people, use it to cut noise (CUPED)",
         ],
-        "check": "both groups are the same size before reading results",
+        "check": "the split of customers is close to 50/50 before reading results",
         "remaining_risks": [],
     }
     fixed = {
         **bad,
+        "why": bad["why"]
+        + f" The smallest lift it can reliably detect is about {lift:.0%}; to "
+        "have an 80% chance of catching a lift this size, the test would need "
+        "over a year (power).",
         "do": [
+            f"test a bigger change — at least about {lift:.0%}",
             "split people 50/50 between the two versions",
-            "add more people, or more groups, before running the test",
             "if you have past data on the same people, use it to cut noise (CUPED)",
         ],
-        "why": bad["why"] + " Running twice as long would raise the chance of "
-        "spotting your lift from 61% to 89% (power).",
     }
     nexus, calls = _scripted_nexus(json.dumps(bad), json.dumps(fixed))
     rec = recommend(
@@ -1213,10 +1242,47 @@ def test_too_small_card_keeps_the_duration_line_in_why_not_do():
         nexus=nexus, context=P2_CONTEXT, guidance=guidance,
     )
     assert len(calls) == 2
-    assert "belongs in why" in calls[1][-1]["content"]
+    retry_note = calls[1][-1]["content"]
+    assert "over a year" in retry_note
+    assert "first Do bullet" in retry_note
     assert rec.source == "model"
-    assert "running twice as long" in rec.why.lower()
-    assert not any("twice as long" in item.lower() for item in rec.do)
+    assert "over a year" in rec.why
+    assert rec.do[0].lower().startswith("test a bigger change")
+
+
+def test_too_small_card_recommends_running_longer_when_within_three_times():
+    """5d: when the needed length is at most 3x the current test, the first
+    Do bullet is running longer with the number of weeks."""
+    from experiment_flight_sim.analytic import needed_duration_weeks
+
+    spec = {
+        **SIMULATION_DEFAULTS,
+        "n_users": 60_000,
+        "n_regions": 20,
+        "days": 28,
+        "true_effect": 0.02,
+    }
+    weeks = needed_duration_weeks(spec)
+    assert weeks is not None and math.isfinite(weeks)
+    assert weeks * 7 <= 3 * spec["days"]
+    results = _small_results({"user_level": 0.30})
+    crash = _small_crash(
+        {"user_level": "underpowered"}, {"user_level": "never_breaks"}
+    )
+    guidance = _p2_guidance(results, crash=crash, spec=spec)
+    rec = fallback_recommendation(
+        spec, results, context=P2_CONTEXT, guidance=guidance
+    )
+    assert rec.too_small is True
+    assert rec.do[0].lower().startswith("run the test")
+    assert "weeks" in rec.do[0].lower()
+    assert f"about {math.ceil(weeks)} weeks" in rec.why
+    lift = smallest_detectable_effect(spec)
+    assert lift is not None and f"{lift:.0%}" in rec.why
+    assert card_rule_violations(
+        _as_parsed(rec), designs=["user_level"], spec=spec,
+        context=P2_CONTEXT, guidance=guidance, results=results,
+    ) == []
 
 
 def test_do_bullets_must_name_the_randomization_unit():
@@ -1274,7 +1340,7 @@ def test_do_bullets_must_name_the_randomization_unit():
     )
     assert len(calls) == 1 and rec.source == "model"
 
-    # "eligible" with no recorded rollout limit is a violation.
+    # "eligible" with no user mention of an eligibility limit is a violation.
     eligible = {**P2_USER_CARD, "do": [
         "split people 50/50 between the two versions",
         "randomize only eligible customers",
@@ -1285,10 +1351,12 @@ def test_do_bullets_must_name_the_randomization_unit():
         nexus=nexus, context=P2_CONTEXT, guidance=guidance,
     )
     assert len(calls) == 2 and rec.source == "fallback"
-    assert 'say "eligible" only when' in (rec.fallback_reason or "")
+    assert 'say "eligible" or describe an eligibility filter only when' in (
+        rec.fallback_reason or ""
+    )
 
-    # With a recorded rollout limit (the srm rating's why names one), the
-    # same card passes.
+    # Model-written notes (an srm rating's why, the interference note) do NOT
+    # count as the user's own words.
     rollout_guidance = _p2_guidance(
         results,
         risk_ratings={
@@ -1298,11 +1366,20 @@ def test_do_bullets_must_name_the_randomization_unit():
             }
         },
     )
-    assert rollout_guidance["may_say_eligible"] is True
+    assert rollout_guidance["may_say_eligible"] is False
+
+    # Only the user's own messages mentioning eligibility / only some
+    # customers qualifying allow the same card.
+    user_context = {
+        **P2_CONTEXT,
+        "user_text": "only customers on the latest app version can get the change",
+    }
+    user_guidance = _p2_guidance(results, context=user_context)
+    assert user_guidance["may_say_eligible"] is True
     nexus, calls = _scripted_nexus(json.dumps(eligible))
     rec = recommend(
         P2_SPEC, ["user_level", "geo"], ["none", "spillover"], results,
-        nexus=nexus, context=P2_CONTEXT, guidance=rollout_guidance,
+        nexus=nexus, context=user_context, guidance=user_guidance,
     )
     assert len(calls) == 1 and rec.source == "model"
 
@@ -1326,7 +1403,7 @@ def test_switchback_card_must_say_the_washout_when_lingering_is_plausible():
             "alternate whole cities, switching every 7 days",
             "fix the end date in advance",
         ],
-        "check": "the split of cities is close to 50/50",
+        "check": "the split of city-days is close to 50/50",
         "remaining_risks": ["carryover"],
     }
     nexus, calls = _scripted_nexus(
@@ -1598,10 +1675,551 @@ def test_recommend_prompt_states_the_card_rules():
         ]["content"].split()
     )
     assert 'At most 3 "do" bullets' in prompt
-    assert "the running-longer line goes in" in prompt
+    assert "the FIRST \"do\" bullet" in prompt
     assert "must name what the recommended design randomizes" in prompt
-    assert 'Say "eligible" only when the setup actually limits' in prompt
+    assert 'Say "eligible" or describe any eligibility filter only when' in prompt
+    assert 'The "check" line must name the chosen design' in prompt
     assert "ignore the first day after each switch (washout)" in prompt
     assert "never says \"daily\" unless daily checking was" in prompt
     assert "how often the test catches the effect once" in prompt
     assert "Never state an assumed default intensity as a fact" in prompt
+
+
+# ------------------------------------ check-line unit and eligibility (#10)
+_CHECK_CARDS = {
+    "user_level": {
+        "do": ["split people 50/50 between the two versions"],
+        "good": [
+            "the split of customers is close to 50/50 before reading results",
+            "both groups of users are the same size before reading results",
+        ],
+        "bad": [
+            "both groups are the same size before reading results",
+            "the split of cities is close to 50/50 before reading results",
+            "the split of city-days is close to 50/50 before reading results",
+        ],
+    },
+    "geo": {
+        "do": ["split whole cities 50/50 between the two versions"],
+        "good": [
+            "the split of cities is close to 50/50 before reading results",
+            "whole cities are balanced 50/50 before reading results",
+        ],
+        "bad": [
+            "the split of users is close to 50/50 before reading results",
+            "the split of city-days is close to 50/50 before reading results",
+            "the split of people is close to 50/50 before reading results",
+        ],
+    },
+    "switchback": {
+        "do": ["alternate whole cities, switching every 7 days"],
+        "good": [
+            "the split of city-days is close to 50/50 before reading results",
+            "the split of cities in each block is close to 50/50",
+        ],
+        "bad": [
+            "the split of cities is close to 50/50 before reading results",
+            "the split of user-days is close to 50/50 before reading results",
+            "both groups are the same size before reading results",
+        ],
+    },
+}
+
+
+_CHECK_CARDS["cuped"] = _CHECK_CARDS["user_level"]
+
+
+def _check_card(design, check):
+    spec = _CHECK_CARDS[design]
+    return {
+        "recommended_design": design,
+        "title": "A short title",
+        "why": "A plain why sentence.",
+        "do": list(spec["do"]),
+        "check": check,
+        "remaining_risks": [],
+    }
+
+
+@pytest.mark.parametrize("design", sorted(_CHECK_CARDS))
+def test_check_line_must_name_the_chosen_designs_unit_only(design):
+    context = {"group_label": "city"}
+    for check in _CHECK_CARDS[design]["good"]:
+        assert card_rule_violations(
+            _check_card(design, check),
+            designs=[design], spec=P2_SPEC, context=context, guidance={},
+        ) == [], check
+    for check in _CHECK_CARDS[design]["bad"]:
+        violations = card_rule_violations(
+            _check_card(design, check),
+            designs=[design], spec=P2_SPEC, context=context, guidance={},
+        )
+        assert any("Check line" in item for item in violations), check
+
+
+def test_fallback_check_lines_name_each_designs_own_unit():
+    cases = [
+        ("user_level", {"user_level": 0.92}, "people"),
+        ("geo", {"geo": 0.85}, "cities"),
+        ("switchback", {"switchback": 0.85}, "city-days"),
+    ]
+    for design, powers, word in cases:
+        results = _small_results(powers)
+        rec = fallback_recommendation(P2_SPEC, results, context=P2_CONTEXT)
+        assert rec.design == design
+        assert word in rec.check
+        assert card_rule_violations(
+            _as_parsed(rec), designs=[design], spec=P2_SPEC,
+            context=P2_CONTEXT, guidance={},
+        ) == [], rec.check
+
+
+@pytest.mark.parametrize(
+    "user_text",
+    [
+        "only some customers can get the new checkout",
+        "customers on the latest app version are eligible",
+        "we are rolling out to a subset of users",
+        "not everyone qualifies for the change",
+    ],
+)
+def test_eligibility_words_are_allowed_when_the_user_said_so(user_text):
+    context = {**P2_CONTEXT, "user_text": user_text}
+    guidance = _p2_guidance(_small_results({"user_level": 0.92}), context=context)
+    assert guidance["may_say_eligible"] is True
+    card = {
+        **P2_USER_CARD,
+        "do": [
+            "split people 50/50 between the two versions",
+            "randomize only eligible customers",
+        ],
+    }
+    assert card_rule_violations(
+        card, designs=["user_level"], spec=P2_SPEC, context=context,
+        guidance=guidance,
+    ) == []
+
+
+@pytest.mark.parametrize(
+    "model_note_context",
+    [
+        {"interference_note": "some users are eligible for the rollout"},
+        {"user_messages": []},
+        {"user_text": "we will test a new checkout button"},
+    ],
+)
+def test_model_notes_or_unrelated_words_do_not_allow_eligible(model_note_context):
+    context = {**P2_CONTEXT, **model_note_context}
+    guidance = _p2_guidance(
+        _small_results({"user_level": 0.92}),
+        context=context,
+        risk_ratings={
+            "srm": {"level": "high", "why": "only reaches eligible app versions"}
+        },
+    )
+    assert guidance["may_say_eligible"] is False
+    card = {
+        **P2_USER_CARD,
+        "do": [
+            "split people 50/50 between the two versions",
+            "randomize only eligible customers",
+        ],
+    }
+    violations = card_rule_violations(
+        card, designs=["user_level"], spec=P2_SPEC, context=context,
+        guidance=guidance,
+    )
+    assert any("eligibility filter" in item for item in violations)
+
+
+# ----------------------------- underpowered pick by no-failure power (#23)
+UNDER_SPEC = {**SIMULATION_DEFAULTS, "n_users": 2_000, "n_regions": 5}
+
+
+def _underpowered_card(design, check, spec=UNDER_SPEC):
+    lift = smallest_detectable_effect(spec, design=design)
+    card = _check_card(design, check)
+    if lift is not None:
+        card["why"] = (
+            "A plain why sentence. "
+            f"The smallest lift it can reliably detect is about {lift:.0%}; "
+            "to have an 80% chance of catching a lift this size, the test "
+            "would need over a year (power)."
+        )
+        card["do"] = [f"test a bigger change — at least about {lift:.0%}"] + card["do"]
+    else:
+        card["why"] = (
+            "A plain why sentence. With this many groups, running longer "
+            "barely helps — adding more groups is the main lever."
+        )
+        card["do"] = ["test a bigger change"] + card["do"]
+    return card
+
+
+SHARING_CONTEXT = {
+    **P2_CONTEXT,
+    "user_text": "Customers share drivers across the city.",
+}
+
+
+def _underpowered_guidance(
+    powers, *, spillover_verdicts=None, risk_ratings=None, context=SHARING_CONTEXT
+):
+    results = _small_results(powers)
+    crash = _small_crash(
+        {design: "underpowered" for design in powers},
+        spillover_verdicts or {design: "never_breaks" for design in powers},
+    )
+    guidance = build_guidance(
+        results,
+        crash=crash,
+        risk_ratings=risk_ratings,
+        spec=UNDER_SPEC,
+        context=context,
+    )
+    return results, guidance
+
+
+def test_underpowered_card_must_pick_the_highest_no_failure_power_allowed_design():
+    powers = {"user_level": 0.10, "switchback": 0.18, "geo": 0.04}
+    results, guidance = _underpowered_guidance(powers)
+    assert guidance["all_underpowered"] is True
+    assert guidance["high_risk_breaks"] == {}
+    assert guidance["power_by_design"] == powers
+
+    high = _underpowered_card("switchback", "the split of city-days is close to 50/50")
+    assert card_rule_violations(
+        high, designs=list(powers), spec=UNDER_SPEC, context=P2_CONTEXT,
+        guidance=guidance, results=results,
+    ) == []
+
+    for lower, check in [
+        ("user_level", "the split of customers is close to 50/50"),
+        ("geo", "the split of cities is close to 50/50"),
+    ]:
+        card = _underpowered_card(lower, check)
+        violations = card_rule_violations(
+            card, designs=list(powers), spec=UNDER_SPEC, context=P2_CONTEXT,
+            guidance=guidance, results=results,
+        )
+        assert any("higher power with no failure" in item for item in violations), lower
+
+    # The model card naming the lower-power design is retried once, then the
+    # deterministic fallback picks choose_design's highest-power design.
+    low_card = _underpowered_card("user_level", "the split of customers is close to 50/50")
+    nexus, calls = _scripted_nexus(json.dumps(low_card), json.dumps(low_card))
+    rec = recommend(
+        UNDER_SPEC, list(powers), ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 2
+    assert rec.source == "fallback"
+    assert rec.design == "switchback"
+
+
+def test_underpowered_pick_excludes_only_high_rated_red_breaks():
+    powers = {"user_level": 0.10, "switchback": 0.18, "geo": 0.04}
+    high_spillover = {"spillover": {"level": "high", "why": "drivers are shared"}}
+
+    # ⚠️ "breaks past X%" in a HIGH column does not exclude switchback.
+    results, guidance = _underpowered_guidance(
+        powers,
+        spillover_verdicts={
+            "user_level": "breaks_past",
+            "switchback": "breaks_past",
+            "geo": "never_breaks",
+        },
+        risk_ratings=high_spillover,
+    )
+    assert guidance["high_risk_breaks"] == {}
+    card = _underpowered_card("switchback", "the split of city-days is close to 50/50")
+    assert card_rule_violations(
+        card, designs=list(powers), spec=UNDER_SPEC, context=P2_CONTEXT,
+        guidance=guidance, results=results,
+    ) == []
+
+    # ❌ "breaks at the smallest amount" in a HIGH column excludes switchback;
+    # user_level is then the highest-power allowed design.
+    results, guidance = _underpowered_guidance(
+        powers,
+        spillover_verdicts={
+            "user_level": "never_breaks",
+            "switchback": "breaks_at_smallest",
+            "geo": "never_breaks",
+        },
+        risk_ratings=high_spillover,
+    )
+    assert guidance["high_risk_breaks"] == {"switchback": ["spillover"]}
+    user_card = _underpowered_card("user_level", "the split of customers is close to 50/50")
+    assert card_rule_violations(
+        user_card, designs=list(powers), spec=UNDER_SPEC, context=P2_CONTEXT,
+        guidance=guidance, results=results,
+    ) == []
+    geo_card = _underpowered_card("geo", "the split of cities is close to 50/50")
+    assert any(
+        "higher power with no failure" in item
+        for item in card_rule_violations(
+            geo_card, designs=list(powers), spec=UNDER_SPEC, context=P2_CONTEXT,
+            guidance=guidance, results=results,
+        )
+    )
+
+
+# ------------------------------- check-line conditions from user words only
+@pytest.mark.parametrize(
+    "check, condition_word",
+    [
+        ("customers on old app versions can't get the change", "app version"),
+        ("the split of customers on new phones is close to 50/50", "phone"),
+        ("customers whose email passes spam filters are balanced", "spam"),
+        ("the split of eligible customers is close to 50/50", "eligible"),
+    ],
+)
+def test_check_line_cannot_name_conditions_absent_from_user_words(
+    check, condition_word
+):
+    context = {"group_label": "city", "user_text": "we will test a new checkout button"}
+    guidance = _p2_guidance(_small_results({"user_level": 0.92}), context=context)
+    card = _check_card("user_level", check)
+    violations = card_rule_violations(
+        card, designs=["user_level"], spec=P2_SPEC, context=context,
+        guidance=guidance,
+    )
+    assert any("user's own messages do not mention" in item for item in violations)
+
+    allowed_context = {
+        **context,
+        "user_text": f"we will test it on {condition_word}",
+    }
+    allowed_guidance = _p2_guidance(
+        _small_results({"user_level": 0.92}), context=allowed_context
+    )
+    assert card_rule_violations(
+        card, designs=["user_level"], spec=P2_SPEC, context=allowed_context,
+        guidance=allowed_guidance,
+    ) == []
+
+
+def test_check_line_conditions_ignore_model_written_notes():
+    context = {
+        "group_label": "city",
+        "interference_note": "old app versions can't load the change",
+        "user_text": "we will test a new checkout button",
+    }
+    guidance = _p2_guidance(
+        _small_results({"user_level": 0.92}),
+        context=context,
+        risk_ratings={"srm": {"level": "high", "why": "old app versions miss it"}},
+    )
+    card = _check_card("user_level", "customers on old app versions can't get the change")
+    violations = card_rule_violations(
+        card, designs=["user_level"], spec=P2_SPEC, context=context,
+        guidance=guidance,
+    )
+    assert any("user's own messages do not mention" in item for item in violations)
+
+
+# ------------------------------- length line whenever power < 0.8 (5d)
+@pytest.mark.parametrize(
+    "n_users, days, effect",
+    [
+        (60_000, 28, 0.02),   # needed length within 3x the current test
+        (2_000, 28, 0.03),    # never reaches 80% power: over a year
+    ],
+)
+def test_too_small_card_length_line_and_first_bullet_follow_analytic(
+    n_users, days, effect
+):
+    spec = {
+        **SIMULATION_DEFAULTS,
+        "n_users": n_users,
+        "n_regions": 5,
+        "days": days,
+        "true_effect": effect,
+    }
+    weeks = needed_duration_weeks(spec)
+    lift = smallest_detectable_effect(spec)
+    assert weeks is not None and lift is not None
+    results = _small_results({"user_level": 0.30})
+    crash = _small_crash(
+        {"user_level": "underpowered"}, {"user_level": "never_breaks"}
+    )
+    guidance = build_guidance(
+        results, crash=crash, spec=spec, context=P2_CONTEXT
+    )
+    rec = fallback_recommendation(
+        spec, results, context=P2_CONTEXT, guidance=guidance
+    )
+    assert rec.too_small is True
+    if not math.isfinite(weeks) or weeks > 52:
+        assert "over a year" in rec.why
+    else:
+        assert f"about {math.ceil(weeks)} weeks" in rec.why
+    assert f"{lift:.0%}" in rec.why
+    assert "80%" in rec.why
+    within_three = math.isfinite(weeks) and weeks * 7 <= 3 * days
+    if within_three:
+        assert rec.do[0].lower().startswith("run the test")
+        assert "weeks" in rec.do[0].lower()
+    else:
+        assert rec.do[0].lower().startswith("test a bigger change")
+    assert card_rule_violations(
+        _as_parsed(rec), designs=["user_level"], spec=spec,
+        context=P2_CONTEXT, guidance=guidance, results=results,
+    ) == []
+
+
+def test_length_line_shown_when_power_is_below_80_but_not_too_small():
+    spec = {
+        **SIMULATION_DEFAULTS,
+        "n_users": 50_000,
+        "n_regions": 20,
+        "days": 28,
+        "true_effect": 0.02,
+    }
+    assert 0.5 <= user_level_power(spec) < 0.8
+    results = _small_results({"user_level": 0.70})
+    guidance = build_guidance(results, spec=spec, context=P2_CONTEXT)
+    rec = fallback_recommendation(
+        spec, results, context=P2_CONTEXT, guidance=guidance
+    )
+    assert rec.too_small is False
+    assert "too small to detect" not in rec.title.lower()
+    weeks = needed_duration_weeks(spec)
+    lift = smallest_detectable_effect(spec)
+    assert weeks is not None and lift is not None
+    assert f"about {math.ceil(weeks)} weeks" in rec.why
+    assert f"{lift:.0%}" in rec.why
+    assert "80%" in rec.why
+    assert card_rule_violations(
+        _as_parsed(rec), designs=["user_level"], spec=spec,
+        context=P2_CONTEXT, guidance=guidance, results=results,
+    ) == []
+
+
+def test_low_power_card_without_length_line_is_retried_once():
+    spec = {
+        **SIMULATION_DEFAULTS,
+        "n_users": 50_000,
+        "n_regions": 20,
+        "days": 28,
+        "true_effect": 0.02,
+    }
+    results = _small_results({"user_level": 0.70})
+    guidance = build_guidance(results, spec=spec, context=P2_CONTEXT)
+    card = {
+        "recommended_design": "user_level",
+        "title": "Split people for the full 28 days",
+        "why": "Splitting people catches a 2% lift **70 times out of 100**.",
+        "do": [
+            "split people 50/50 between the two versions",
+            "fix the end date in advance",
+        ],
+        "check": "the split of customers is close to 50/50",
+        "remaining_risks": [],
+    }
+    violations = card_rule_violations(
+        card, designs=["user_level"], spec=spec, context=P2_CONTEXT,
+        guidance=guidance, results=results,
+    )
+    assert any("below 80% power" in item for item in violations)
+    weeks = needed_duration_weeks(spec)
+    lift = smallest_detectable_effect(spec)
+    fixed = {
+        **card,
+        "why": card["why"]
+        + f" The smallest lift it can reliably detect is about {lift:.0%}; "
+        "to have an 80% chance of catching a lift this size, the test would "
+        f"need about {math.ceil(weeks)} weeks (power).",
+    }
+    assert card_rule_violations(
+        fixed, designs=["user_level"], spec=spec, context=P2_CONTEXT,
+        guidance=guidance, results=results,
+    ) == []
+
+
+# --------- underpowered without sharing evidence keeps the simplest design
+NO_SHARING_CONTEXT = {
+    **P2_CONTEXT,
+    "user_text": "Nothing is shared — customers don't affect each other.",
+}
+
+
+def test_underpowered_without_sharing_evidence_picks_simplest_design():
+    powers = {"user_level": 0.10, "switchback": 0.18, "geo": 0.04}
+    results, guidance = _underpowered_guidance(powers, context=NO_SHARING_CONTEXT)
+    assert guidance["all_underpowered"] is True
+    assert guidance["has_sharing_evidence"] is False
+    choice = choose_design(results, pre_period_data=None, guidance=guidance)
+    assert choice.design == "user_level"
+    rec = fallback_recommendation(
+        UNDER_SPEC, results, context=NO_SHARING_CONTEXT, guidance=guidance
+    )
+    assert rec.design == "user_level"
+    assert rec.too_small is True
+    # Why-not line gives the higher-power design's number.
+    assert "18%" in rec.why
+    assert "no shared resource" in rec.why
+    assert card_rule_violations(
+        _as_parsed(rec), designs=list(powers), spec=UNDER_SPEC,
+        context=NO_SHARING_CONTEXT, guidance=guidance, results=results,
+    ) == []
+
+    base = _underpowered_card("user_level", "the split of customers is close to 50/50")
+    violations = card_rule_violations(
+        base, designs=list(powers), spec=UNDER_SPEC,
+        context=NO_SHARING_CONTEXT, guidance=guidance, results=results,
+    )
+    assert any("why must say why not switchback" in item for item in violations)
+    assert any("18%" in item for item in violations)
+    good = {
+        **base,
+        "why": base["why"]
+        + " Take turns by city would have about a 18% chance to spot it "
+        "(power), but with no shared resource the simpler Split people is "
+        "the right test.",
+    }
+    assert card_rule_violations(
+        good, designs=list(powers), spec=UNDER_SPEC,
+        context=NO_SHARING_CONTEXT, guidance=guidance, results=results,
+    ) == []
+    wrong = _underpowered_card("switchback", "the split of city-days is close to 50/50")
+    violations = card_rule_violations(
+        wrong, designs=list(powers), spec=UNDER_SPEC,
+        context=NO_SHARING_CONTEXT, guidance=guidance, results=results,
+    )
+    assert any("must pick the simplest design" in item for item in violations)
+
+
+def test_underpowered_without_sharing_prefers_cuped_with_pre_period_data():
+    powers = {"user_level": 0.10, "cuped": 0.20, "switchback": 0.18}
+    context = {
+        **P2_CONTEXT,
+        "pre_period_data": True,
+        "user_text": "Customers don't share anything.",
+    }
+    results, guidance = _underpowered_guidance(powers, context=context)
+    assert guidance["has_sharing_evidence"] is False
+    choice = choose_design(results, pre_period_data=True, guidance=guidance)
+    assert choice.design == "cuped"
+    rec = fallback_recommendation(
+        UNDER_SPEC, results, context=context, guidance=guidance
+    )
+    assert rec.design == "cuped"
+    assert card_rule_violations(
+        _as_parsed(rec), designs=list(powers), spec=UNDER_SPEC,
+        context=context, guidance=guidance, results=results,
+    ) == []
+
+
+def test_sharing_evidence_keeps_the_power_ranking_when_underpowered():
+    powers = {"user_level": 0.10, "switchback": 0.18, "geo": 0.04}
+    results, guidance = _underpowered_guidance(powers, context=SHARING_CONTEXT)
+    assert guidance["has_sharing_evidence"] is True
+    choice = choose_design(results, pre_period_data=None, guidance=guidance)
+    assert choice.design == "switchback"
+    rec = fallback_recommendation(
+        UNDER_SPEC, results, context=SHARING_CONTEXT, guidance=guidance
+    )
+    assert rec.design == "switchback"
+    assert "no shared resource" not in rec.why
