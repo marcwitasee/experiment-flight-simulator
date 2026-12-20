@@ -390,6 +390,12 @@ def _headline_detail_es(
                 "todos permanecen en el mismo grupo durante toda la prueba, así "
                 "que un efecto persistente no puede pasar de un grupo a otro",
             )
+        if "keep it in mind" in detail:
+            return (
+                "Probablemente sea un riesgo bajo para ti",
+                "este problema no parece aplicarse a tu configuración, pero "
+                "puede ocurrir igualmente; tenlo en cuenta",
+            )
         return "No se aplica", "este problema no aplica a este diseño"
     return "Resultado", ""
 

@@ -126,9 +126,15 @@ def _sweep_cell(
 ) -> dict[str, object]:
     """One swept problem: where the design breaks, in plain words."""
     if not rows:
+        # The plan left this failure mode out for this setup (e.g. spillover
+        # when nothing is shared). That is not a failure to run: show a
+        # neutral "likely low risk" cell instead of a red can't-run card.
         return _cell(
-            design, problem, "cant_run", None, CANT_RUN_HEADLINE,
-            "this design can't be tested for this problem yet", "",
+            design, problem, "not_applicable", None,
+            "Likely low risk for you",
+            "this problem doesn't seem to apply to your setup — but it can "
+            "still happen, so keep it in mind",
+            "",
         )
     for row in rows:
         note = _note(row)
