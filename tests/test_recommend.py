@@ -1672,7 +1672,8 @@ def _check_card(design, check):
     return {
         "recommended_design": design,
         "title": "A short title",
-        "why": "A plain why sentence.",
+        "why": "A plain why sentence. Running twice as long would raise the "
+        "chance of spotting your lift from 61% to 89% (power).",
         "do": list(spec["do"]),
         "check": check,
         "remaining_risks": [],
@@ -1768,3 +1769,159 @@ def test_model_notes_or_unrelated_words_do_not_allow_eligible(model_note_context
         guidance=guidance,
     )
     assert any("eligibility filter" in item for item in violations)
+
+
+# ----------------------------- underpowered pick by no-failure power (#23)
+def _underpowered_guidance(powers, *, spillover_verdicts=None, risk_ratings=None):
+    results = _small_results(powers)
+    crash = _small_crash(
+        {design: "underpowered" for design in powers},
+        spillover_verdicts or {design: "never_breaks" for design in powers},
+    )
+    guidance = build_guidance(
+        results,
+        crash=crash,
+        risk_ratings=risk_ratings,
+        spec=P2_SPEC,
+        context=P2_CONTEXT,
+    )
+    return results, guidance
+
+
+def test_underpowered_card_must_pick_the_highest_no_failure_power_allowed_design():
+    powers = {"user_level": 0.10, "switchback": 0.18, "geo": 0.04}
+    results, guidance = _underpowered_guidance(powers)
+    assert guidance["all_underpowered"] is True
+    assert guidance["high_risk_breaks"] == {}
+    assert guidance["power_by_design"] == powers
+
+    high = _check_card("switchback", "the split of city-days is close to 50/50")
+    assert card_rule_violations(
+        high, designs=list(powers), spec=P2_SPEC, context=P2_CONTEXT,
+        guidance=guidance, results=results,
+    ) == []
+
+    for lower, check in [
+        ("user_level", "the split of customers is close to 50/50"),
+        ("geo", "the split of cities is close to 50/50"),
+    ]:
+        card = _check_card(lower, check)
+        violations = card_rule_violations(
+            card, designs=list(powers), spec=P2_SPEC, context=P2_CONTEXT,
+            guidance=guidance, results=results,
+        )
+        assert any("higher power with no failure" in item for item in violations), lower
+
+    # The model card naming the lower-power design is retried once, then the
+    # deterministic fallback picks choose_design's highest-power design.
+    low_card = _check_card("user_level", "the split of customers is close to 50/50")
+    nexus, calls = _scripted_nexus(json.dumps(low_card), json.dumps(low_card))
+    rec = recommend(
+        P2_SPEC, list(powers), ["none", "spillover"], results,
+        nexus=nexus, context=P2_CONTEXT, guidance=guidance,
+    )
+    assert len(calls) == 2
+    assert rec.source == "fallback"
+    assert rec.design == "switchback"
+
+
+def test_underpowered_pick_excludes_only_high_rated_red_breaks():
+    powers = {"user_level": 0.10, "switchback": 0.18, "geo": 0.04}
+    high_spillover = {"spillover": {"level": "high", "why": "drivers are shared"}}
+
+    # ⚠️ "breaks past X%" in a HIGH column does not exclude switchback.
+    results, guidance = _underpowered_guidance(
+        powers,
+        spillover_verdicts={
+            "user_level": "breaks_past",
+            "switchback": "breaks_past",
+            "geo": "never_breaks",
+        },
+        risk_ratings=high_spillover,
+    )
+    assert guidance["high_risk_breaks"] == {}
+    card = _check_card("switchback", "the split of city-days is close to 50/50")
+    assert card_rule_violations(
+        card, designs=list(powers), spec=P2_SPEC, context=P2_CONTEXT,
+        guidance=guidance, results=results,
+    ) == []
+
+    # ❌ "breaks at the smallest amount" in a HIGH column excludes switchback;
+    # user_level is then the highest-power allowed design.
+    results, guidance = _underpowered_guidance(
+        powers,
+        spillover_verdicts={
+            "user_level": "never_breaks",
+            "switchback": "breaks_at_smallest",
+            "geo": "never_breaks",
+        },
+        risk_ratings=high_spillover,
+    )
+    assert guidance["high_risk_breaks"] == {"switchback": ["spillover"]}
+    user_card = _check_card("user_level", "the split of customers is close to 50/50")
+    assert card_rule_violations(
+        user_card, designs=list(powers), spec=P2_SPEC, context=P2_CONTEXT,
+        guidance=guidance, results=results,
+    ) == []
+    geo_card = _check_card("geo", "the split of cities is close to 50/50")
+    assert any(
+        "higher power with no failure" in item
+        for item in card_rule_violations(
+            geo_card, designs=list(powers), spec=P2_SPEC, context=P2_CONTEXT,
+            guidance=guidance, results=results,
+        )
+    )
+
+
+# ------------------------------- check-line conditions from user words only
+@pytest.mark.parametrize(
+    "check, condition_word",
+    [
+        ("customers on old app versions can't get the change", "app version"),
+        ("the split of customers on new phones is close to 50/50", "phone"),
+        ("customers whose email passes spam filters are balanced", "spam"),
+        ("the split of eligible customers is close to 50/50", "eligible"),
+    ],
+)
+def test_check_line_cannot_name_conditions_absent_from_user_words(
+    check, condition_word
+):
+    context = {"group_label": "city", "user_text": "we will test a new checkout button"}
+    guidance = _p2_guidance(_small_results({"user_level": 0.92}), context=context)
+    card = _check_card("user_level", check)
+    violations = card_rule_violations(
+        card, designs=["user_level"], spec=P2_SPEC, context=context,
+        guidance=guidance,
+    )
+    assert any("user's own messages do not mention" in item for item in violations)
+
+    allowed_context = {
+        **context,
+        "user_text": f"we will test it on {condition_word}",
+    }
+    allowed_guidance = _p2_guidance(
+        _small_results({"user_level": 0.92}), context=allowed_context
+    )
+    assert card_rule_violations(
+        card, designs=["user_level"], spec=P2_SPEC, context=allowed_context,
+        guidance=allowed_guidance,
+    ) == []
+
+
+def test_check_line_conditions_ignore_model_written_notes():
+    context = {
+        "group_label": "city",
+        "interference_note": "old app versions can't load the change",
+        "user_text": "we will test a new checkout button",
+    }
+    guidance = _p2_guidance(
+        _small_results({"user_level": 0.92}),
+        context=context,
+        risk_ratings={"srm": {"level": "high", "why": "old app versions miss it"}},
+    )
+    card = _check_card("user_level", "customers on old app versions can't get the change")
+    violations = card_rule_violations(
+        card, designs=["user_level"], spec=P2_SPEC, context=context,
+        guidance=guidance,
+    )
+    assert any("user's own messages do not mention" in item for item in violations)

@@ -866,7 +866,11 @@ def test_intake_turn_returns_risk_ratings():
     chat = [{"role": "user", "content": "our couriers are shared across areas"}]
     result = intake_turn(fake, chat, IntakeSession())
     assert result["risk_ratings"] == {
-        "spillover": {"level": "high", "why": "shared couriers"}
+        "spillover": {
+            "level": "high",
+            "why": "shared couriers",
+            "evidence": ["our couriers are shared across areas"],
+        }
     }
 
 
@@ -1191,3 +1195,74 @@ def test_intake_prompt_gates_the_high_spillover_rating():
     prompt = " ".join(INTAKE_SYSTEM_PROMPT.split())
     assert "Rate it high ONLY when the user's own words name" in prompt
     assert "Never invent a shared resource the user did not mention" in prompt
+
+
+# ------------------------------------------- spillover clamp evidence (#24)
+def _high_spillover():
+    return {
+        "spillover": {"level": "high", "why": "the model thinks drivers are shared"},
+        "peeking": {"level": "low", "why": ""},
+    }
+
+
+@pytest.mark.parametrize(
+    "user_text, expected_snippet",
+    [
+        ("Riders compete for the same drivers in each city.", "compete for the same drivers"),
+        (
+            "Customers share couriers and restaurant capacity.",
+            "Customers share couriers and restaurant capacity",
+        ),
+        ("Our warehouse staff and stock are limited across stores.", "warehouse staff"),
+        ("Users in the same company collaborate a lot.", "collaborate a lot"),
+        ("People work together on the same team accounts.", "work together"),
+    ],
+)
+def test_high_spillover_kept_only_when_user_names_a_shared_resource(
+    user_text, expected_snippet
+):
+    from experiment_flight_sim.intake import clamp_spillover_rating, sharing_evidence
+
+    evidence = sharing_evidence(user_text)
+    assert evidence and any(expected_snippet in item for item in evidence)
+    kept = clamp_spillover_rating(_high_spillover(), user_text=user_text)
+    assert kept["spillover"]["level"] == "high"
+    assert kept["spillover"]["evidence"] == evidence
+
+
+@pytest.mark.parametrize(
+    "user_text",
+    [
+        "Nothing is shared — customers don't affect each other.",
+        "Customers don't share drivers.",
+        "We have no shared stock or inventory.",
+        "There is no limited capacity here.",
+        "Customers never compete for staff.",
+        "We don't work together or collaborate.",
+        "Each customer is independent.",
+        "",
+    ],
+)
+def test_high_spillover_downgraded_without_positive_sharing_evidence(user_text):
+    from experiment_flight_sim.intake import (
+        SPILLOVER_DOWNGRADED_WHY,
+        clamp_spillover_rating,
+        sharing_evidence,
+    )
+
+    assert sharing_evidence(user_text) == []
+    clamped = clamp_spillover_rating(_high_spillover(), user_text=user_text)
+    assert clamped["spillover"]["level"] == "medium"
+    assert clamped["spillover"]["why"] == SPILLOVER_DOWNGRADED_WHY
+
+
+def test_spillover_clamp_ignores_model_written_notes_and_keeps_other_ratings():
+    from experiment_flight_sim.intake import clamp_spillover_rating
+
+    ratings = _high_spillover()
+    ratings["interference_note"] = "customers share drivers"  # not user words
+    clamped = clamp_spillover_rating(
+        ratings, user_text="Customers don't affect each other."
+    )
+    assert clamped["spillover"]["level"] == "medium"
+    assert clamped["peeking"] == ratings["peeking"]

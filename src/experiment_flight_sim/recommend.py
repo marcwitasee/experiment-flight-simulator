@@ -147,7 +147,9 @@ once and then replaced):
 - The "check" line must name the chosen design's own randomization unit and
   never another design's: people/users/customers for a plain split, the
   whole groups (user's word) for a cluster split, and group-days or blocks
-  for taking turns (e.g. "the split of city-days is close to 50/50").
+  for taking turns (e.g. "the split of city-days is close to 50/50"). It
+  may only mention conditions the user's own messages mention (app versions,
+  devices, eligibility); never invent one.
 - When recommending taking turns and any lingering effect is plausible
   (carryover rated above none in "guidance"), one bullet must say to ignore
   the first day after each switch (washout).
@@ -294,7 +296,7 @@ Rules:
   imperative bullets (at most 15 words each, no "Do:" prefix); "check" one
   short line on what to check before trusting results (no prefix), naming
   the chosen design's own randomization unit only (people / whole groups /
-  group-days or blocks);
+  group-days or blocks) and only conditions the user's own messages mention;
   "remaining_risks" failure-mode names exactly as given in
   failures_evaluated; body (title + why + do + check) under ~80 words.
 - Card rules (a rewrite that breaks them is not adopted): at most 3 "do"
@@ -790,8 +792,10 @@ def choose_design(
       (#22) — its survival at the illustrative default intensities is not
       evidence;
     - when every design is too small to detect the effect, the pick is the
-      most-powered design without such a break (#23) — the failure rows sit
-      at illustrative default intensities and must not decide the design;
+      most-powered design on the no-failure row without a HIGH-rated ❌
+      "breaks at the smallest amount" break (#23) — a ⚠️ "breaks past X%"
+      does not exclude, and the failure rows sit at illustrative default
+      intensities and must not decide the design;
     - when every design has such a break, the most-powered one is still
       named (least-bad) and ``every_design_broken`` says so.
     """
@@ -853,6 +857,32 @@ def choose_design(
 _TIME_UNIT_WORDS = re.compile(
     r"\b(?:days?|blocks?|turns?|switch(?:es|ing)?|alternat\w*|periods?|weeks?)\b",
     re.IGNORECASE,
+)
+# Case conditions a Check line may only name when the user's own messages do.
+_CHECK_CONDITIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "app versions",
+        re.compile(
+            r"\b(?:app\s+versions?|old\s+app|latest\s+app|new\s+app\s+version|"
+            r"app\s+update|ios|android)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "devices",
+        re.compile(
+            r"\b(?:devices?|phones?|tablets?|browsers?|desktop|mobile|platforms?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "email filters",
+        re.compile(r"\b(?:spam|filters?|inbox)\b", re.IGNORECASE),
+    ),
+    (
+        "eligibility",
+        re.compile(r"\b(?:eligib\w*|qualif\w*|subset|only\s+some)\b", re.IGNORECASE),
+    ),
 )
 
 
@@ -934,6 +964,33 @@ def card_rule_violations(
             "a problem rated likely (high) for this setup, while another design "
             "holds up"
         )
+    # When every design is too small to detect, the pick follows no-failure
+    # power among designs without a HIGH-rated ❌ break (a ⚠️ "breaks past X%"
+    # does not exclude). A card naming a lower-power allowed design is retried
+    # and then falls back to choose_design's pick (#23).
+    if g.get("all_underpowered"):
+        powers = g.get("power_by_design")
+        if not powers and results is not None:
+            powers = _powers_by_design(results)
+        allowed: dict[str, float] = {}
+        for name, value in (powers or {}).items():
+            if name in breaks:
+                continue
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(number):
+                allowed[name] = number
+        chosen_power = allowed.get(design)
+        if chosen_power is not None and allowed:
+            best_design = max(allowed, key=lambda name: (allowed[name], -list(allowed).index(name)))
+            if allowed[best_design] > chosen_power + 1e-9:
+                violations.append(
+                    f"{design} was picked but every design is too small to "
+                    f"detect and {best_design} has higher power with no failure "
+                    f"({allowed[best_design]:.2f} vs {chosen_power:.2f})"
+                )
 
     # 1. Card format: at most 3 "do" bullets; duration line in "why".
     raw_bullets = (
@@ -1037,6 +1094,16 @@ def card_rule_violations(
             'say "eligible" or describe an eligibility filter only when the '
             "user's own messages mention one; this setup has none"
         )
+    # The Check line may not name a case condition the user never mentioned
+    # (app versions, devices, filters, eligibility); model-written notes do
+    # not count as the user's own words.
+    user_words = _user_text(context)
+    for label, pattern in _CHECK_CONDITIONS:
+        if pattern.search(check) and not pattern.search(user_words):
+            violations.append(
+                f"the Check line mentions {label}, which the user's own "
+                "messages do not mention"
+            )
 
     # 3. Washout bullet for taking turns when lingering is plausible (#2).
     carryover = str(g.get("carryover_rating") or "").lower()

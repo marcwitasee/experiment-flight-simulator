@@ -625,31 +625,100 @@ def parse_risk_ratings(value: Any) -> dict[str, dict[str, str]]:
     return out
 
 
-# Generic markers of a shared, limited resource or close collaboration in the
-# user's own words (issue #24: the model may not invent one). Substring match,
-# so "share", "shared", "sharing", "shares" all hit the first marker.
-_SHARING_MARKERS: tuple[str, ...] = (
+# Shared-resource words: the user's own words must name one of these (or a
+# close collaboration) before a HIGH spillover rating is kept (#24). A bare
+# "shared" is not enough — "nothing is shared" must not count.
+_SHARING_RESOURCES: tuple[str, ...] = (
+    "staff",
+    "employee",
+    "worker",
+    "courier",
+    "driver",
+    "stock",
+    "inventory",
+    "supply",
+    "supplies",
+    "capacity",
+    "vehicle",
+    "fleet",
+    "truck",
+    "table",
+    "seat",
+    "slot",
+    "appointment",
+    "server",
+    "kitchen",
+    "restaurant",
+    "warehouse",
+    "equipment",
+    "budget",
+    "bandwidth",
+    "parking",
+    "account",
+    "team",
+    "pool",
+    "machine",
+    "room",
+    "bed",
+    "resource",
+    "location",
+    "place",
+    "neighborhood",
+    "area",
+    "store",
+    "shop",
+    "venue",
+)
+# Words that connect people to that resource (or to each other).
+_SHARING_RELATIONS: tuple[str, ...] = (
     "shar",
     "pool",
     "compete",
-    "collaborat",
-    "capacity",
-    "inventory",
-    "stock",
-    "staff",
-    "vehicle",
-    "fleet",
-    "account",
-    "work together",
+    "limited",
+    "scarce",
+    "same",
+    "common",
+    "together",
+)
+_COLLABORATION_MARKERS: tuple[str, ...] = ("collaborat", "work together")
+_NEGATION = re.compile(
+    r"\b(?:no|not|nothing|never|none|neither|nor|without|"
+    r"don't|doesn't|didn't|isn't|aren't|wasn't|weren't|won't|can't|cannot)\b"
 )
 
 SPILLOVER_DOWNGRADED_WHY = "no shared or limited resource was mentioned"
 
 
+def sharing_evidence(user_text: str) -> list[str]:
+    """User-message clauses that name a shared resource or close collaboration.
+
+    Returns the matched clause text (the user's own words), so a HIGH
+    spillover rating can show exactly what matched. Negated clauses ("nothing
+    is shared", "customers don't share drivers") do not count, and a bare
+    "shared" without a resource does not either.
+    """
+    text = str(user_text or "")
+    clauses = [part.strip() for part in re.split(r"[.!?;:\n—–]+", text)]
+    evidence: list[str] = []
+    for clause in clauses:
+        if not clause:
+            continue
+        low = clause.lower()
+        if _NEGATION.search(low):
+            continue
+        if any(marker in low for marker in _COLLABORATION_MARKERS):
+            evidence.append(clause)
+            continue
+        has_resource = any(resource in low for resource in _SHARING_RESOURCES)
+        has_relation = any(relation in low for relation in _SHARING_RELATIONS)
+        if has_resource and has_relation:
+            evidence.append(clause)
+    return evidence
+
+
 def _mentions_sharing(user_text: str) -> bool:
     """True when the user's own words name sharing or close collaboration."""
-    low = user_text.lower()
-    return any(marker in low for marker in _SHARING_MARKERS)
+    return bool(sharing_evidence(user_text))
 
 
 def clamp_spillover_rating(
@@ -664,7 +733,8 @@ def clamp_spillover_rating(
     collaboration). Otherwise it is downgraded to medium with a plain why.
     Model-written notes (interference, interference_note, shared_resource) are
     deliberately NOT evidence — counting them would let the model bypass the
-    clamp with its own prose.
+    clamp with its own prose. The kept (or downgraded) rating carries an
+    ``evidence`` list with the user-message clauses that matched.
     """
     if not ratings:
         return ratings
@@ -673,9 +743,13 @@ def clamp_spillover_rating(
         return ratings
     if str(spillover.get("level") or "").strip().lower() != "high":
         return ratings
-    if _mentions_sharing(user_text):
-        return ratings
+    evidence = sharing_evidence(user_text)
     out = dict(ratings)  # type: ignore[arg-type]
+    if evidence:
+        kept = dict(spillover)
+        kept["evidence"] = evidence
+        out["spillover"] = kept
+        return out
     out["spillover"] = {
         "level": "medium",
         "why": SPILLOVER_DOWNGRADED_WHY,
