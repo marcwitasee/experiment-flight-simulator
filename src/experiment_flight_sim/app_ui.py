@@ -73,6 +73,7 @@ from experiment_flight_sim.results_view import (
 from experiment_flight_sim.summary import crash_test_summary, guardrails
 from experiment_flight_sim.sweeps import (
     FAILURE_SWEEPS,
+    block_reason,
     break_even,
     sweep_block_days,
     sweep_cells,
@@ -911,18 +912,20 @@ def main() -> None:
     # Recommend step: the design choice must follow them (never a design that
     # breaks at the smallest amount of a likely problem; power decides when
     # everything is too small to detect), and the card text must match.
+    intake_session = st.session_state.get("intake")
+    risk_ratings = (
+        {key: intake_session.risk_rating(key) for key in RISK_KEYS}
+        if intake_session is not None
+        else None
+    )
     crash = crash_test_summary(
         results,
         sweeps,
         DEFAULT_RUNS,
         best_block_days=best_block,
         block_sweep=block_table if not block_table.empty else None,
-    )
-    intake_session = st.session_state.get("intake")
-    risk_ratings = (
-        {key: intake_session.risk_rating(key) for key in RISK_KEYS}
-        if intake_session is not None
-        else None
+        group_label=group_label,
+        risk_ratings=risk_ratings,
     )
 
     recommendation = st.session_state.get("recommendation")
@@ -1190,14 +1193,21 @@ def main() -> None:
                 "Thin vertical lines show the simulation's noise (±2 standard errors): "
                 "a design whose line crosses 0 may not be biased at all."
             )
-            for failure, (param, values) in FAILURE_SWEEPS.items():
+            for failure, (param, _values) in FAILURE_SWEEPS.items():
                 group = sweeps[sweeps["failure"] == failure]
+                if failure == "carryover":
+                    # Only a switchback varies treatment over time; the other
+                    # designs are already "Doesn't apply" in the grid (#19).
+                    group = group[group["design"] == "switchback"]
                 if group.empty:
                     continue
+                # What was actually swept (peeking drops looks beyond the
+                # test length, #12).
+                swept_values = sorted(float(v) for v in group["intensity"].unique())
                 if failure == "peeking":
-                    values_text = ", ".join(str(int(v)) for v in values)
+                    values_text = ", ".join(str(int(v)) for v in swept_values)
                 else:
-                    values_text = ", ".join(f"{float(v) * 100:g}%" for v in values)
+                    values_text = ", ".join(f"{v * 100:g}%" for v in swept_values)
                 param_label = SWEEP_PARAM_LABELS.get(param, param)
                 heading = PROBLEM_TITLES.get(failure, failure)
                 st.markdown(f"**{heading}** — {param_label}: {values_text}")
@@ -1241,7 +1251,7 @@ def main() -> None:
                 ]
                 st.altair_chart(
                     sweep_chart(
-                        sweeps,
+                        group,
                         failure,
                         show_fpr=show_fpr,
                         design_labels=DESIGN_LABELS,
@@ -1286,7 +1296,7 @@ def main() -> None:
             with st.expander("Show table details", expanded=False):
                 st.dataframe(block_display, width="stretch", hide_index=True)
             if best_block is not None:
-                st.caption(f"Recommended block length: {best_block} days.")
+                st.caption(block_reason(block_table, best_block))
             if block_note:
                 st.caption(block_note)
 

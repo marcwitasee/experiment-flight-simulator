@@ -123,7 +123,8 @@ def test_breaks_at_smallest():
     sweeps = make_sweeps(
         ("user_level", "spillover", 0.05, -30.0), ("user_level", "spillover", 0.5, -60.0),
     )
-    table = crash_test_summary(make_grid(("user_level", "none")), sweeps, N_RUNS)
+    grid = make_grid(("user_level", "none"), ("switchback", "none"), ("geo", "none"))
+    table = crash_test_summary(grid, sweeps, N_RUNS)
     row = cell_of(table, "user_level", "spillover")
     assert row["verdict"] == "breaks_at_smallest"
     assert row["icon"] == "❌"
@@ -131,6 +132,68 @@ def test_breaks_at_smallest():
     assert row["headline"] == "Breaks at the smallest amount"
     assert row["detail"] == "even 5% leaking makes it misleading"
     assert row["fix"] == "take turns by region (switchback) or split whole regions (geo)"
+
+
+def test_spillover_fix_names_only_designs_that_were_simulated():
+    """#1/#18: with no switchback or geo in the plan, the fix names neither."""
+    sweeps = make_sweeps(
+        ("user_level", "spillover", 0.05, -30.0), ("user_level", "spillover", 0.5, -60.0),
+    )
+    table = crash_test_summary(make_grid(("user_level", "none")), sweeps, N_RUNS)
+    assert cell_of(table, "user_level", "spillover")["fix"] == ""
+
+    # Only switchback simulated -> only the take-turns option is offered.
+    grid = make_grid(("user_level", "none"), ("switchback", "none"))
+    table = crash_test_summary(grid, sweeps, N_RUNS)
+    assert cell_of(table, "user_level", "spillover")["fix"] == (
+        "take turns by region (switchback)"
+    )
+
+
+def test_spillover_fix_never_names_a_design_blocked_by_a_high_risk():
+    """#30: a design that breaks at the smallest amount of a HIGH-rated risk
+    is not offered as the fix; the other simulated design is."""
+    sweeps = make_sweeps(
+        ("user_level", "spillover", 0.05, -30.0),
+        ("user_level", "spillover", 0.5, -60.0),
+        ("switchback", "spillover", 0.05, -40.0),
+        ("switchback", "spillover", 0.5, -60.0),
+    )
+    grid = make_grid(("user_level", "none"), ("switchback", "none"), ("geo", "none"))
+    high = {"spillover": {"level": "high", "why": "shared couriers"}}
+    table = crash_test_summary(grid, sweeps, N_RUNS, risk_ratings=high)
+    assert cell_of(table, "user_level", "spillover")["fix"] == "split whole regions (geo)"
+    # A medium rating does not block switchback.
+    medium = {"spillover": {"level": "medium", "why": "shared couriers"}}
+    table = crash_test_summary(grid, sweeps, N_RUNS, risk_ratings=medium)
+    assert cell_of(table, "user_level", "spillover")["fix"] == (
+        "take turns by region (switchback) or split whole regions (geo)"
+    )
+
+
+def test_fixes_use_the_scenarios_own_group_word():
+    """#1/#18: cities, not a hardcoded 'region'."""
+    sweeps = make_sweeps(
+        ("user_level", "spillover", 0.05, -30.0),
+        ("user_level", "spillover", 0.5, -60.0),
+    )
+    grid = make_grid(
+        ("user_level", "none", 0.3), ("switchback", "none", 0.3), ("geo", "none", 0.3)
+    )
+    table = crash_test_summary(grid, sweeps, N_RUNS, group_label="city")
+    assert cell_of(table, "user_level", "spillover")["fix"] == (
+        "take turns by city (switchback) or split whole cities (geo)"
+    )
+    for design in ("switchback", "geo"):
+        fix = cell_of(table, design, "none")["fix"]
+        assert fix == "add more cities or test a bigger change"
+        assert "people" not in fix and "CUPED" not in fix
+        assert "region" not in fix
+    # Split-people designs keep the people/CUPED fix.
+    assert "CUPED" in cell_of(table, "user_level", "none")["fix"]
+    # No group word known -> plain "groups", still no "people"/"CUPED".
+    plain = crash_test_summary(grid, sweeps, N_RUNS)
+    assert cell_of(plain, "geo", "none")["fix"] == "add more groups or test a bigger change"
 
 
 def test_breaks_past_uses_break_even_intensity():
@@ -324,9 +387,9 @@ def test_block_sweep_negative_bias_within_limit_works_with_turns():
     assert row["fix"] == ""
 
 
-def test_block_sweep_uses_the_shortest_good_turn_length():
-    # 2-day turns are already within the limit, so 2 (not 7) is the recommendation.
-    block_sweep = block_sweep_table((1, -30.0), (2, -3.0), (7, -1.0))
+def test_block_sweep_picks_the_lowest_bias_turn_length():
+    """#28: lowest bias wins, not the shortest length inside the noise band."""
+    block_sweep = block_sweep_table((1, -34.0), (2, -20.0), (3, -17.0), (7, -2.0))
     table = crash_test_summary(
         make_grid(("switchback", "none")),
         make_sweeps(),
@@ -335,7 +398,7 @@ def test_block_sweep_uses_the_shortest_good_turn_length():
     )
     row = cell_of(table, "switchback", "carryover")
     assert row["verdict"] == "works"
-    assert row["headline"] == "Works with 2-day turns"
+    assert row["headline"] == "Works with 7-day turns"
 
 
 def test_block_sweep_only_affects_switchback_carryover_row():

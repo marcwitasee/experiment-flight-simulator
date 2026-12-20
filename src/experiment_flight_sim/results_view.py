@@ -300,6 +300,16 @@ def crash_test_html(
     )
 
 
+# SRM guardrail card style by the intake's risk rating (#4): the message text
+# is the same, only the colour and icon soften with the rating.
+_SRM_RATING_STYLE: dict[str, tuple[str, str]] = {
+    "high": ("red", "❌"),
+    "medium": ("amber", "⚠️"),
+    "low": ("grey", "ℹ️"),
+    "none": ("grey", "ℹ️"),
+}
+
+
 def guardrail_cards_html(
     guardrails: Sequence[Mapping[str, Any]],
     risk_ratings: Mapping[str, Mapping[str, Any]] | None = None,
@@ -309,8 +319,12 @@ def guardrail_cards_html(
     cards: list[str] = []
     for item in guardrails:
         problem = str(item.get("problem", ""))
-        color = _COLORS["red" if problem == "srm" else "amber"]
-        icon = "❌" if problem == "srm" else "⚠️"
+        if problem == "srm":
+            level = str((ratings.get("srm") or {}).get("level") or "medium").strip().lower()
+            color_key, icon = _SRM_RATING_STYLE.get(level, ("amber", "⚠️"))
+        else:
+            color_key, icon = "amber", "⚠️"
+        color = _COLORS[color_key]
         rating_line = risk_subtitle(ratings.get(problem))
         rating_html = (
             f'<div style="font-size:0.85rem;margin-top:2px;">{_esc(rating_line)}</div>'

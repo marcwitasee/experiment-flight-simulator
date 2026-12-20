@@ -48,7 +48,7 @@ def _inputs():
         sweep_row("user_level", "peeking", 7, 1.9, 0.145, 0.945),
         sweep_row("switchback", "peeking", 7, -1.3, 0.180, 0.940),
     ])
-    table = crash_test_summary(grid, sweeps, N_RUNS, best_block_days=7)
+    table = crash_test_summary(grid, sweeps, N_RUNS, best_block_days=7, group_label="city")
     guards = guardrails(dict(SIMULATION_DEFAULTS), sweeps, N_RUNS, design="switchback")
     context = {
         "business_type": "food delivery",
@@ -115,7 +115,7 @@ def test_english_report_has_all_sections_numbers_and_plain_names():
     assert "❌ Breaks with short turns — shorter turns than 7 days give a misleading answer" in text
     assert "✅ Never breaks — holds up at every amount of leaking we tested (up to 50%)" in text
     # The fix no longer carries raw design IDs.
-    assert "Fix: take turns by region or split whole regions" in text
+    assert "Fix: take turns by city or split whole cities" in text
     assert "(switchback)" not in text and "(geo)" not in text
     # Guardrails and remaining risks.
     assert "1 in 6" in text and "160%" in text and "50/50" in text
@@ -163,7 +163,8 @@ def test_spanish_report_is_spanish_with_numbers_and_no_english_leakage():
     assert "❌ Falla con turnos cortos — turnos más cortos que 7 días" in text
     assert "✅ Nunca falla — se mantiene confiable con cualquier cantidad de filtración" in text
     assert "Solución: cambia cada 7 días y salta el primer día de cada turno" in text
-    assert "Solución: alternar por región o dividir regiones enteras" in text
+    assert "Solución: alternar por ciudad o dividir ciudades enteras" in text
+    assert "región" not in text
     # Spanish recommendation generated from the crash table and guardrails.
     assert "**Alternar por ciudad** (switchback, turnos de 7 días)" in text
     assert "Elegimos Alternar por ciudad porque detecta un efecto real de tu tamaño 88" in text
@@ -356,3 +357,18 @@ def test_report_rejects_unknown_language():
     assert plain_report_markdown(
         context, rec, table, guards, designs, lang="Español"
     ).startswith("# Informe")
+
+
+def test_spanish_fix_for_a_group_randomized_underpowered_design():
+    # #18: geo's "too small" fix is about groups and the change size, in Spanish.
+    from experiment_flight_sim.report import _fix_es
+
+    assert _fix_es(
+        "none", "underpowered", "add more cities or test a bigger change", None, "city"
+    ) == "sumar más ciudades o probar un cambio más grande"
+    assert _fix_es(
+        "none", "underpowered", "add more groups or test a bigger change", None, ""
+    ) == "sumar más grupos o probar un cambio más grande"
+    assert _fix_es(
+        "spillover", "breaks_at_smallest", "split whole cities (geo)", None, "city"
+    ) == "dividir ciudades enteras"

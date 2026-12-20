@@ -15,6 +15,7 @@ from experiment_flight_sim.redteam import (
     redteam_timings,
 )
 from experiment_flight_sim.results_view import (
+    _COLORS,
     catch_rate_sentence,
     column_headers,
     crash_test_caption,
@@ -149,7 +150,9 @@ def test_crash_test_html_has_verdict_colours_fixes_and_legend():
     assert 'class="crash-cell red"' in html
     assert "Breaks at the smallest amount" in html
     assert "even 5% leaking makes it misleading" in html
-    assert "<b>Fix:</b> take turns by region (switchback) or split whole regions (geo)" in html
+    # Only switchback was simulated here (no geo), so the fix names only it.
+    assert "<b>Fix:</b> take turns by region (switchback)" in html
+    assert "split whole regions" not in html
     # switchback spillover never breaks -> green.
     assert 'class="crash-cell green"' in html
     assert "Never breaks" in html
@@ -214,6 +217,43 @@ def test_crash_test_html_renders_the_srm_message_for_the_rating():
     assert "160%" not in html
     # The rating subtitle line is still rendered under the card.
     assert "the app is on one platform · likely LOW for you" in html
+
+
+def test_srm_guardrail_card_colour_follows_the_risk_rating():
+    """#4: high -> red ❌, medium -> amber ⚠️, low/none -> grey ℹ️, same text."""
+    table = _summary()
+    _, sweeps = _frames()
+    text_by_level = {}
+    for level, colour, icon in (
+        ("high", "red", "❌"),
+        ("medium", "amber", "⚠️"),
+        ("low", "grey", "ℹ️"),
+        ("none", "grey", "ℹ️"),
+    ):
+        ratings = {"srm": {"level": level, "why": "old app versions"}}
+        guards = guardrails(
+            dict(SIMULATION_DEFAULTS), sweeps, N_RUNS, risk_ratings=ratings
+        )
+        html = crash_test_html(table, guards, risk_ratings=ratings)
+        srm_card = html[html.index('class="guardrail-card srm"') :]
+        srm_card = srm_card[: srm_card.index("</div></div>") + 12]
+        assert f"background:{_COLORS[colour][0]}" in srm_card, level
+        assert f"{icon} Some people never get the change" in srm_card, level
+        text_by_level[level] = srm_card[srm_card.index("Sample ratio") :]
+    # The rating changes the look, never the message for the same wording.
+    high_msg = next(
+        g["message"]
+        for g in guardrails(
+            dict(SIMULATION_DEFAULTS), sweeps, N_RUNS,
+            risk_ratings={"srm": {"level": "high", "why": "old app versions"}},
+        )
+        if g["problem"] == "srm"
+    )
+    assert high_msg in text_by_level["high"]
+    # Peeking stays amber ⚠️ whatever the SRM rating is.
+    peeking_card = html[html.index('class="guardrail-card peeking"') :]
+    assert "background:#fff0d1" in peeking_card[:200]
+    assert "⚠️ Stopping early when it looks good" in peeking_card
 
 
 def test_crash_test_html_escapes_text():

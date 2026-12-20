@@ -1,10 +1,9 @@
 """Sweeps that sit on top of the engine without changing the contract.
 
 ``sweep_block_days`` answers "how long should switchback blocks be?" when the
-treatment effect lingers (carryover): it simulates several block lengths and
-recommends the shortest one whose bias stays under 5% of the true effect. When
-no block length is unbiased it recommends the least-biased one and returns a
-washout note instead.
+treatment effect lingers (carryover): it simulates the block lengths that give
+every group at least 2 turns of each version and recommends the one with the
+lowest bias. When even that length is biased it returns a washout note instead.
 """
 
 from __future__ import annotations
@@ -36,6 +35,9 @@ from experiment_flight_sim.validation import pass_limits
 _LOG = logging.getLogger(__name__)
 
 BLOCK_OPTIONS = (1, 2, 3, 7)
+# A switchback length is only considered when every group gets at least this
+# many turns of each version: 2 treated + 2 control turns = 4 time blocks.
+TURNS_PER_VERSION = 2
 
 WASHOUT_NOTE = (
     "Some carryover remains at every block length; consider a washout "
@@ -148,6 +150,19 @@ def _sweep_row(args: tuple) -> dict[str, object]:
     }
 
 
+def sweep_values(spec: Mapping[str, object], failure: str) -> tuple[float, ...]:
+    """Intensities to test for ``failure`` under this spec (#12).
+
+    Peeking never tests more looks than the test has days: a 21-day test
+    cannot look 28 times, so intensities above ``days`` are dropped.
+    """
+    _, values = FAILURE_SWEEPS[failure]
+    if failure == "peeking":
+        days = int(spec.get("days") or SIMULATION_DEFAULTS["days"])
+        return tuple(float(v) for v in values if float(v) <= days)
+    return tuple(float(v) for v in values)
+
+
 def _default_intensity(spec: Mapping[str, object], param: str) -> float:
     """The spec's value for a failure knob (the grid cell's intensity)."""
     value = spec.get(param, SIMULATION_DEFAULTS.get(param))
@@ -209,7 +224,8 @@ def _sweep_jobs(
     for failure in failures:
         if failure not in FAILURE_SWEEPS:
             continue
-        param, values = FAILURE_SWEEPS[failure]
+        param = FAILURE_SWEEPS[failure][0]
+        values = sweep_values(spec, failure)
         default = _default_intensity(spec, param)
         for design in designs:
             if not is_simulated(design, failure):
@@ -242,8 +258,11 @@ def sweep_failure(
         )
     if not is_simulated(design, failure):
         raise ValueError(f"cell ({design!r}, {failure!r}) has no real engine plug-in")
-    param, default_values = FAILURE_SWEEPS[failure]
-    chosen = tuple(default_values if values is None else values)
+    param = FAILURE_SWEEPS[failure][0]
+    allowed = sweep_values(spec, failure)
+    chosen = allowed if values is None else tuple(
+        float(v) for v in values if failure != "peeking" or float(v) in allowed
+    )
     rows = [
         _sweep_row((design, failure, dict(spec), param, value, index, n_runs, seed))
         for index, value in enumerate(chosen)
@@ -272,7 +291,8 @@ def sweep_cells(
     for failure in failures:
         if failure not in FAILURE_SWEEPS:
             continue
-        param, values = FAILURE_SWEEPS[failure]
+        param = FAILURE_SWEEPS[failure][0]
+        values = sweep_values(spec, failure)
         default = _default_intensity(spec, param)
         for design in designs:
             if not is_simulated(design, failure):
@@ -310,7 +330,7 @@ def sweep_cells(
     for failure in failures:
         if failure not in FAILURE_SWEEPS:
             continue
-        _, values = FAILURE_SWEEPS[failure]
+        values = sweep_values(spec, failure)
         for design in designs:
             if not is_simulated(design, failure):
                 continue
@@ -378,6 +398,10 @@ def sweep_summary(table: pd.DataFrame) -> list[dict[str, object]]:
     """
     summary: list[dict[str, object]] = []
     for (failure, design), group in table.groupby(["failure", "design"], sort=False):
+        if failure == "carryover" and design != "switchback":
+            # Only a switchback varies treatment over time, so carryover is
+            # neither plotted nor summarised for the other designs (#19).
+            continue
         result = break_even(group)
         param = str(group["param"].iloc[0])
         values = [float(v) for v in group["intensity"]]
@@ -451,7 +475,9 @@ def sweep_block_days(
 ) -> tuple[pd.DataFrame, int | None, str | None]:
     """Switchback x carryover for each block length.
 
-    Only block lengths that fit the test are simulated (days >= 2 x block).
+    Only block lengths that give every group at least ``TURNS_PER_VERSION``
+    turns of each version are simulated: ``days // block >= 2 x 2`` (so 28 days
+    tests 1, 2, 3 and 7 days; 21 days drops 7-day turns).
     When ``grid_results`` contains the switchback x carryover row and the grid
     ran at the default block length (1 day), that row is reused for block 1
     instead of simulating it again. Remaining block lengths run in the same
@@ -459,15 +485,17 @@ def sweep_block_days(
     only one worker is available).
     Returns one row per block length (block_days, bias_pct, power, ci_coverage,
     false_positive_rate, sd_estimate, true_effect, note), the recommended
-    block length — the shortest unbiased one, or the least-biased one when
-    every option is biased — and ``None`` or a note. The note is a washout
-    suggestion in the biased fallback case, or the design's own refusal message
-    when it cannot run the spec at all (then ``best`` is None). "Unbiased" is
-    judged against ``pass_limits`` widened by each row's own Monte Carlo noise
-    (``sd_estimate``).
+    block length — the one with the lowest bias (smallest ``|bias_pct|``; ties
+    go to the shorter length) — and ``None`` or a note. Judging bias inside a
+    Monte Carlo noise band instead would let a clearly biased short block win
+    just because its band is wide (#28). The note is a washout suggestion when
+    even the picked length is outside ``pass_limits`` widened by its own Monte
+    Carlo noise (``sd_estimate``), or the design's own refusal message when it
+    cannot run the spec at all (then ``best`` is None).
     """
     days = int(spec.get("days") or 28)
-    feasible = tuple(b for b in block_options if days >= 2 * b)
+    min_days = 2 * TURNS_PER_VERSION
+    feasible = tuple(b for b in block_options if days // b >= min_days)
     if not feasible:
         empty = pd.DataFrame(
             columns=[
@@ -481,7 +509,12 @@ def sweep_block_days(
                 "note",
             ]
         )
-        return empty, None, "switchback needs at least 2 days"
+        return (
+            empty,
+            None,
+            f"switchback needs at least {min_days} days "
+            f"({TURNS_PER_VERSION} turns of each version)",
+        )
 
     default_block = int(spec.get("block_days", switchback.BLOCK_DAYS))
     reused: dict[int, dict[str, object]] = {}
@@ -524,19 +557,36 @@ def sweep_block_days(
         for block in feasible
     ]
     table = pd.DataFrame(rows)
-    within = [
-        abs(float(bias))
-        < pass_limits(n_runs, sd, true_effect)["bias_max_pct"]
-        for bias, sd, true_effect in zip(
-            table["bias_pct"], table["sd_estimate"], table["true_effect"], strict=True
-        )
-    ]
-    ok = table[within]
-    if len(ok):
-        return table, int(ok["block_days"].min()), None
     finite = table[table["bias_pct"].notna()]
     if finite.empty:
         message = next((str(n) for n in table["note"] if str(n)), "can't run with this setup")
         return table, None, message
-    least_biased = finite.loc[finite["bias_pct"].abs().idxmin()]
-    return table, int(least_biased["block_days"]), WASHOUT_NOTE
+    picked = finite.loc[finite["bias_pct"].abs().idxmin()]
+    best = int(picked["block_days"])
+    within_limit = abs(float(picked["bias_pct"])) < pass_limits(
+        n_runs, picked.get("sd_estimate"), picked.get("true_effect")
+    )["bias_max_pct"]
+    return table, best, None if within_limit else WASHOUT_NOTE
+
+
+def block_reason(table: pd.DataFrame | None, best_block: int | None) -> str:
+    """One-line reason for the recommended block length, shown under the chart.
+
+    Names the rule: lowest bias among the lengths tested, which are exactly
+    those that give every group at least ``TURNS_PER_VERSION`` turns of each
+    version. Empty when there is no recommendation.
+    """
+    if table is None or table.empty or best_block is None:
+        return ""
+    finite = table[table["bias_pct"].notna()]
+    picked = finite[finite["block_days"].astype(int) == int(best_block)]
+    if picked.empty:
+        return ""
+    bias = float(picked.iloc[0]["bias_pct"])
+    lengths = ", ".join(str(int(b)) for b in table["block_days"])
+    return (
+        f"Recommended {int(best_block)}-day turns: lowest bias "
+        f"(about {bias:.0f}% off the real effect) of the lengths tested "
+        f"({lengths} days) — each gives every group at least "
+        f"{TURNS_PER_VERSION} turns of each version."
+    )

@@ -315,14 +315,16 @@ def run_scenario(key: str, nexus: Any) -> dict[str, Any]:
         # exactly as app_ui.py does (small-volume rules: never a design that
         # breaks at the smallest amount of a likely problem; power decides
         # when everything is too small to detect).
+        risk_ratings = {k: session.risk_rating(k) for k in RISK_KEYS}
         crash = crash_test_summary(
             results,
             sweeps,
             N_RUNS,
             best_block_days=best_block,
             block_sweep=block_table if not block_table.empty else None,
+            group_label=str(confirmed.get("group_label") or ""),
+            risk_ratings=risk_ratings,
         )
-        risk_ratings = {k: session.risk_rating(k) for k in RISK_KEYS}
         guidance = build_guidance(
             results,
             crash=crash,

@@ -1214,11 +1214,40 @@ def test_peeking_sweep_heading_uses_plain_words(monkeypatch):
     assert not at.exception
     math = [e for e in at.expander if e.label.startswith("Raw numbers, sweeps")][0]
     math_markdown = "\n".join(m.value for m in math.markdown)
+    # FULL_FIELDS runs a 21-day test, so 28 looks is dropped (#12): the heading
+    # lists exactly what was swept.
     assert (
-        "**Stopping early when it looks good** — number of looks over the test: 2, 4, 7, 14, 28"
+        "**Stopping early when it looks good** — number of looks over the test: 2, 4, 7, 14"
         in math_markdown
     )
+    assert "2, 4, 7, 14, 28" not in math_markdown
     assert "peek_daily" not in math_markdown
+
+
+def test_carryover_sweep_plots_only_switchback_and_states_the_block_rule(fake_nexus):
+    """#19: carryover applies to switchback only; #28: a one-line reason."""
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _start_intake(at)
+    _run_intake_to_results(at)
+
+    assert not at.exception
+    math = [e for e in at.expander if e.label.startswith("Raw numbers, sweeps")][0]
+    specs = [_chart_spec(chart) for chart in _charts(math)]
+    share_specs = [spec for spec in specs if "Share (%)" in spec]
+    # Spillover (both designs) and carryover (switchback only).
+    assert len(share_specs) == 2
+    both = [spec for spec in share_specs if "User-level" in spec]
+    assert len(both) == 1  # spillover still shows both designs
+    carryover = next(spec for spec in share_specs if spec not in both)
+    assert "Switchback" in carryover and "User-level" not in carryover
+    # The block-length recommendation carries its one-line reason.
+    captions = [c.value for c in math.caption]
+    assert any(
+        c.startswith("Recommended ") and "lowest bias" in c
+        and "2 turns of each version" in c
+        for c in captions
+    )
 
 
 def test_llm_switchback_dropped_above_group_cap_skips_block_sweep(monkeypatch):
