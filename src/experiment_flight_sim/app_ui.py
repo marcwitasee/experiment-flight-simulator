@@ -27,6 +27,7 @@ from experiment_flight_sim.charts import (
     raw_results_chart,
     sweep_chart,
 )
+from experiment_flight_sim.demo_examples import available_examples, load_example
 from experiment_flight_sim.designs import switchback
 from experiment_flight_sim.intake import (
     INTERFERENCE_OPTIONS,
@@ -246,9 +247,41 @@ def _reset_experiment() -> None:
         "progress",
         "run_log",
         "redteam_requested",
+        "example",
     ):
         st.session_state.pop(key, None)
     st.session_state["stage"] = "landing"
+
+
+def _load_example(example_id: str) -> None:
+    """Open a pre-computed demo example straight on the results page.
+
+    The snapshot holds a full real run (simulation frames, plan, card, review,
+    routing logs, red team) built by ``scripts/build_demo_examples.py``. No
+    model or simulation calls run on load, so it is instant and works the same
+    on the Cloud deployment.
+    """
+    data = load_example(example_id)
+    _reset_experiment()
+    st.session_state["chat"] = data["chat"]
+    st.session_state["intake"] = data["intake"]
+    st.session_state["intake_log"] = data["intake_log"]
+    st.session_state["intake_context"] = data["intake_context"]
+    st.session_state["spec"] = data["spec"]
+    st.session_state["plan"] = data["plan"]
+    st.session_state["plan_log"] = data["plan_log"]
+    st.session_state["run_log"] = data["run_log"]
+    st.session_state["recommendation"] = data["recommendation"]
+    st.session_state["recommend_log"] = data["recommend_log"]
+    st.session_state["review"] = data["review"]
+    st.session_state["redteam_report"] = data["redteam_report"]
+    st.session_state["redteam_log"] = data["redteam_log"]
+    st.session_state["example"] = data
+    progress = {"plan": True, "simulate": True, "recommend": True}
+    if data["redteam_report"] is not None:
+        progress["redteam"] = True
+    st.session_state["progress"] = progress
+    st.session_state["stage"] = "results"
 
 
 # Page-level styling, injected once per run with st.markdown. The hero has
@@ -536,6 +569,22 @@ def main() -> None:
             st.session_state["stage"] = "intake"
             st.rerun()
         st.caption("Free to try · takes about 2 minutes")
+        examples = available_examples()
+        if examples:
+            st.markdown(
+                "**Or open a pre-computed example** — real results from a full "
+                "run, loaded instantly."
+            )
+            example_cols = st.columns(len(examples))
+            for col, example in zip(example_cols, examples, strict=False):
+                if col.button(
+                    f"📄 {example['label']}",
+                    key=f"example_{example['id']}",
+                    help=example.get("blurb") or None,
+                    width="content",
+                ):
+                    _load_example(example["id"])
+                    st.rerun()
         st.stop()
 
     # ---------------------------------------------------------------- stage 1: intake
@@ -781,6 +830,7 @@ def main() -> None:
                         "progress",
                         "run_log",
                         "redteam_requested",
+                        "example",
                     ):
                         st.session_state.pop(key, None)
                     st.session_state["chat"].append(
@@ -795,6 +845,10 @@ def main() -> None:
     spec = dict(st.session_state["spec"])
     intake_context = st.session_state.get("intake_context") or {}
     group_label = str(intake_context.get("group_label") or "")
+    # A pre-computed demo example (landing-page button): the stored simulation
+    # frames replace the local simulation and the stored plan/card/review/red
+    # team replace the model calls, so the page opens instantly on Cloud too.
+    example = st.session_state.get("example")
 
     # Which long-running stages already finished in this session (cleared when
     # a new setup is confirmed or the experiment is reset). Drives the step
@@ -812,6 +866,13 @@ def main() -> None:
         "</div>",
         unsafe_allow_html=True,
     )
+    if example is not None:
+        run_date = str((example.get("meta") or {}).get("generated_at") or "")[:10]
+        st.caption(
+            "Pre-computed example — a full real run saved on "
+            f"{run_date or 'an earlier date'} (loads instantly; no live "
+            "simulation or model calls). Use **New experiment** to run your own."
+        )
     redteam_report = st.session_state.get("redteam_report")
     redteam_log = st.session_state.get("redteam_log")
     if redteam_report is not None:
@@ -882,34 +943,42 @@ def main() -> None:
     # team button) they return instantly. Time them only on the first pass
     # for this setup and keep that log, so the routing log shows the real
     # simulation seconds instead of ~0 s cache hits.
-    first_simulation = progress.get("simulate") is not True
-    run_log = RoutingLog()
-    with st.spinner("Running simulations…"):
-        with run_log.step("Simulate", model="local Python"):
-            results = _run(spec, designs, failures, DEFAULT_RUNS, DEFAULT_SEED)
-        if plan_result.sweeps:
-            with run_log.step("Sweep", model="local Python"):
-                sweeps = _run_sweeps(
-                    spec,
-                    designs,
-                    tuple(plan_result.sweeps),
-                    DEFAULT_RUNS,
-                    DEFAULT_SEED,
-                    results,
-                )
-        else:
-            sweeps = pd.DataFrame()
-        block_table = pd.DataFrame()
-        best_block = None
-        block_note = None
-        if "switchback" in designs:
-            with run_log.step("Block sweep", model="local Python"):
-                block_table, best_block, block_note = _run_block_sweep(
-                    spec, DEFAULT_RUNS, DEFAULT_SEED, results
-                )
-    progress["simulate"] = True
-    if first_simulation or "run_log" not in st.session_state:
-        st.session_state["run_log"] = run_log
+    if example is not None:
+        results = example["results"]
+        sweeps = example["sweeps"]
+        block_table = example["block_sweep"]
+        best_block = example["best_block"]
+        block_note = example["block_note"]
+        progress["simulate"] = True
+    else:
+        first_simulation = progress.get("simulate") is not True
+        run_log = RoutingLog()
+        with st.spinner("Running simulations…"):
+            with run_log.step("Simulate", model="local Python"):
+                results = _run(spec, designs, failures, DEFAULT_RUNS, DEFAULT_SEED)
+            if plan_result.sweeps:
+                with run_log.step("Sweep", model="local Python"):
+                    sweeps = _run_sweeps(
+                        spec,
+                        designs,
+                        tuple(plan_result.sweeps),
+                        DEFAULT_RUNS,
+                        DEFAULT_SEED,
+                        results,
+                    )
+            else:
+                sweeps = pd.DataFrame()
+            block_table = pd.DataFrame()
+            best_block = None
+            block_note = None
+            if "switchback" in designs:
+                with run_log.step("Block sweep", model="local Python"):
+                    block_table, best_block, block_note = _run_block_sweep(
+                        spec, DEFAULT_RUNS, DEFAULT_SEED, results
+                    )
+        progress["simulate"] = True
+        if first_simulation or "run_log" not in st.session_state:
+            st.session_state["run_log"] = run_log
     run_log = st.session_state["run_log"]
     _show_steps()  # Simulate done, Recommend active
 
@@ -1052,6 +1121,7 @@ def main() -> None:
     nav1, nav2, _ = st.columns([1, 1, 4])
     if nav1.button("Edit setup", width="content"):
         st.session_state["stage"] = "intake"
+        st.session_state.pop("example", None)
         st.session_state.pop("recommendation", None)
         st.session_state.pop("review", None)
         st.session_state.pop("redteam_report", None)

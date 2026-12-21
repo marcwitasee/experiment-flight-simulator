@@ -36,12 +36,21 @@ by cutting the "Show the math" chart tour and one red-team line if needed.
    is the landing page (hero, crash-test grid illustration, four "How it works"
    cards, and the primary **Start crash-testing your experiment** button with
    "Free to try · takes about 2 minutes" underneath).
-2. **Run S1 once as a warm-up** so the Plan/Recommend/review calls are warm and
+2. **Fallback for a slow or flaky live run:** the landing page has
+   **pre-computed example** buttons (S1 delivery fee, S5 B2B SaaS upgrades).
+   They open the full results page instantly from a saved real run in
+   `examples/` (the page says "Pre-computed example — a full real run saved
+   on …"); the routing log, crash test, recommendation, downloads and red
+   team are the genuine stored results. If the live simulation is slow or a
+   model call fails, record Beats 4–6 from the example page and keep the
+   live intake for Beat 3. Regenerate the snapshots with
+   `scripts/build_demo_examples.py`.
+3. **Run S1 once as a warm-up** so the Plan/Recommend/review calls are warm and
    you know the timings. The simulation runs 200 pretend experiments per cell
    and takes roughly 2–3 minutes on Community Cloud (S1 was 185 s in the
    Dec 17 check: Plan ~47 s, Simulate + Sweep + Block sweep ~127 s, Recommend
    ~8 s). Budget a few extra seconds for the review call.
-3. **Confirm the final features are on the deployed build:**
+4. **Confirm the final features are on the deployed build:**
    - The grey line under the recommendation card: `🔎 Checked by a
      second model.` (`review_note_html`; nothing is shown if the
      review call failed). No revised/kept bookkeeping or reasoning;
@@ -51,14 +60,14 @@ by cutting the "Show the math" chart tour and one red-team line if needed.
    - Red team fix suggestions for attacks that broke the design (a suggested
      surviving design with at least 80% power, or "No design both holds up
      and has enough power to detect your effect").
-4. **Browser setup:** 100% zoom (or 110% if recording 1080p), light theme
+5. **Browser setup:** 100% zoom (or 110% if recording 1080p), light theme
    (checked readable on Cloud; dark mode untested), bookmarks bar hidden,
    cursor visible, notifications off. Use a clean window; do not show the
    Streamlit toolbar menus.
-5. **Record in clips**, one per beat, so a slow model call or a typo only
+6. **Record in clips**, one per beat, so a slow model call or a typo only
    costs one clip. Speed up the simulation wait in editing (see "Editing
    notes").
-6. **Benchmark numbers are filled** from the final run
+7. **Benchmark numbers are filled** from the final run
    (`docs/benchmarks/benchmark-comparison-2026-12-20-final.md`); re-check them
    only if the benchmark is rerun. **Do not invent numbers.**
 
@@ -74,7 +83,10 @@ by cutting the "Show the math" chart tour and one red-team line if needed.
 - the four **How it works** cards: **01 · Describe**, **02 · Simulate**,
   **03 · Recommend**, **04 · Red team**;
 - the primary button **Start crash-testing your experiment** (content-width,
-  not full-width) with the caption "Free to try · takes about 2 minutes".
+  not full-width) with the caption "Free to try · takes about 2 minutes";
+- below it, the two **pre-computed example** buttons (Delivery fee · 20
+  cities; B2B SaaS upgrades · 1,200 companies) — leave them visible for a
+  second; they are the fallback if the live run is slow.
 
 Do not click yet — the click is the first move of Beat 3.
 

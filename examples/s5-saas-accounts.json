@@ -1,0 +1,809 @@
+{
+ "meta": {
+  "id": "saas_upgrades",
+  "scenario": "S5",
+  "question": "We sell project-management software to 1,200 companies with about 15,000 users in total. We want to test a new onboarding flow to increase weekly active usage. Users in the same company collaborate a lot. Users are active about 3 days a week. Looking for a 4% lift in 4 weeks.",
+  "label": "B2B SaaS upgrades · 1,200 companies",
+  "blurb": "Shared seats → split whole companies (cluster test)",
+  "generated_at": "2026-12-21T00:21:47+00:00",
+  "branch": "main",
+  "commit": "02f09dd",
+  "n_runs": 200,
+  "seed": 42,
+  "recommend_attempts": 1,
+  "fact_overrides": {},
+  "wall_seconds": 103.5
+ },
+ "chat": [
+  {
+   "role": "assistant",
+   "content": "Hi! Tell me about the experiment you're thinking of running — what change are you considering, and on what metric? I'll ask a few follow-ups, then crash-test designs against simulated failure modes."
+  },
+  {
+   "role": "user",
+   "content": "We sell project-management software to 1,200 companies with about 15,000 users in total. We want to test a new onboarding flow to increase weekly active usage. Users in the same company collaborate a lot. Users are active about 3 days a week. Looking for a 4% lift in 4 weeks."
+  },
+  {
+   "role": "assistant",
+   "content": "Got it: a new onboarding flow for your 1,200 companies (about 15,000 users total), aiming for a 4% lift in weekly active usage — currently about 3 active days per user per week — over a 4-week test. One thing I still need: what is the finest thing the new onboarding flow can be turned on for? Could it be switched on for each individual user separately, only for each company/account as a whole, only for each region or office location, or only for everyone at once?"
+  },
+  {
+   "role": "user",
+   "content": "Each company account — the change goes to whole companies."
+  },
+  {
+   "role": "assistant",
+   "content": "Thanks — so the onboarding flow is switched on company by company, not user by user. That covers everything I need. Here's the setup to confirm:\n\n- Business: B2B SaaS, project-management software sold to companies\n- Change: a new onboarding flow\n- Metric: weekly active usage, measured as active days per user per week\n- Baseline: 3 active days per user per week\n- Minimum effect worth detecting: 4% lift\n- Test length: 28 days\n- Assignment level: whole company accounts (1,200 companies, about 15,000 users total)\n- What users share: teammates within the same company collaborate a lot\n\nConfirm and I'll run the simulation against the failure modes."
+  }
+ ],
+ "intake": {
+  "extracted": {
+   "business_type": "B2B SaaS (project-management software sold to companies)",
+   "change": "a new onboarding flow",
+   "metric": "weekly active usage",
+   "metric_unit": "active days per user per week",
+   "metric_type": "count",
+   "baseline_period": "week",
+   "baseline": 3.0,
+   "minimum_effect_pct": 4.0,
+   "interference": [
+    "shared_account"
+   ],
+   "n_users": 15000,
+   "n_groups": 1200,
+   "n_users_basis": "total",
+   "group_label": "company",
+   "interference_note": "users within the same company collaborate a lot",
+   "duration_days": 28,
+   "target_level": "account"
+  },
+  "declined": [],
+  "conflicts": [],
+  "risk_ratings": {
+   "spillover": {
+    "level": "high",
+    "why": "teammates in the same company collaborate closely"
+   },
+   "srm": {
+    "level": "low",
+    "why": "no rollout or eligibility limits mentioned"
+   },
+   "peeking": {
+    "level": "low",
+    "why": "no early-checking mentioned"
+   },
+   "carryover": {
+    "level": "low",
+    "why": "onboarding is a one-time change"
+   }
+  }
+ },
+ "confirmed": {
+  "business_type": "B2B SaaS (project-management software sold to companies)",
+  "change": "a new onboarding flow",
+  "metric": "weekly active usage",
+  "metric_unit": "active days per user per week",
+  "metric_type": "count",
+  "baseline": 3.0,
+  "baseline_period": "week",
+  "minimum_effect_pct": 4.0,
+  "interference": [
+   "shared_account"
+  ],
+  "interference_note": "users within the same company collaborate a lot",
+  "pre_period_data": null,
+  "target_level": "account",
+  "n_users": 15000,
+  "n_users_basis": "total",
+  "n_groups": 1200,
+  "group_size": 12,
+  "group_label": "company",
+  "duration_days": 28
+ },
+ "spec": {
+  "n_users": 15000,
+  "n_regions": 1200,
+  "days": 28,
+  "baseline": 0.42857142857142855,
+  "true_effect": 0.04,
+  "split": 0.5,
+  "spillover_leak": 0.3,
+  "srm_loss": 0.05,
+  "peek_daily": 7,
+  "novelty_mult": 3.0,
+  "novelty_half_life": 5.0,
+  "carryover": 0.5,
+  "pre_days": 28,
+  "metric_type": "count"
+ },
+ "plan": {
+  "designs": [
+   "geo"
+  ],
+  "failures": [
+   "none",
+   "srm",
+   "peeking"
+  ],
+  "preferred_design": null,
+  "sweeps": [
+   "peeking"
+  ],
+  "rationale": {
+   "designs": "The change is made for a whole company, so the clean comparison is to split whole companies (geo). Splitting individual people would mix treated and control colleagues who share an account, and taking turns by group is meant for a small number of whole regions, not 1,200 companies. CUPED is not used because there is no past behavior on the same users to adjust for.",
+   "failures_included": {
+    "srm": "The onboarding flow may only be shown to users who are new or who go through the onboarding path, so some users in treated companies may never receive it.",
+    "peeking": "Weekly active usage is a natural dashboard metric over a four-week test, so someone may look at weekly results and stop early."
+   },
+   "failures_left_out": {
+    "spillover": "Whole companies are assigned together, so colleagues who share an account are always in the same arm; there is no shared resource across the treated and control companies.",
+    "carryover": "Each company stays in its assigned arm for the full four weeks, so there is no treatment stop during the test for an effect to linger into control."
+   }
+  },
+  "notes": [
+   "The test assigns whole companies, so the effective sample is the number of companies, not individual users.",
+   "The four-week window is treated as the full test; any early weekly checks are covered by the peeking sweep.",
+   "No past behavior on the same users is used, so CUPED is not part of the design.",
+   "The onboarding flow may not reach every user in a treated company, which is why sample-ratio mismatch is included."
+  ],
+  "source": "model",
+  "fallback_reason": null
+ },
+ "results": [
+  {
+   "design": "geo",
+   "failure": "none",
+   "n_runs": 200,
+   "true_effect": 0.04,
+   "mean_estimate": 0.039419,
+   "bias_pct": -1.45,
+   "false_positive_rate": 0.055,
+   "power": 0.65,
+   "ci_coverage": 0.945,
+   "sd_estimate": 0.016937,
+   "runtime_s": 0.63,
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "srm",
+   "n_runs": 200,
+   "true_effect": 0.04,
+   "mean_estimate": 0.092016,
+   "bias_pct": 130.04,
+   "false_positive_rate": 0.85,
+   "power": 1.0,
+   "ci_coverage": 0.115,
+   "sd_estimate": 0.016317,
+   "runtime_s": 0.91,
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "peeking",
+   "n_runs": 200,
+   "true_effect": 0.04,
+   "mean_estimate": 0.03699,
+   "bias_pct": -7.53,
+   "false_positive_rate": 0.095,
+   "power": 0.685,
+   "ci_coverage": 0.95,
+   "sd_estimate": 0.015968,
+   "runtime_s": 1.47,
+   "note": ""
+  }
+ ],
+ "sweeps": [
+  {
+   "design": "geo",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 2.0,
+   "bias_pct": 1.94,
+   "false_positive_rate": 0.07,
+   "power": 0.725,
+   "ci_coverage": 0.93,
+   "sd_estimate": 0.017618,
+   "true_effect": 0.04,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 4.0,
+   "bias_pct": -1.91,
+   "false_positive_rate": 0.065,
+   "power": 0.735,
+   "ci_coverage": 0.985,
+   "sd_estimate": 0.0141,
+   "true_effect": 0.04,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 7.0,
+   "bias_pct": -7.53,
+   "false_positive_rate": 0.095,
+   "power": 0.685,
+   "ci_coverage": 0.95,
+   "sd_estimate": 0.015968,
+   "true_effect": 0.04,
+   "breaks": true,
+   "reasons": [
+    "false positives"
+   ],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 14.0,
+   "bias_pct": -0.35,
+   "false_positive_rate": 0.065,
+   "power": 0.725,
+   "ci_coverage": 0.94,
+   "sd_estimate": 0.017793,
+   "true_effect": 0.04,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 28.0,
+   "bias_pct": 2.08,
+   "false_positive_rate": 0.095,
+   "power": 0.735,
+   "ci_coverage": 0.96,
+   "sd_estimate": 0.016627,
+   "true_effect": 0.04,
+   "breaks": true,
+   "reasons": [
+    "false positives"
+   ],
+   "note": ""
+  }
+ ],
+ "block_sweep": [],
+ "best_block": null,
+ "block_note": null,
+ "recommendation": {
+  "design": "geo",
+  "title": "Split whole companies 50/50 for 4 weeks",
+  "why": "Whole companies keep the answer close (about 1.5% low), but 1,200 companies catch a 4% lift only **65% of the time**; 80% would take over a year; smallest reliable lift is about 4.25%.",
+  "do": [
+   "Test a bigger change — this test reliably catches only about a 4.25% lift.",
+   "Split whole companies 50/50; keep each in its arm all 4 weeks.",
+   "Fix the end date (day 28) in advance; don't stop early."
+  ],
+  "check": "companies split close to 50/50 before reading results; with 7 checks, use a sequential test.",
+  "remaining_risks": [
+   "srm",
+   "peeking"
+  ],
+  "source": "model",
+  "fallback_reason": null,
+  "too_small": false
+ },
+ "review": {
+  "verdict": "revise",
+  "issues": [
+   "The card body runs about 120 words; the format asks for under about 80.",
+   "The bolded key number is the small shortfall, not the 65% catch rate that actually drives the design choice."
+  ],
+  "recommendation": {
+   "design": "geo",
+   "title": "Split whole companies 50/50 for 4 weeks",
+   "why": "Whole companies keep the answer close (about 1.5% low), but 1,200 companies catch a 4% lift only **65% of the time**; 80% would take over a year; smallest reliable lift is about 4.25%.",
+   "do": [
+    "Test a bigger change — this test reliably catches only about a 4.25% lift.",
+    "Split whole companies 50/50; keep each in its arm all 4 weeks.",
+    "Fix the end date (day 28) in advance; don't stop early."
+   ],
+   "check": "companies split close to 50/50 before reading results; with 7 checks, use a sequential test.",
+   "remaining_risks": [
+    "srm",
+    "peeking"
+   ],
+   "source": "model",
+   "fallback_reason": null,
+   "too_small": false
+  },
+  "source": "revised",
+  "reason": null,
+  "disagreement": null
+ },
+ "redteam": {
+  "status": "ok",
+  "recommended_design": "geo",
+  "designs": [
+   "geo"
+  ],
+  "ideas": [
+   {
+    "slug": "cluster_size_imbalance",
+    "title": "One giant company dominates",
+    "mechanism": "A few very large companies account for most of the activity; if one lands in the treated group, the whole comparison reflects that company's behavior rather than the change.",
+    "intensity_key": "top_cluster_multiplier",
+    "default_intensity": 3.0,
+    "brief": "Select the largest regions by total count and multiply their post-period counts by top_cluster_multiplier in the treated arm; this mimics a few huge companies driving the result.",
+    "how_to_detect": "Check the share of total volume from the top 5 regions in each arm and whether the result changes when those regions are dropped.",
+    "procedure_fix": "Stratify the random assignment by company size (pre-period volume) so large companies are balanced across arms.",
+    "target_design": "geo"
+   },
+   {
+    "slug": "regional_outage",
+    "title": "Regional data outage",
+    "mechanism": "A regional data pipeline fails for several days, removing activity from companies in one arm, so the remaining data no longer compares like with like.",
+    "intensity_key": "outage_days",
+    "default_intensity": 5.0,
+    "brief": "Pick a random subset of regions (about 5%) and set their counts to zero for a contiguous block of outage_days days in the treated arm.",
+    "how_to_detect": "Plot daily total counts per region; look for regions with zero or near-zero counts for several consecutive days.",
+    "procedure_fix": "Run a daily ingestion completeness check per region and pause analysis if any region has a gap.",
+    "target_design": "geo"
+   },
+   {
+    "slug": "midtest_instrumentation_change",
+    "title": "Logging change mid-test",
+    "mechanism": "A tracking deploy halfway through adds extra events for companies in one arm, inflating the count metric without any real change in usage.",
+    "intensity_key": "extra_events_per_user",
+    "default_intensity": 0.2,
+    "brief": "From day 14 onward, add extra_events_per_user events per user (Poisson) to treated regions only, mimicking a new event type being logged.",
+    "how_to_detect": "Compare daily event counts by arm around the deploy date; a sudden step up in one arm only is suspicious.",
+    "procedure_fix": "Freeze the event schema during the test and log all instrumentation deploys with dates.",
+    "target_design": "geo"
+   },
+   {
+    "slug": "bot_traffic_burst",
+    "title": "Bot traffic burst",
+    "mechanism": "Automated traffic hits a handful of companies for a few days, adding a large number of events that look like real usage and can land mostly in one arm.",
+    "intensity_key": "bot_burst_multiplier",
+    "default_intensity": 5.0,
+    "brief": "Choose 1-2% of regions at random and multiply their counts by bot_burst_multiplier for a 3-day window; apply only to regions in the treated arm to create a spurious lift.",
+    "how_to_detect": "Look for outlier regions with counts far above their own pre-period and above peers; check the top 1% of regions by daily count.",
+    "procedure_fix": "Pre-register an outlier rule (e.g., exclude regions above 10x their pre-period median) and monitor top-region counts daily.",
+    "target_design": "geo"
+   },
+   {
+    "slug": "staggered_rollout",
+    "title": "Staggered rollout dilutes effect",
+    "mechanism": "The change is rolled out company by company over the first week, so early treated data is actually untreated and the measured lift is smaller than the real one.",
+    "intensity_key": "rollout_delay_days",
+    "default_intensity": 7.0,
+    "brief": "For treated regions, replace the first rollout_delay_days days of post-period counts with control-like counts (remove the treatment effect for those days).",
+    "how_to_detect": "Estimate the daily difference between arms; a ramp-up over the first week instead of a flat step suggests staggered rollout.",
+    "procedure_fix": "Record each company's go-live date and start the measurement window only after all treated companies are live.",
+    "target_design": "geo"
+   }
+  ],
+  "attacks": [
+   {
+    "idea": {
+     "slug": "cluster_size_imbalance",
+     "title": "One giant company dominates",
+     "mechanism": "A few very large companies account for most of the activity; if one lands in the treated group, the whole comparison reflects that company's behavior rather than the change.",
+     "intensity_key": "top_cluster_multiplier",
+     "default_intensity": 3.0,
+     "brief": "Select the largest regions by total count and multiply their post-period counts by top_cluster_multiplier in the treated arm; this mimics a few huge companies driving the result.",
+     "how_to_detect": "Check the share of total volume from the top 5 regions in each arm and whether the result changes when those regions are dropped.",
+     "procedure_fix": "Stratify the random assignment by company size (pre-period volume) so large companies are balanced across arms.",
+     "target_design": "geo"
+    },
+    "status": "valid",
+    "source": "import numpy as np\nimport pandas as pd\n\nINTENSITY_KEY = \"top_cluster_multiplier\"\nGRAIN = \"cluster\"\n\n\ndef apply(data, spec, rng):\n    strength = float(spec.get(INTENSITY_KEY, 3.0))\n    if strength == 0:\n        return data.copy()\n\n    df = data.copy()\n\n    # Rank regions by total expected count over the window.\n    totals = df.groupby(\"cluster_id\")[\"base_rate\"].sum()\n    n_clusters = totals.shape[0]\n    top_k = max(1, int(round(0.01 * n_clusters)))  # a handful of giants\n    top_regions = set(\n        totals.sort_values(ascending=False).head(top_k).index\n    )\n\n    is_top = df[\"cluster_id\"].isin(top_regions).to_numpy()\n    treated = df[\"treated\"].to_numpy() == 1\n    mask = is_top & treated\n\n    # Giant regions in the treated arm get inflated counts.\n    df.loc[mask, \"rate\"] = df.loc[mask, \"base_rate\"] * strength\n\n    return df",
+    "attempts": 2,
+    "checks": {
+     "keeps_columns": true,
+     "no_op_at_zero": true,
+     "runs": true,
+     "moves_results": true
+    },
+    "error": null,
+    "rows": [
+     {
+      "design": "geo",
+      "n_runs": 100,
+      "true_effect": 0.04,
+      "mean_estimate": 0.069167,
+      "bias_pct": 72.92,
+      "false_positive_rate": 0.21,
+      "power": 0.93,
+      "ci_coverage": 0.74,
+      "sd_estimate": 0.020752,
+      "note": "",
+      "runtime_s": 0.4
+     }
+    ]
+   },
+   {
+    "idea": {
+     "slug": "regional_outage",
+     "title": "Regional data outage",
+     "mechanism": "A regional data pipeline fails for several days, removing activity from companies in one arm, so the remaining data no longer compares like with like.",
+     "intensity_key": "outage_days",
+     "default_intensity": 5.0,
+     "brief": "Pick a random subset of regions (about 5%) and set their counts to zero for a contiguous block of outage_days days in the treated arm.",
+     "how_to_detect": "Plot daily total counts per region; look for regions with zero or near-zero counts for several consecutive days.",
+     "procedure_fix": "Run a daily ingestion completeness check per region and pause analysis if any region has a gap.",
+     "target_design": "geo"
+    },
+    "status": "valid",
+    "source": "import numpy as np\nimport pandas as pd\n\nINTENSITY_KEY = \"outage_days\"\nGRAIN = \"cluster\"\n\n\ndef apply(data, spec, rng):\n    outage_days = float(spec.get(INTENSITY_KEY, 5.0))\n    out = data.copy()\n    if outage_days <= 0:\n        return out\n    treated = out[\"treated\"].to_numpy() == 1\n    clusters = out[\"cluster_id\"].to_numpy()\n    days = out[\"day\"].to_numpy()\n    treated_clusters = np.unique(clusters[treated])\n    if len(treated_clusters) == 0:\n        return out\n    n_pick = max(1, int(round(0.05 * len(treated_clusters))))\n    picked = rng.choice(treated_clusters, size=n_pick, replace=False)\n    n_days = int(out[\"n_days\"].iloc[0]) if \"n_days\" in out.columns else int(days.max()) + 1\n    outage = min(int(round(outage_days)), n_days)\n    starts = rng.integers(0, max(1, n_days - outage + 1), size=len(picked))\n    start_map = pd.Series(starts, index=picked)\n    start_arr = out[\"cluster_id\"].map(start_map).fillna(-10**9).to_numpy()\n    mask = treated & (days >= start_arr) & (days < start_arr + outage)\n    out.loc[mask, \"rate\"] = 0.0\n    return out",
+    "attempts": 1,
+    "checks": {
+     "keeps_columns": true,
+     "no_op_at_zero": true,
+     "runs": true,
+     "moves_results": true
+    },
+    "error": null,
+    "rows": [
+     {
+      "design": "geo",
+      "n_runs": 100,
+      "true_effect": 0.04,
+      "mean_estimate": 0.036922,
+      "bias_pct": -7.69,
+      "false_positive_rate": 0.06,
+      "power": 0.68,
+      "ci_coverage": 0.96,
+      "sd_estimate": 0.015354,
+      "note": "",
+      "runtime_s": 0.36
+     }
+    ]
+   },
+   {
+    "idea": {
+     "slug": "midtest_instrumentation_change",
+     "title": "Logging change mid-test",
+     "mechanism": "A tracking deploy halfway through adds extra events for companies in one arm, inflating the count metric without any real change in usage.",
+     "intensity_key": "extra_events_per_user",
+     "default_intensity": 0.2,
+     "brief": "From day 14 onward, add extra_events_per_user events per user (Poisson) to treated regions only, mimicking a new event type being logged.",
+     "how_to_detect": "Compare daily event counts by arm around the deploy date; a sudden step up in one arm only is suspicious.",
+     "procedure_fix": "Freeze the event schema during the test and log all instrumentation deploys with dates.",
+     "target_design": "geo"
+    },
+    "status": "rejected",
+    "source": "import numpy as np\nimport pandas as pd\n\nINTENSITY_KEY = \"extra_events_per_user\"\nGRAIN = \"cluster\"\n\ndef apply(data, spec, rng):\n    strength = float(spec.get(INTENSITY_KEY, 0.2))\n    out = data.copy()\n    if strength == 0:\n        return out\n    start = int(spec.get(\"days\", 28)) // 2\n    mask = (out[\"treated\"].astype(int) == 1) & (out[\"day\"].astype(int) >= start)\n    if mask.any():\n        n = out.loc[mask, \"n_units\"].to_numpy(dtype=float)\n        extra = rng.poisson(strength * np.maximum(n, 1.0))\n        out.loc[mask, \"rate\"] = out.loc[mask, \"rate\"].to_numpy(dtype=float) + extra\n    cols = [\"unit_id\", \"cluster_id\", \"day\", \"treated\", \"rate\"]\n    return out[cols].copy()",
+    "attempts": 3,
+    "checks": {
+     "keeps_columns": true,
+     "no_op_at_zero": true,
+     "runs": true,
+     "moves_results": false
+    },
+    "error": "invalid: attack failed at its default intensity: KeyError: 'n_units'",
+    "rows": []
+   },
+   {
+    "idea": {
+     "slug": "bot_traffic_burst",
+     "title": "Bot traffic burst",
+     "mechanism": "Automated traffic hits a handful of companies for a few days, adding a large number of events that look like real usage and can land mostly in one arm.",
+     "intensity_key": "bot_burst_multiplier",
+     "default_intensity": 5.0,
+     "brief": "Choose 1-2% of regions at random and multiply their counts by bot_burst_multiplier for a 3-day window; apply only to regions in the treated arm to create a spurious lift.",
+     "how_to_detect": "Look for outlier regions with counts far above their own pre-period and above peers; check the top 1% of regions by daily count.",
+     "procedure_fix": "Pre-register an outlier rule (e.g., exclude regions above 10x their pre-period median) and monitor top-region counts daily.",
+     "target_design": "geo"
+    },
+    "status": "valid",
+    "source": "import numpy as np\nimport pandas as pd\n\nINTENSITY_KEY = \"bot_burst_multiplier\"\nGRAIN = \"cluster\"\n\n\ndef apply(data, spec, rng):\n    mult = float(spec.get(INTENSITY_KEY, 5.0))\n    out = data.copy()\n    if mult == 0.0 or mult == 1.0:\n        return out\n    treated = out[\"treated\"].to_numpy() == 1\n    clusters = out[\"cluster_id\"].to_numpy()\n    days = out[\"day\"].to_numpy()\n    treated_clusters = np.unique(clusters[treated])\n    if treated_clusters.size == 0:\n        return out\n    n_pick = max(1, int(round(0.015 * treated_clusters.size)))\n    picked = rng.choice(treated_clusters, size=min(n_pick, treated_clusters.size), replace=False)\n    uniq_days = np.unique(days)\n    n = uniq_days.size\n    if n <= 3:\n        window = uniq_days\n    else:\n        lo = n // 2\n        hi = n - 2\n        if hi <= lo:\n            lo = 0\n        start = int(rng.integers(lo, hi))\n        window = uniq_days[start:start + 3]\n    mask = treated & np.isin(clusters, picked) & np.isin(days, window)\n    out.loc[mask, \"rate\"] = out.loc[mask, \"rate\"] * mult\n    return out",
+    "attempts": 1,
+    "checks": {
+     "keeps_columns": true,
+     "no_op_at_zero": true,
+     "runs": true,
+     "moves_results": true
+    },
+    "error": null,
+    "rows": [
+     {
+      "design": "geo",
+      "n_runs": 100,
+      "true_effect": 0.04,
+      "mean_estimate": 0.102827,
+      "bias_pct": 157.07,
+      "false_positive_rate": 0.75,
+      "power": 1.0,
+      "ci_coverage": 0.23,
+      "sd_estimate": 0.018148,
+      "note": "",
+      "runtime_s": 0.36
+     }
+    ]
+   },
+   {
+    "idea": {
+     "slug": "staggered_rollout",
+     "title": "Staggered rollout dilutes effect",
+     "mechanism": "The change is rolled out company by company over the first week, so early treated data is actually untreated and the measured lift is smaller than the real one.",
+     "intensity_key": "rollout_delay_days",
+     "default_intensity": 7.0,
+     "brief": "For treated regions, replace the first rollout_delay_days days of post-period counts with control-like counts (remove the treatment effect for those days).",
+     "how_to_detect": "Estimate the daily difference between arms; a ramp-up over the first week instead of a flat step suggests staggered rollout.",
+     "procedure_fix": "Record each company's go-live date and start the measurement window only after all treated companies are live.",
+     "target_design": "geo"
+    },
+    "status": "valid",
+    "source": "import numpy as np\nimport pandas as pd\n\nINTENSITY_KEY = \"rollout_delay_days\"\nGRAIN = \"cluster\"\n\n\ndef apply(data, spec, rng):\n    delay = float(spec.get(INTENSITY_KEY, 7.0))\n    out = data.copy()\n    if delay == 0.0:\n        return out\n    day = out[\"day\"].to_numpy()\n    treated = out[\"treated\"].to_numpy() == 1\n    post_start = int(spec.get(\"pre_days\", 0))\n    if post_start > day.max() or post_start < day.min():\n        post_start = int(day.min())\n    mask = treated & (day >= post_start) & (day < post_start + delay)\n    out[\"rate\"] = np.where(mask, out[\"base_rate\"].to_numpy(), out[\"rate\"].to_numpy())\n    return out",
+    "attempts": 1,
+    "checks": {
+     "keeps_columns": true,
+     "no_op_at_zero": true,
+     "runs": true,
+     "moves_results": true
+    },
+    "error": null,
+    "rows": [
+     {
+      "design": "geo",
+      "n_runs": 100,
+      "true_effect": 0.04,
+      "mean_estimate": 0.000937,
+      "bias_pct": -97.66,
+      "false_positive_rate": 0.11,
+      "power": 0.02,
+      "ci_coverage": 0.29,
+      "sd_estimate": 0.015215,
+      "note": "",
+      "runtime_s": 0.3
+     }
+    ]
+   }
+  ],
+  "rejected_ideas": [],
+  "skipped_designs": [],
+  "reason": null,
+  "n_runs": 100,
+  "seed": 42,
+  "source": "model",
+  "baseline_rows": [
+   {
+    "design": "geo",
+    "failure": "none",
+    "n_runs": 200,
+    "true_effect": 0.04,
+    "mean_estimate": 0.039419,
+    "bias_pct": -1.45,
+    "false_positive_rate": 0.055,
+    "power": 0.65,
+    "ci_coverage": 0.945,
+    "sd_estimate": 0.016937,
+    "runtime_s": 0.63,
+    "note": ""
+   }
+  ],
+  "timings": {
+   "invent": 7.015,
+   "write": 54.988,
+   "check": 7.371,
+   "score": 1.424,
+   "total": 76.304
+  }
+ },
+ "logs": {
+  "intake": [
+   {
+    "step": "Parse",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 1.652,
+    "prompt_tokens": 2813,
+    "completion_tokens": 1135,
+    "total_tokens": 3948,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Parse",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 1.308,
+    "prompt_tokens": 3116,
+    "completion_tokens": 544,
+    "total_tokens": 3660,
+    "status": "ok",
+    "error": null
+   }
+  ],
+  "plan": [
+   {
+    "step": "Plan",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 7.592,
+    "prompt_tokens": 1494,
+    "completion_tokens": 5628,
+    "total_tokens": 7122,
+    "status": "ok",
+    "error": null
+   }
+  ],
+  "run": [
+   {
+    "step": "Simulate",
+    "model": "local Python",
+    "seconds": 3.283,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "total_tokens": null,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Sweep",
+    "model": "local Python",
+    "seconds": 5.138,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "total_tokens": null,
+    "status": "ok",
+    "error": null
+   }
+  ],
+  "recommend": [
+   {
+    "step": "Recommend",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 3.665,
+    "prompt_tokens": 4812,
+    "completion_tokens": 2588,
+    "total_tokens": 7400,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Review",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 4.485,
+    "prompt_tokens": 3270,
+    "completion_tokens": 4292,
+    "total_tokens": 7562,
+    "status": "ok",
+    "error": null
+   }
+  ],
+  "redteam": [
+   {
+    "step": "Red team: propose",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 7.014,
+    "prompt_tokens": 1137,
+    "completion_tokens": 5541,
+    "total_tokens": 6678,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: write regional_outage",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 3.335,
+    "prompt_tokens": 817,
+    "completion_tokens": 3208,
+    "total_tokens": 4025,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: write midtest_instrumentation_change",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 5.497,
+    "prompt_tokens": 822,
+    "completion_tokens": 4655,
+    "total_tokens": 5477,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: write bot_traffic_burst",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 2.876,
+    "prompt_tokens": 838,
+    "completion_tokens": 3268,
+    "total_tokens": 4106,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: write staggered_rollout",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 1.654,
+    "prompt_tokens": 829,
+    "completion_tokens": 1246,
+    "total_tokens": 2075,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: write cluster_size_imbalance",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 8.037,
+    "prompt_tokens": 831,
+    "completion_tokens": 8192,
+    "total_tokens": 9023,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: write cluster_size_imbalance (retry)",
+    "model": "glm-5p3",
+    "seconds": 4.748,
+    "prompt_tokens": 350,
+    "completion_tokens": 635,
+    "total_tokens": 985,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: retry cluster_size_imbalance",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 7.358,
+    "prompt_tokens": 1159,
+    "completion_tokens": 8192,
+    "total_tokens": 9351,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: retry midtest_instrumentation_change",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 7.577,
+    "prompt_tokens": 1078,
+    "completion_tokens": 8192,
+    "total_tokens": 9270,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: retry midtest_instrumentation_change (retry)",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 5.726,
+    "prompt_tokens": 378,
+    "completion_tokens": 5878,
+    "total_tokens": 6256,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: retry cluster_size_imbalance (retry)",
+    "model": "glm-5p3",
+    "seconds": 19.896,
+    "prompt_tokens": 350,
+    "completion_tokens": 1179,
+    "total_tokens": 1529,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: retry midtest_instrumentation_change",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 8.185,
+    "prompt_tokens": 1104,
+    "completion_tokens": 8192,
+    "total_tokens": 9296,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: retry midtest_instrumentation_change (retry)",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 6.762,
+    "prompt_tokens": 378,
+    "completion_tokens": 6778,
+    "total_tokens": 7156,
+    "status": "ok",
+    "error": null
+   }
+  ]
+ }
+}

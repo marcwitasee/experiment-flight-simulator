@@ -24,10 +24,13 @@ The app opens on a landing page: a gradient hero ("Test your experiment plan
 before you run it."), a crash-test grid illustration, four "How it works"
 cards (01 Describe, 02 Simulate, 03 Recommend, 04 Red team), and a primary
 **Start crash-testing your experiment** button ("Free to try · takes about 2
-minutes"). Clicking it opens the chat intake below the hero; a 5-step progress
-bar (Understand, Plan, Simulate, Recommend, Red team) highlights the step
-running now. "New experiment" returns to the landing page; "Edit setup"
-returns to the chat.
+minutes"). Below it, **pre-computed example** buttons (S1 delivery fee, S5 B2B
+SaaS upgrades) open the full results page instantly from saved real runs in
+`examples/` — no model or simulation calls, so they work the same on the
+Cloud deployment (regenerate with `scripts/build_demo_examples.py`). Clicking
+Start opens the chat intake below the hero; a 5-step progress bar (Understand,
+Plan, Simulate, Recommend, Red team) highlights the step running now. "New
+experiment" returns to the landing page; "Edit setup" returns to the chat.
 
 Given a plain-English experiment question, the app:
 
@@ -186,9 +189,10 @@ both demo stories) live in [docs/test-cases.md](docs/test-cases.md).
 | --- | --- |
 | `app.py` | Thin Streamlit launcher (imports the UI only under `__main__`, so spawned simulation workers stay small) |
 | `src/experiment_flight_sim/app_ui.py` | Streamlit UI: landing page (hero, "How it works" cards, Start button), chat intake below the hero, 5-step bar, confirm card, then the results workspace (recommendation card + "Checked by a second model." line, crash test, Show the math with charts and table details, routing log, red team card, downloads) |
-| `src/experiment_flight_sim/` | Simulation engine (`simulation.py`, `engine.py`, `data.py`), designs (`designs/`: user_level, switchback, geo, cuped), failure plug-ins (`failures/`), validation, sweeps and block-length sweep (`sweeps.py`), analytic power check (`analytic.py`), intake (`intake.py`), Plan step (`plan.py`), crash-test wording and guardrails (`summary.py`), results-page rendering (`results_view.py`), labels (`labels.py`), recommendation and second-opinion review (`recommend.py`), red team (`redteam.py`, `redteam_score.py`, `redteam_sandbox.py`), plain-language report EN/ES (`report.py`), Nexus client, routing log |
+| `src/experiment_flight_sim/` | Simulation engine (`simulation.py`, `engine.py`, `data.py`), designs (`designs/`: user_level, switchback, geo, cuped), failure plug-ins (`failures/`), validation, sweeps and block-length sweep (`sweeps.py`), analytic power check (`analytic.py`), intake (`intake.py`), Plan step (`plan.py`), crash-test wording and guardrails (`summary.py`), results-page rendering (`results_view.py`), labels (`labels.py`), recommendation and second-opinion review (`recommend.py`), red team (`redteam.py`, `redteam_score.py`, `redteam_sandbox.py`), plain-language report EN/ES (`report.py`), demo example loader (`demo_examples.py`), Nexus client, routing log |
 | `tests/` | Contract, design (incl. CUPED), failure, sweep, summary, results-view, red-team, Plan, routing, intake, recommendation/review, report, app, and Nexus tests (offline) |
-| `scripts/` | Evaluation harnesses: `benchmark_baseline.py` (S1–S17 arms a/b/c), `heldout_harness.py` (H1–H5 arms b/c), `llm_judge_benchmark.py` (LLM-judge cross-check), `live_smoke_harness.py`, `live_redteam_harness.py`, `audit_numbers.py` |
+| `scripts/` | Evaluation harnesses: `benchmark_baseline.py` (S1–S17 arms a/b/c), `heldout_harness.py` (H1–H5 arms b/c), `llm_judge_benchmark.py` (LLM-judge cross-check), `live_smoke_harness.py`, `live_redteam_harness.py`, `audit_numbers.py`; `build_demo_examples.py` generates the pre-computed demo snapshots |
+| `examples/` | Pre-computed demo example snapshots (S1, S5) loaded by the landing-page buttons; real pipeline results, no runtime model calls |
 | `docs/README.md` | Index of all documentation |
 | `docs/spec.md` | Product spec: pitch, scenarios, intake, designs, failure modes, outputs, agent flow, evaluation |
 | `docs/build-plan.md` | Roles, day-by-day schedule, testing, evaluation, stretch features |

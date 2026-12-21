@@ -1,0 +1,1779 @@
+{
+ "meta": {
+  "id": "delivery_fee",
+  "scenario": "S1",
+  "question": "We run food delivery in 20 cities with about 50,000 weekly customers. We want to test lowering the delivery fee to see if people order more. Customers order about 0.8 times a week. We'd be happy with a 3% lift. We have 4 weeks.",
+  "label": "Delivery fee · 20 cities",
+  "blurb": "Shared drivers → take turns by city (switchback)",
+  "generated_at": "2026-12-21T00:20:03+00:00",
+  "branch": "main",
+  "commit": "02f09dd",
+  "n_runs": 200,
+  "seed": 42,
+  "recommend_attempts": 1,
+  "fact_overrides": {
+   "target_level": "We could turn it on per customer if we wanted."
+  },
+  "wall_seconds": 199.3
+ },
+ "chat": [
+  {
+   "role": "assistant",
+   "content": "Hi! Tell me about the experiment you're thinking of running — what change are you considering, and on what metric? I'll ask a few follow-ups, then crash-test designs against simulated failure modes."
+  },
+  {
+   "role": "user",
+   "content": "We run food delivery in 20 cities with about 50,000 weekly customers. We want to test lowering the delivery fee to see if people order more. Customers order about 0.8 times a week. We'd be happy with a 3% lift. We have 4 weeks."
+  },
+  {
+   "role": "assistant",
+   "content": "Got it: food delivery in 20 cities, ~50,000 customers a week, testing a lower delivery fee, baseline 0.8 orders per customer per week, looking for at least a 3% lift over 4 weeks. Two quick questions. First, do couriers or delivery capacity get shared between customers in the same city — could cheaper fees in treated areas pull couriers away from control areas? Second, could you turn the fee change on for individual customers one by one, or only for whole cities at once?"
+  },
+  {
+   "role": "user",
+   "content": "Customers in a city share the same drivers, so one customer's orders can affect another's."
+  },
+  {
+   "role": "assistant",
+   "content": "Thanks — so customers in a city share the same drivers, and there are 20 cities. Next: could the lower delivery fee be turned on for individual customers one by one, for each account/team, for each city or region, or only for everyone at once? Also, roughly how many unique customers is that 50,000-a-week figure over the whole 4-week test?"
+  },
+  {
+   "role": "user",
+   "content": "We could turn it on per customer if we wanted."
+  },
+  {
+   "role": "assistant",
+   "content": "Noted — the fee change could be turned on for individual customers, so I've recorded that. One last thing: the 50,000 is customers per week; roughly how many unique customers is that over the whole 4-week test? If you don't track unique customers, just say so. Otherwise, here's the setup to confirm: food delivery marketplace, 20 cities, ~50,000 customers per week, testing a lower delivery fee, primary metric orders per customer per week (count), baseline 0.8, minimum effect 3%, 4 weeks, customers in a city share drivers, change assignable per customer. Confirm and I'll run the simulation."
+  },
+  {
+   "role": "user",
+   "content": "About 2,500 customers per city."
+  },
+  {
+   "role": "assistant",
+   "content": "Thanks — about 2,500 customers per city, so I've recorded that as the typical group size. I still need one number: the 50,000 is customers per week — roughly how many unique customers is that over the whole 4-week test? If you don't track unique customers, just say so and I'll note it."
+  },
+  {
+   "role": "user",
+   "content": "No, we don't have past data on these same users."
+  },
+  {
+   "role": "assistant",
+   "content": "Understood — no past data on these same users, so I've noted that. One thing still open: the 50,000 is customers per week, and unique customers over the 4-week test may differ. If you don't track unique customers, say so and I'll note it. Otherwise, here's the setup to confirm: food delivery marketplace, 20 cities (~2,500 customers each), ~50,000 customers per week, testing a lower delivery fee, primary metric orders per customer per week (count), baseline 0.8, minimum effect 3%, 4 weeks, customers in a city share the same drivers, change assignable per customer, no prior data on the same users. Confirm and I'll run the simulation."
+  }
+ ],
+ "intake": {
+  "extracted": {
+   "business_type": "food delivery marketplace",
+   "change": "lowered delivery fee",
+   "metric": "orders",
+   "metric_unit": "orders per customer per week",
+   "metric_type": "count",
+   "baseline_period": "week",
+   "baseline": 0.8,
+   "minimum_effect_pct": 3.0,
+   "n_users": 50000,
+   "n_users_basis": "week",
+   "duration_days": 28,
+   "interference": [
+    "shared_supply"
+   ],
+   "n_groups": 20,
+   "group_label": "city",
+   "interference_note": "customers in a city share the same drivers",
+   "target_level": "user",
+   "group_size": 2500,
+   "pre_period_data": false
+  },
+  "declined": [],
+  "conflicts": [],
+  "risk_ratings": {
+   "spillover": {
+    "level": "high",
+    "why": "drivers are shared within a city"
+   },
+   "srm": {
+    "level": "low",
+    "why": "no rollout or logging issues mentioned"
+   },
+   "peeking": {
+    "level": "low",
+    "why": "no early-checking mentioned"
+   },
+   "carryover": {
+    "level": "medium",
+    "why": "fee change may shift ordering habits"
+   }
+  }
+ },
+ "confirmed": {
+  "business_type": "food delivery marketplace",
+  "change": "lowered delivery fee",
+  "metric": "orders",
+  "metric_unit": "orders per customer per week",
+  "metric_type": "count",
+  "baseline": 0.8,
+  "baseline_period": "week",
+  "minimum_effect_pct": 3.0,
+  "interference": [
+   "shared_supply"
+  ],
+  "interference_note": "customers in a city share the same drivers",
+  "pre_period_data": false,
+  "target_level": "user",
+  "n_users": 50000,
+  "n_users_basis": "week",
+  "n_groups": 20,
+  "group_size": 2500,
+  "group_label": "city",
+  "duration_days": 28
+ },
+ "spec": {
+  "n_users": 50000,
+  "n_regions": 20,
+  "days": 28,
+  "baseline": 0.1142857142857143,
+  "true_effect": 0.03,
+  "split": 0.5,
+  "spillover_leak": 0.3,
+  "srm_loss": 0.05,
+  "peek_daily": 7,
+  "novelty_mult": 3.0,
+  "novelty_half_life": 5.0,
+  "carryover": 0.5,
+  "pre_days": 28,
+  "metric_type": "count"
+ },
+ "plan": {
+  "designs": [
+   "user_level",
+   "switchback",
+   "geo"
+  ],
+  "failures": [
+   "none",
+   "spillover",
+   "srm",
+   "peeking",
+   "carryover"
+  ],
+  "preferred_design": "user_level",
+  "sweeps": [
+   "spillover",
+   "peeking",
+   "carryover"
+  ],
+  "rationale": {
+   "designs": "Simulate split people because the delivery fee can be set per customer. Simulate take turns by group (switchback) and split whole groups (geo) because the 20 cities can be assigned as whole groups and shared drivers make city-level isolation important. Do not simulate CUPED because there is no past data on the same customers.",
+   "failures_included": {
+    "spillover": "Customers in a city share drivers, so a lower fee for treated customers can draw driver capacity away from control customers.",
+    "srm": "The fee is delivered through the app, so customers on old app versions or with eligibility rules may not actually receive the lower fee.",
+    "peeking": "A 28-day test on a headline orders metric is likely to be watched before the planned end, so early stopping is a real risk.",
+    "carryover": "A delivery-fee change is a pricing change, and lower fees can leave lingering habits or expectations after treatment stops."
+   }
+  },
+  "notes": [
+   "Split people is feasible but will be biased by shared drivers within a city.",
+   "Take turns by city and split whole cities avoid within-city driver sharing, but take turns by city can be affected by lingering effects between periods.",
+   "With only 20 cities, whole-city designs have limited power to detect a 3% change.",
+   "CUPED is not used because no past behavior on the same customers was provided."
+  ],
+  "source": "model",
+  "fallback_reason": null
+ },
+ "results": [
+  {
+   "design": "user_level",
+   "failure": "none",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.030251,
+   "bias_pct": 0.84,
+   "false_positive_rate": 0.07,
+   "power": 0.945,
+   "ci_coverage": 0.96,
+   "sd_estimate": 0.008622,
+   "runtime_s": 6.09,
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "spillover",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.02185,
+   "bias_pct": -27.17,
+   "false_positive_rate": 0.03,
+   "power": 0.725,
+   "ci_coverage": 0.825,
+   "sd_estimate": 0.008485,
+   "runtime_s": 8.16,
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "srm",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.078239,
+   "bias_pct": 160.8,
+   "false_positive_rate": 1.0,
+   "power": 1.0,
+   "ci_coverage": 0.0,
+   "sd_estimate": 0.009038,
+   "runtime_s": 8.07,
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "peeking",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.030574,
+   "bias_pct": 1.91,
+   "false_positive_rate": 0.145,
+   "power": 0.965,
+   "ci_coverage": 0.945,
+   "sd_estimate": 0.008794,
+   "runtime_s": 20.3,
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "carryover",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.030484,
+   "bias_pct": 1.61,
+   "false_positive_rate": 0.04,
+   "power": 0.96,
+   "ci_coverage": 0.95,
+   "sd_estimate": 0.008418,
+   "runtime_s": 22.93,
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "none",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.029484,
+   "bias_pct": -1.72,
+   "false_positive_rate": 0.04,
+   "power": 1.0,
+   "ci_coverage": 0.935,
+   "sd_estimate": 0.005584,
+   "runtime_s": 5.07,
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "spillover",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.029809,
+   "bias_pct": -0.64,
+   "false_positive_rate": 0.065,
+   "power": 1.0,
+   "ci_coverage": 0.97,
+   "sd_estimate": 0.004853,
+   "runtime_s": 6.0,
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "srm",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.078445,
+   "bias_pct": 161.48,
+   "false_positive_rate": 1.0,
+   "power": 1.0,
+   "ci_coverage": 0.0,
+   "sd_estimate": 0.005905,
+   "runtime_s": 5.72,
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "peeking",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.0296,
+   "bias_pct": -1.33,
+   "false_positive_rate": 0.18,
+   "power": 1.0,
+   "ci_coverage": 0.94,
+   "sd_estimate": 0.005477,
+   "runtime_s": 16.62,
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "carryover",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.019622,
+   "bias_pct": -34.59,
+   "false_positive_rate": 0.05,
+   "power": 0.97,
+   "ci_coverage": 0.48,
+   "sd_estimate": 0.00562,
+   "runtime_s": 5.62,
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "none",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.034995,
+   "bias_pct": 16.65,
+   "false_positive_rate": 0.055,
+   "power": 0.05,
+   "ci_coverage": 0.945,
+   "sd_estimate": 0.070096,
+   "runtime_s": 1.62,
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "spillover",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.037281,
+   "bias_pct": 24.27,
+   "false_positive_rate": 0.045,
+   "power": 0.085,
+   "ci_coverage": 0.96,
+   "sd_estimate": 0.066117,
+   "runtime_s": 2.29,
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "srm",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.082794,
+   "bias_pct": 175.98,
+   "false_positive_rate": 0.105,
+   "power": 0.17,
+   "ci_coverage": 0.905,
+   "sd_estimate": 0.077738,
+   "runtime_s": 2.27,
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "peeking",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.040784,
+   "bias_pct": 35.95,
+   "false_positive_rate": 0.065,
+   "power": 0.07,
+   "ci_coverage": 0.945,
+   "sd_estimate": 0.073056,
+   "runtime_s": 2.38,
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "carryover",
+   "n_runs": 200,
+   "true_effect": 0.03,
+   "mean_estimate": 0.029977,
+   "bias_pct": -0.08,
+   "false_positive_rate": 0.055,
+   "power": 0.03,
+   "ci_coverage": 0.945,
+   "sd_estimate": 0.069984,
+   "runtime_s": 2.8,
+   "note": ""
+  }
+ ],
+ "sweeps": [
+  {
+   "design": "user_level",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.05,
+   "bias_pct": -4.52,
+   "false_positive_rate": 0.055,
+   "power": 0.93,
+   "ci_coverage": 0.95,
+   "sd_estimate": 0.008438,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.1,
+   "bias_pct": -12.78,
+   "false_positive_rate": 0.02,
+   "power": 0.88,
+   "ci_coverage": 0.93,
+   "sd_estimate": 0.008002,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "bias"
+   ],
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.2,
+   "bias_pct": -17.9,
+   "false_positive_rate": 0.035,
+   "power": 0.805,
+   "ci_coverage": 0.875,
+   "sd_estimate": 0.008625,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "bias",
+    "coverage"
+   ],
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.3,
+   "bias_pct": -27.17,
+   "false_positive_rate": 0.03,
+   "power": 0.725,
+   "ci_coverage": 0.825,
+   "sd_estimate": 0.008485,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "bias",
+    "coverage"
+   ],
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.5,
+   "bias_pct": -50.78,
+   "false_positive_rate": 0.035,
+   "power": 0.43,
+   "ci_coverage": 0.51,
+   "sd_estimate": 0.00812,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "bias",
+    "coverage"
+   ],
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.05,
+   "bias_pct": -0.76,
+   "false_positive_rate": 0.045,
+   "power": 1.0,
+   "ci_coverage": 0.965,
+   "sd_estimate": 0.005273,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.1,
+   "bias_pct": 1.63,
+   "false_positive_rate": 0.05,
+   "power": 1.0,
+   "ci_coverage": 0.925,
+   "sd_estimate": 0.00542,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.2,
+   "bias_pct": -2.03,
+   "false_positive_rate": 0.05,
+   "power": 1.0,
+   "ci_coverage": 0.95,
+   "sd_estimate": 0.005317,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.3,
+   "bias_pct": -0.64,
+   "false_positive_rate": 0.065,
+   "power": 1.0,
+   "ci_coverage": 0.97,
+   "sd_estimate": 0.004853,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.5,
+   "bias_pct": 0.14,
+   "false_positive_rate": 0.03,
+   "power": 1.0,
+   "ci_coverage": 0.945,
+   "sd_estimate": 0.005206,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.05,
+   "bias_pct": -20.25,
+   "false_positive_rate": 0.055,
+   "power": 0.095,
+   "ci_coverage": 0.925,
+   "sd_estimate": 0.074091,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.1,
+   "bias_pct": -7.01,
+   "false_positive_rate": 0.025,
+   "power": 0.03,
+   "ci_coverage": 0.95,
+   "sd_estimate": 0.064072,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.2,
+   "bias_pct": 23.89,
+   "false_positive_rate": 0.065,
+   "power": 0.025,
+   "ci_coverage": 0.96,
+   "sd_estimate": 0.065082,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.3,
+   "bias_pct": 24.27,
+   "false_positive_rate": 0.045,
+   "power": 0.085,
+   "ci_coverage": 0.96,
+   "sd_estimate": 0.066117,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "spillover",
+   "param": "spillover_leak",
+   "intensity": 0.5,
+   "bias_pct": 45.28,
+   "false_positive_rate": 0.065,
+   "power": 0.075,
+   "ci_coverage": 0.955,
+   "sd_estimate": 0.067734,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 2.0,
+   "bias_pct": 0.88,
+   "false_positive_rate": 0.075,
+   "power": 0.945,
+   "ci_coverage": 0.93,
+   "sd_estimate": 0.008823,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 4.0,
+   "bias_pct": -0.08,
+   "false_positive_rate": 0.145,
+   "power": 0.945,
+   "ci_coverage": 0.945,
+   "sd_estimate": 0.008148,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "false positives"
+   ],
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 7.0,
+   "bias_pct": 1.91,
+   "false_positive_rate": 0.145,
+   "power": 0.965,
+   "ci_coverage": 0.945,
+   "sd_estimate": 0.008794,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "false positives"
+   ],
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 14.0,
+   "bias_pct": -1.12,
+   "false_positive_rate": 0.125,
+   "power": 0.95,
+   "ci_coverage": 0.915,
+   "sd_estimate": 0.009401,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "false positives",
+    "coverage"
+   ],
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 28.0,
+   "bias_pct": 3.46,
+   "false_positive_rate": 0.17,
+   "power": 0.985,
+   "ci_coverage": 0.95,
+   "sd_estimate": 0.008345,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "false positives"
+   ],
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 2.0,
+   "bias_pct": 0.42,
+   "false_positive_rate": 0.115,
+   "power": 1.0,
+   "ci_coverage": 0.96,
+   "sd_estimate": 0.005395,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "false positives"
+   ],
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 4.0,
+   "bias_pct": 1.44,
+   "false_positive_rate": 0.115,
+   "power": 1.0,
+   "ci_coverage": 0.945,
+   "sd_estimate": 0.005534,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "false positives"
+   ],
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 7.0,
+   "bias_pct": -1.33,
+   "false_positive_rate": 0.18,
+   "power": 1.0,
+   "ci_coverage": 0.94,
+   "sd_estimate": 0.005477,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "false positives"
+   ],
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 14.0,
+   "bias_pct": 0.32,
+   "false_positive_rate": 0.185,
+   "power": 1.0,
+   "ci_coverage": 0.945,
+   "sd_estimate": 0.005748,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "false positives"
+   ],
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 28.0,
+   "bias_pct": 1.46,
+   "false_positive_rate": 0.205,
+   "power": 1.0,
+   "ci_coverage": 0.95,
+   "sd_estimate": 0.005278,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "false positives"
+   ],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 2.0,
+   "bias_pct": 11.21,
+   "false_positive_rate": 0.065,
+   "power": 0.055,
+   "ci_coverage": 0.95,
+   "sd_estimate": 0.069268,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 4.0,
+   "bias_pct": -1.59,
+   "false_positive_rate": 0.055,
+   "power": 0.075,
+   "ci_coverage": 0.94,
+   "sd_estimate": 0.073884,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 7.0,
+   "bias_pct": 35.95,
+   "false_positive_rate": 0.065,
+   "power": 0.07,
+   "ci_coverage": 0.945,
+   "sd_estimate": 0.073056,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 14.0,
+   "bias_pct": 15.36,
+   "false_positive_rate": 0.07,
+   "power": 0.09,
+   "ci_coverage": 0.93,
+   "sd_estimate": 0.073025,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "peeking",
+   "param": "peek_daily",
+   "intensity": 28.0,
+   "bias_pct": 43.88,
+   "false_positive_rate": 0.045,
+   "power": 0.085,
+   "ci_coverage": 0.95,
+   "sd_estimate": 0.069681,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "carryover",
+   "param": "carryover",
+   "intensity": 0.25,
+   "bias_pct": 1.02,
+   "false_positive_rate": 0.03,
+   "power": 0.955,
+   "ci_coverage": 0.98,
+   "sd_estimate": 0.007518,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "carryover",
+   "param": "carryover",
+   "intensity": 0.5,
+   "bias_pct": 1.61,
+   "false_positive_rate": 0.04,
+   "power": 0.96,
+   "ci_coverage": 0.95,
+   "sd_estimate": 0.008418,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "user_level",
+   "failure": "carryover",
+   "param": "carryover",
+   "intensity": 0.75,
+   "bias_pct": 0.4,
+   "false_positive_rate": 0.08,
+   "power": 0.925,
+   "ci_coverage": 0.95,
+   "sd_estimate": 0.008612,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "carryover",
+   "param": "carryover",
+   "intensity": 0.25,
+   "bias_pct": -14.07,
+   "false_positive_rate": 0.055,
+   "power": 1.0,
+   "ci_coverage": 0.855,
+   "sd_estimate": 0.005841,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "bias",
+    "coverage"
+   ],
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "carryover",
+   "param": "carryover",
+   "intensity": 0.5,
+   "bias_pct": -34.59,
+   "false_positive_rate": 0.05,
+   "power": 0.97,
+   "ci_coverage": 0.48,
+   "sd_estimate": 0.00562,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "bias",
+    "coverage"
+   ],
+   "note": ""
+  },
+  {
+   "design": "switchback",
+   "failure": "carryover",
+   "param": "carryover",
+   "intensity": 0.75,
+   "bias_pct": -59.78,
+   "false_positive_rate": 0.055,
+   "power": 0.66,
+   "ci_coverage": 0.06,
+   "sd_estimate": 0.00501,
+   "true_effect": 0.03,
+   "breaks": true,
+   "reasons": [
+    "bias",
+    "coverage"
+   ],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "carryover",
+   "param": "carryover",
+   "intensity": 0.25,
+   "bias_pct": 4.06,
+   "false_positive_rate": 0.045,
+   "power": 0.05,
+   "ci_coverage": 0.96,
+   "sd_estimate": 0.065199,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "carryover",
+   "param": "carryover",
+   "intensity": 0.5,
+   "bias_pct": -0.08,
+   "false_positive_rate": 0.055,
+   "power": 0.03,
+   "ci_coverage": 0.945,
+   "sd_estimate": 0.069984,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  },
+  {
+   "design": "geo",
+   "failure": "carryover",
+   "param": "carryover",
+   "intensity": 0.75,
+   "bias_pct": 4.78,
+   "false_positive_rate": 0.045,
+   "power": 0.07,
+   "ci_coverage": 0.945,
+   "sd_estimate": 0.072907,
+   "true_effect": 0.03,
+   "breaks": false,
+   "reasons": [],
+   "note": ""
+  }
+ ],
+ "block_sweep": [
+  {
+   "block_days": 1,
+   "bias_pct": -34.59,
+   "power": 0.97,
+   "ci_coverage": 0.48,
+   "false_positive_rate": 0.05,
+   "sd_estimate": 0.00562,
+   "true_effect": 0.03,
+   "note": ""
+  },
+  {
+   "block_days": 2,
+   "bias_pct": -20.773833661201735,
+   "power": 0.975,
+   "ci_coverage": 0.77,
+   "false_positive_rate": 0.035,
+   "sd_estimate": 0.00588575188461723,
+   "true_effect": 0.03,
+   "note": ""
+  },
+  {
+   "block_days": 3,
+   "bias_pct": -18.13105107620688,
+   "power": 0.995,
+   "ci_coverage": 0.805,
+   "false_positive_rate": 0.035,
+   "sd_estimate": 0.005835897838715611,
+   "true_effect": 0.03,
+   "note": ""
+  },
+  {
+   "block_days": 7,
+   "bias_pct": -7.511079927101926,
+   "power": 0.995,
+   "ci_coverage": 0.955,
+   "false_positive_rate": 0.07,
+   "sd_estimate": 0.005958310926228067,
+   "true_effect": 0.03,
+   "note": ""
+  }
+ ],
+ "best_block": 7,
+ "block_note": null,
+ "recommendation": {
+  "design": "switchback",
+  "title": "Take turns by city, switching every 7 days",
+  "why": "Shared city drivers mean splitting people 50/50 underestimates the lift once about **10%** leaks, while taking turns by whole cities stays close.",
+  "do": [
+   "Switch whole cities together every 7 days, alternating which cities get the lower fee",
+   "Ignore the first day after each switch so lingering effects fade",
+   "Fix the end at day 28; 7 checks means fake wins 1 time in 6"
+  ],
+  "check": "the city-days are split close to 50/50",
+  "remaining_risks": [
+   "carryover",
+   "peeking"
+  ],
+  "source": "model",
+  "fallback_reason": null,
+  "too_small": false
+ },
+ "review": {
+  "verdict": "revise",
+  "issues": [
+   "The card does not quote the inflated false-win rate for 7 checks: fake wins 1 time in 6.",
+   "The why gives a 27% underestimate without the leak level; use the 10% break-even instead."
+  ],
+  "recommendation": {
+   "design": "switchback",
+   "title": "Take turns by city, switching every 7 days",
+   "why": "Shared city drivers mean splitting people 50/50 underestimates the lift once about **10%** leaks, while taking turns by whole cities stays close.",
+   "do": [
+    "Switch whole cities together every 7 days, alternating which cities get the lower fee",
+    "Ignore the first day after each switch so lingering effects fade",
+    "Fix the end at day 28; 7 checks means fake wins 1 time in 6"
+   ],
+   "check": "the city-days are split close to 50/50",
+   "remaining_risks": [
+    "carryover",
+    "peeking"
+   ],
+   "source": "model",
+   "fallback_reason": null,
+   "too_small": false
+  },
+  "source": "revised",
+  "reason": null,
+  "disagreement": null
+ },
+ "redteam": {
+  "status": "ok",
+  "recommended_design": "switchback",
+  "designs": [
+   "user_level",
+   "switchback",
+   "geo"
+  ],
+  "ideas": [
+   {
+    "slug": "backlog_crosses_switch",
+    "title": "Delivery backlog crosses switch",
+    "mechanism": "Orders placed near the end of a treated period are fulfilled after the switch, so their counts land in the next control period. The switchback comparison then credits control days with demand created by the lower fee and understates the fee's effect.",
+    "intensity_key": "backlog_days",
+    "default_intensity": 2.0,
+    "brief": "For each region, take a share of order counts from treated days and move them forward by up to backlog_days days, wrapping into the next period; keep total orders unchanged.",
+    "how_to_detect": "Plot daily order counts by region around each switch; look for a spike just after treated-to-control switches and a matching dip just before.",
+    "procedure_fix": "Add a one-day washout between switch periods and exclude boundary days from the comparison.",
+    "target_design": "switchback"
+   },
+   {
+    "slug": "regional_outage_missing_days",
+    "title": "Regional outage removes city-days",
+    "mechanism": "A city's app or delivery service goes down for several days, deleting orders from those city-days. Because cities switch on different days, the missing block can remove more treated days than control days in that city, so the remaining data no longer compare like with like.",
+    "intensity_key": "outage_days",
+    "default_intensity": 3.0,
+    "brief": "Pick one or more regions and a contiguous block of outage_days days; set their order counts to zero or drop those rows.",
+    "how_to_detect": "Check a region-by-day order count table for zero or near-zero runs; compare the number of missing days in treated versus control periods per region.",
+    "procedure_fix": "Run a daily completeness check by region and predefine a rule to exclude or reweight region-days with outages.",
+    "target_design": "switchback"
+   },
+   {
+    "slug": "pull_forward_orders",
+    "title": "Customers pull orders forward",
+    "mechanism": "The lower fee makes some customers order earlier than they otherwise would, moving demand from upcoming control days into treated days. Treated periods look busier and control periods look quieter, even if the total over the full cycle barely changes.",
+    "intensity_key": "pull_forward_share",
+    "default_intensity": 0.15,
+    "brief": "For each region, move a fraction pull_forward_share of order counts from control days to the immediately preceding treated day, keeping totals fixed.",
+    "how_to_detect": "Compare total orders over full treatment-control cycles with period-by-period totals; look for control days right after treatment showing a dip.",
+    "procedure_fix": "Use longer switch periods and compare full-cycle totals as a secondary check.",
+    "target_design": "switchback"
+   },
+   {
+    "slug": "weekend_schedule_overlap",
+    "title": "Weekend demand lines up with treatment",
+    "mechanism": "Daily switching can put more high-demand weekend days in one group than the other. If weekend orders are naturally higher, the group with more weekend days looks better regardless of the fee.",
+    "intensity_key": "weekend_boost",
+    "default_intensity": 0.2,
+    "brief": "Multiply order counts on Saturdays and Sundays by (1 + weekend_boost); keep the existing switch schedule unchanged.",
+    "how_to_detect": "Tabulate treatment and control days by day of week; check whether weekends are unevenly split and whether order volume jumps on those days.",
+    "procedure_fix": "Randomize the switch schedule or use weekly blocks so each group gets the same day-of-week mix.",
+    "target_design": "switchback"
+   },
+   {
+    "slug": "partial_fee_delivery",
+    "title": "Fee change reaches only some orders",
+    "mechanism": "The lower fee is applied only to a subset of orders, such as one payment type or one order size, so many treated-period orders never actually get the change. The measured lift is diluted and can differ by city depending on local mix.",
+    "intensity_key": "partial_delivery_share",
+    "default_intensity": 0.3,
+    "brief": "For a fraction partial_delivery_share of orders in treated periods, remove the treatment effect by resetting their order count to the control baseline rate or by flagging them as untreated.",
+    "how_to_detect": "Audit the share of treated-period orders that actually received the lower fee by region and day; look for regions or days with low delivery.",
+    "procedure_fix": "Add a daily exposure audit comparing fee-applied orders to eligible orders before reading results.",
+    "target_design": "switchback"
+   }
+  ],
+  "attacks": [
+   {
+    "idea": {
+     "slug": "backlog_crosses_switch",
+     "title": "Delivery backlog crosses switch",
+     "mechanism": "Orders placed near the end of a treated period are fulfilled after the switch, so their counts land in the next control period. The switchback comparison then credits control days with demand created by the lower fee and understates the fee's effect.",
+     "intensity_key": "backlog_days",
+     "default_intensity": 2.0,
+     "brief": "For each region, take a share of order counts from treated days and move them forward by up to backlog_days days, wrapping into the next period; keep total orders unchanged.",
+     "how_to_detect": "Plot daily order counts by region around each switch; look for a spike just after treated-to-control switches and a matching dip just before.",
+     "procedure_fix": "Add a one-day washout between switch periods and exclude boundary days from the comparison.",
+     "target_design": "switchback"
+    },
+    "status": "valid",
+    "source": "import numpy as np\nimport pandas as pd\n\nINTENSITY_KEY = \"backlog_days\"\nGRAIN = \"cluster\"\n\n\ndef apply(data, spec, rng):\n    strength = float(spec.get(INTENSITY_KEY, 2.0))\n    out = data.copy()\n    if strength == 0.0 or len(out) == 0:\n        return out\n    tr = out[\"treated\"].to_numpy() == 1\n    b = out[\"base_rate\"].to_numpy(float)\n    r = out[\"rate\"].to_numpy(float)\n    ok = tr & np.isfinite(b) & np.isfinite(r) & (b > 0)\n    lift = float(np.mean(r[ok] / b[ok] - 1.0)) if ok.any() else 0.0\n    lift = max(0.0, lift)\n    k = max(1, int(round(abs(strength))))\n    share = min(1.0, 0.25 * strength)\n    rate = r.copy()\n    for _, g in out.groupby(\"cluster_id\", sort=False):\n        g = g.sort_values(\"day\")\n        idx = g.index.to_numpy()\n        rr = rate[idx].copy()\n        t = g[\"treated\"].to_numpy() == 1\n        bb = g[\"base_rate\"].to_numpy(float)\n        moved = np.where(t, share * lift * bb, 0.0)\n        moved = np.minimum(moved, np.maximum(0.0, rr))\n        n = len(rr)\n        kk = min(k, max(0, n - 1))\n        if kk > 0:\n            rr = rr - moved\n            for j in range(1, kk + 1):\n                rr = rr + np.roll(moved, j) / kk\n        rate[idx] = rr\n    out[\"rate\"] = rate\n    return out",
+    "attempts": 3,
+    "checks": {
+     "keeps_columns": true,
+     "no_op_at_zero": true,
+     "runs": true,
+     "moves_results": true
+    },
+    "error": null,
+    "rows": [
+     {
+      "design": "user_level",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.015519,
+      "bias_pct": -48.27,
+      "false_positive_rate": 0.04,
+      "power": 0.5,
+      "ci_coverage": 0.62,
+      "sd_estimate": 0.008562,
+      "note": "",
+      "runtime_s": 2.51
+     },
+     {
+      "design": "switchback",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.014414,
+      "bias_pct": -51.95,
+      "false_positive_rate": 0.02,
+      "power": 0.78,
+      "ci_coverage": 0.16,
+      "sd_estimate": 0.005437,
+      "note": "",
+      "runtime_s": 1.38
+     },
+     {
+      "design": "geo",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.044209,
+      "bias_pct": 47.36,
+      "false_positive_rate": 0.08,
+      "power": 0.08,
+      "ci_coverage": 0.96,
+      "sd_estimate": 0.075036,
+      "note": "",
+      "runtime_s": 0.71
+     }
+    ]
+   },
+   {
+    "idea": {
+     "slug": "regional_outage_missing_days",
+     "title": "Regional outage removes city-days",
+     "mechanism": "A city's app or delivery service goes down for several days, deleting orders from those city-days. Because cities switch on different days, the missing block can remove more treated days than control days in that city, so the remaining data no longer compare like with like.",
+     "intensity_key": "outage_days",
+     "default_intensity": 3.0,
+     "brief": "Pick one or more regions and a contiguous block of outage_days days; set their order counts to zero or drop those rows.",
+     "how_to_detect": "Check a region-by-day order count table for zero or near-zero runs; compare the number of missing days in treated versus control periods per region.",
+     "procedure_fix": "Run a daily completeness check by region and predefine a rule to exclude or reweight region-days with outages.",
+     "target_design": "switchback"
+    },
+    "status": "valid",
+    "source": "import numpy as np\nimport pandas as pd\n\nINTENSITY_KEY = \"outage_days\"\nGRAIN = \"cluster\"\n\n\ndef apply(data, spec, rng):\n    outage = float(spec.get(INTENSITY_KEY, 3.0))\n    out = data.copy()\n    if outage <= 0:\n        return out\n    clusters = out[\"cluster_id\"].unique()\n    days = out[\"day\"].to_numpy()\n    n_days = int(days.max()) + 1\n    block = int(round(outage))\n    if block >= n_days:\n        block = n_days - 1\n    if block <= 0:\n        return out\n    c = clusters[rng.integers(len(clusters))]\n    start = int(rng.integers(0, n_days - block + 1))\n    mask = (out[\"cluster_id\"].to_numpy() == c) & (days >= start) & (days < start + block)\n    out = out.loc[~mask].reset_index(drop=True)\n    return out",
+    "attempts": 1,
+    "checks": {
+     "keeps_columns": true,
+     "no_op_at_zero": true,
+     "runs": true,
+     "moves_results": true
+    },
+    "error": null,
+    "rows": [
+     {
+      "design": "user_level",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.03003,
+      "bias_pct": 0.1,
+      "false_positive_rate": 0.04,
+      "power": 0.97,
+      "ci_coverage": 0.95,
+      "sd_estimate": 0.00817,
+      "note": "",
+      "runtime_s": 1.48
+     },
+     {
+      "design": "switchback",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.030203,
+      "bias_pct": 0.68,
+      "false_positive_rate": 0.03,
+      "power": 1.0,
+      "ci_coverage": 0.95,
+      "sd_estimate": 0.005331,
+      "note": "",
+      "runtime_s": 0.97
+     },
+     {
+      "design": "geo",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.035727,
+      "bias_pct": 19.09,
+      "false_positive_rate": 0.06,
+      "power": 0.05,
+      "ci_coverage": 0.97,
+      "sd_estimate": 0.062164,
+      "note": "",
+      "runtime_s": 0.39
+     }
+    ]
+   },
+   {
+    "idea": {
+     "slug": "pull_forward_orders",
+     "title": "Customers pull orders forward",
+     "mechanism": "The lower fee makes some customers order earlier than they otherwise would, moving demand from upcoming control days into treated days. Treated periods look busier and control periods look quieter, even if the total over the full cycle barely changes.",
+     "intensity_key": "pull_forward_share",
+     "default_intensity": 0.15,
+     "brief": "For each region, move a fraction pull_forward_share of order counts from control days to the immediately preceding treated day, keeping totals fixed.",
+     "how_to_detect": "Compare total orders over full treatment-control cycles with period-by-period totals; look for control days right after treatment showing a dip.",
+     "procedure_fix": "Use longer switch periods and compare full-cycle totals as a secondary check.",
+     "target_design": "switchback"
+    },
+    "status": "valid",
+    "source": "import numpy as np\nimport pandas as pd\n\nINTENSITY_KEY = \"pull_forward_share\"\nGRAIN = \"cluster\"\n\n\ndef apply(data, spec, rng):\n    strength = float(spec.get(INTENSITY_KEY, 0.15))\n    if strength == 0:\n        return data.copy()\n    df = data.copy()\n    days = (df.groupby([\"cluster_id\", \"day\"], as_index=False)\n              .agg(treated_day=(\"treated\", \"first\"), tot=(\"rate\", \"sum\"))\n              .sort_values([\"cluster_id\", \"day\"]))\n    days[\"prev_treated\"] = days.groupby(\"cluster_id\")[\"treated_day\"].shift(1)\n    days[\"prev_tot\"] = days.groupby(\"cluster_id\")[\"tot\"].shift(1)\n    pull = ((days[\"treated_day\"] == 0) & (days[\"prev_treated\"] == 1)\n            & (days[\"prev_tot\"] > 0))\n    days[\"mult\"] = np.where(pull, np.maximum(0.0, 1.0 - strength), 1.0)\n    lift = days.loc[pull, [\"cluster_id\", \"day\"]].copy()\n    lift[\"day\"] = lift[\"day\"] - 1\n    lift[\"t_mult\"] = 1.0 + strength * days.loc[pull, \"tot\"].to_numpy() / days.loc[pull, \"prev_tot\"].to_numpy()\n    days = days.merge(lift, on=[\"cluster_id\", \"day\"], how=\"left\")\n    days[\"mult\"] = days[\"mult\"] * days[\"t_mult\"].fillna(1.0)\n    df = df.merge(days[[\"cluster_id\", \"day\", \"mult\"]], on=[\"cluster_id\", \"day\"], how=\"left\")\n    df[\"rate\"] = df[\"rate\"] * df[\"mult\"]\n    return df.drop(columns=\"mult\")",
+    "attempts": 1,
+    "checks": {
+     "keeps_columns": true,
+     "no_op_at_zero": true,
+     "runs": true,
+     "moves_results": true
+    },
+    "error": null,
+    "rows": [
+     {
+      "design": "user_level",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.030249,
+      "bias_pct": 0.83,
+      "false_positive_rate": 0.08,
+      "power": 0.96,
+      "ci_coverage": 0.92,
+      "sd_estimate": 0.008719,
+      "note": "",
+      "runtime_s": 2.63
+     },
+     {
+      "design": "switchback",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.193934,
+      "bias_pct": 546.45,
+      "false_positive_rate": 1.0,
+      "power": 1.0,
+      "ci_coverage": 0.0,
+      "sd_estimate": 0.009601,
+      "note": "",
+      "runtime_s": 1.9
+     },
+     {
+      "design": "geo",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.029529,
+      "bias_pct": -1.57,
+      "false_positive_rate": 0.02,
+      "power": 0.11,
+      "ci_coverage": 0.93,
+      "sd_estimate": 0.070625,
+      "note": "",
+      "runtime_s": 1.31
+     }
+    ]
+   },
+   {
+    "idea": {
+     "slug": "weekend_schedule_overlap",
+     "title": "Weekend demand lines up with treatment",
+     "mechanism": "Daily switching can put more high-demand weekend days in one group than the other. If weekend orders are naturally higher, the group with more weekend days looks better regardless of the fee.",
+     "intensity_key": "weekend_boost",
+     "default_intensity": 0.2,
+     "brief": "Multiply order counts on Saturdays and Sundays by (1 + weekend_boost); keep the existing switch schedule unchanged.",
+     "how_to_detect": "Tabulate treatment and control days by day of week; check whether weekends are unevenly split and whether order volume jumps on those days.",
+     "procedure_fix": "Randomize the switch schedule or use weekly blocks so each group gets the same day-of-week mix.",
+     "target_design": "switchback"
+    },
+    "status": "valid",
+    "source": "import numpy as np\nimport pandas as pd\n\nINTENSITY_KEY = \"weekend_boost\"\nGRAIN = \"cluster\"\n\n\ndef apply(data, spec, rng):\n    boost = float(spec.get(INTENSITY_KEY, 0.2))\n    out = data.copy()\n    if boost == 0.0:\n        return out\n    day = out[\"day\"].to_numpy()\n    weekend = (day % 7 == 5) | (day % 7 == 6)\n    out.loc[weekend, \"rate\"] *= 1.0 + boost\n    return out",
+    "attempts": 1,
+    "checks": {
+     "keeps_columns": true,
+     "no_op_at_zero": true,
+     "runs": true,
+     "moves_results": true
+    },
+    "error": null,
+    "rows": [
+     {
+      "design": "user_level",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.030468,
+      "bias_pct": 1.56,
+      "false_positive_rate": 0.01,
+      "power": 0.98,
+      "ci_coverage": 0.98,
+      "sd_estimate": 0.00776,
+      "note": "",
+      "runtime_s": 1.53
+     },
+     {
+      "design": "switchback",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.029662,
+      "bias_pct": -1.13,
+      "false_positive_rate": 0.04,
+      "power": 1.0,
+      "ci_coverage": 0.97,
+      "sd_estimate": 0.005156,
+      "note": "",
+      "runtime_s": 1.0
+     },
+     {
+      "design": "geo",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.027223,
+      "bias_pct": -9.26,
+      "false_positive_rate": 0.05,
+      "power": 0.04,
+      "ci_coverage": 0.95,
+      "sd_estimate": 0.06844,
+      "note": "",
+      "runtime_s": 0.44
+     }
+    ]
+   },
+   {
+    "idea": {
+     "slug": "partial_fee_delivery",
+     "title": "Fee change reaches only some orders",
+     "mechanism": "The lower fee is applied only to a subset of orders, such as one payment type or one order size, so many treated-period orders never actually get the change. The measured lift is diluted and can differ by city depending on local mix.",
+     "intensity_key": "partial_delivery_share",
+     "default_intensity": 0.3,
+     "brief": "For a fraction partial_delivery_share of orders in treated periods, remove the treatment effect by resetting their order count to the control baseline rate or by flagging them as untreated.",
+     "how_to_detect": "Audit the share of treated-period orders that actually received the lower fee by region and day; look for regions or days with low delivery.",
+     "procedure_fix": "Add a daily exposure audit comparing fee-applied orders to eligible orders before reading results.",
+     "target_design": "switchback"
+    },
+    "status": "valid",
+    "source": "import numpy as np\nimport pandas as pd\n\nINTENSITY_KEY = \"partial_delivery_share\"\nGRAIN = \"cluster\"\n\n\ndef apply(data, spec, rng):\n    share = float(spec.get(INTENSITY_KEY, 0.3))\n    out = data.copy()\n    if share == 0.0:\n        return out\n    treated = out[\"treated\"].to_numpy() == 1\n    drop = treated & (rng.random(len(out)) < share)\n    out.loc[drop, \"rate\"] = out.loc[drop, \"base_rate\"]\n    return out",
+    "attempts": 1,
+    "checks": {
+     "keeps_columns": true,
+     "no_op_at_zero": true,
+     "runs": true,
+     "moves_results": true
+    },
+    "error": null,
+    "rows": [
+     {
+      "design": "user_level",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.022117,
+      "bias_pct": -26.28,
+      "false_positive_rate": 0.08,
+      "power": 0.77,
+      "ci_coverage": 0.87,
+      "sd_estimate": 0.008903,
+      "note": "",
+      "runtime_s": 1.59
+     },
+     {
+      "design": "switchback",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.020783,
+      "bias_pct": -30.72,
+      "false_positive_rate": 0.08,
+      "power": 0.98,
+      "ci_coverage": 0.65,
+      "sd_estimate": 0.005257,
+      "note": "",
+      "runtime_s": 0.99
+     },
+     {
+      "design": "geo",
+      "n_runs": 100,
+      "true_effect": 0.03,
+      "mean_estimate": 0.027207,
+      "bias_pct": -9.31,
+      "false_positive_rate": 0.07,
+      "power": 0.05,
+      "ci_coverage": 0.96,
+      "sd_estimate": 0.066342,
+      "note": "",
+      "runtime_s": 0.45
+     }
+    ]
+   }
+  ],
+  "rejected_ideas": [],
+  "skipped_designs": [],
+  "reason": null,
+  "n_runs": 100,
+  "seed": 42,
+  "source": "model",
+  "baseline_rows": [
+   {
+    "design": "user_level",
+    "failure": "none",
+    "n_runs": 200,
+    "true_effect": 0.03,
+    "mean_estimate": 0.030251,
+    "bias_pct": 0.84,
+    "false_positive_rate": 0.07,
+    "power": 0.945,
+    "ci_coverage": 0.96,
+    "sd_estimate": 0.008622,
+    "runtime_s": 6.09,
+    "note": ""
+   },
+   {
+    "design": "switchback",
+    "failure": "none",
+    "n_runs": 200,
+    "true_effect": 0.03,
+    "mean_estimate": 0.029484,
+    "bias_pct": -1.72,
+    "false_positive_rate": 0.04,
+    "power": 1.0,
+    "ci_coverage": 0.935,
+    "sd_estimate": 0.005584,
+    "runtime_s": 5.07,
+    "note": ""
+   },
+   {
+    "design": "geo",
+    "failure": "none",
+    "n_runs": 200,
+    "true_effect": 0.03,
+    "mean_estimate": 0.034995,
+    "bias_pct": 16.65,
+    "false_positive_rate": 0.055,
+    "power": 0.05,
+    "ci_coverage": 0.945,
+    "sd_estimate": 0.070096,
+    "runtime_s": 1.62,
+    "note": ""
+   }
+  ],
+  "timings": {
+   "invent": 7.689,
+   "write": 25.054,
+   "check": 8.5,
+   "score": 19.294,
+   "total": 67.195
+  }
+ },
+ "logs": {
+  "intake": [
+   {
+    "step": "Parse",
+    "model": "glm-5p3-flash",
+    "seconds": 4.566,
+    "prompt_tokens": 2722,
+    "completion_tokens": 365,
+    "total_tokens": 3087,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Parse",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 1.577,
+    "prompt_tokens": 3050,
+    "completion_tokens": 622,
+    "total_tokens": 3672,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Parse",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 2.403,
+    "prompt_tokens": 3198,
+    "completion_tokens": 587,
+    "total_tokens": 3785,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Parse",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 1.447,
+    "prompt_tokens": 3353,
+    "completion_tokens": 591,
+    "total_tokens": 3944,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Parse",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 2.445,
+    "prompt_tokens": 3448,
+    "completion_tokens": 628,
+    "total_tokens": 4076,
+    "status": "ok",
+    "error": null
+   }
+  ],
+  "plan": [
+   {
+    "step": "Plan",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 5.482,
+    "prompt_tokens": 1486,
+    "completion_tokens": 3893,
+    "total_tokens": 5379,
+    "status": "ok",
+    "error": null
+   }
+  ],
+  "run": [
+   {
+    "step": "Simulate",
+    "model": "local Python",
+    "seconds": 26.408,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "total_tokens": null,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Sweep",
+    "model": "local Python",
+    "seconds": 74.508,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "total_tokens": null,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Block sweep",
+    "model": "local Python",
+    "seconds": 5.311,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "total_tokens": null,
+    "status": "ok",
+    "error": null
+   }
+  ],
+  "recommend": [
+   {
+    "step": "Recommend",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 3.777,
+    "prompt_tokens": 7051,
+    "completion_tokens": 1918,
+    "total_tokens": 8969,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Review",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 4.056,
+    "prompt_tokens": 5442,
+    "completion_tokens": 3297,
+    "total_tokens": 8739,
+    "status": "ok",
+    "error": null
+   }
+  ],
+  "redteam": [
+   {
+    "step": "Red team: propose",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 7.685,
+    "prompt_tokens": 1103,
+    "completion_tokens": 5242,
+    "total_tokens": 6345,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: write regional_outage_missing_days",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 2.708,
+    "prompt_tokens": 845,
+    "completion_tokens": 1536,
+    "total_tokens": 2381,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: write weekend_schedule_overlap",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 4.815,
+    "prompt_tokens": 823,
+    "completion_tokens": 5668,
+    "total_tokens": 6491,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: write backlog_crosses_switch",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 7.927,
+    "prompt_tokens": 847,
+    "completion_tokens": 8192,
+    "total_tokens": 9039,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: write pull_forward_orders",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 7.933,
+    "prompt_tokens": 837,
+    "completion_tokens": 8192,
+    "total_tokens": 9029,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: write partial_fee_delivery",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 1.326,
+    "prompt_tokens": 852,
+    "completion_tokens": 771,
+    "total_tokens": 1623,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: write backlog_crosses_switch (retry)",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 7.855,
+    "prompt_tokens": 402,
+    "completion_tokens": 9371,
+    "total_tokens": 9773,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: write pull_forward_orders (retry)",
+    "model": "glm-5p3",
+    "seconds": 11.326,
+    "prompt_tokens": 357,
+    "completion_tokens": 2005,
+    "total_tokens": 2362,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: retry backlog_crosses_switch",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 2.616,
+    "prompt_tokens": 1428,
+    "completion_tokens": 2542,
+    "total_tokens": 3970,
+    "status": "ok",
+    "error": null
+   },
+   {
+    "step": "Red team: retry backlog_crosses_switch",
+    "model": "deepseek-v4p1-flash-1214-ultrafast",
+    "seconds": 3.172,
+    "prompt_tokens": 1330,
+    "completion_tokens": 2772,
+    "total_tokens": 4102,
+    "status": "ok",
+    "error": null
+   }
+  ]
+ }
+}

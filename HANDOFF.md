@@ -36,6 +36,14 @@ in the deployed app), then starts.
   `docs/benchmarks/benchmark-comparison-2026-12-20-final.md`, notes
   `docs/benchmarks/benchmark-run-notes-2026-12-20-final.md`, log
   `docs/benchmarks/benchmark-run-log-2026-12-20-final.txt`.
+- **Pre-computed demo examples (S1 and S5):** landing-page buttons open the
+  full results page instantly from real saved runs in `examples/` (generated
+  locally with live Nexus by `scripts/build_demo_examples.py`; S1 uses the
+  demo-script answer that the fee can be turned on per customer, so the
+  split-people row is in the crash test). Loaded via
+  `experiment_flight_sim/demo_examples.py` with no model or simulation calls,
+  so they work on the Cloud deployment. `tests/test_demo_examples.py` covers
+  the loader, the landing button and the committed snapshots.
 - Tests: full suite green; ruff clean.
 
 **Open** (details in `docs/backlog.md` and the final run notes)
